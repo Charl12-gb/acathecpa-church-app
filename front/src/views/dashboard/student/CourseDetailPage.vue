@@ -1,335 +1,395 @@
 <template>
-  <div class="course-detail">
-    <!-- Loading -->
-    <div v-if="loading" class="loading-state">
-      <div class="spinner"></div>
-      <p>Chargement du cours…</p>
+  <div class="cd" :class="inDashboard ? 'cd--dash' : 'pub-page'">
+    <!-- Chargement -->
+    <div v-if="loading" class="cd-state" role="status">
+      <span class="cd-spinner" aria-hidden="true"></span>
+      <p>Chargement de la formation…</p>
     </div>
 
-    <!-- Error -->
-    <div v-else-if="error" class="error-banner">
-      <i class="bi bi-exclamation-triangle-fill"></i>
-      <span>{{ error }}</span>
+    <!-- Erreur -->
+    <div v-else-if="error" class="cd-state">
+      <div class="pub-alert pub-alert--error" role="alert">
+        <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+        <span>{{ error }}</span>
+      </div>
+      <RouterLink to="/browse-courses" class="pub-btn pub-btn--outline">
+        <i class="bi bi-arrow-left" aria-hidden="true"></i> Retour au catalogue
+      </RouterLink>
     </div>
 
     <template v-else-if="course">
-      <!-- ═══ Hero Banner ═══ -->
-      <section class="hero" :class="{ 'no-image': !heroImage }">
-        <img v-if="heroImage" :src="heroImage" alt="" class="hero-bg" @error="heroBroken = true">
-        <div class="hero-overlay"></div>
-        <div class="hero-content">
-          <nav class="hero-breadcrumb">
-            <RouterLink v-if="isEnrolled" to="/my-courses">Mes cours</RouterLink>
-            <RouterLink v-else to="/browse-courses">Catalogue</RouterLink>
-            <i class="bi bi-chevron-right"></i>
-            <span>{{ course.title }}</span>
+      <!-- ═════ Bandeau ═════ -->
+      <section class="pub-hero cd-hero">
+        <div class="pub-wrap">
+          <nav v-if="!inDashboard" class="pub-crumbs pub-rise" aria-label="Fil d'Ariane">
+            <RouterLink to="/">Accueil</RouterLink>
+            <i class="bi bi-chevron-right" aria-hidden="true"></i>
+            <RouterLink to="/browse-courses">Formations</RouterLink>
+            <i class="bi bi-chevron-right" aria-hidden="true"></i>
+            <span class="cd-crumb-current" aria-current="page">{{ course.title }}</span>
           </nav>
+          <RouterLink v-else :to="isEnrolled ? '/my-courses' : '/browse-courses'" class="cd-back pub-rise">
+            <i class="bi bi-arrow-left" aria-hidden="true"></i>
+            {{ isEnrolled ? 'Mes cours' : 'Catalogue' }}
+          </RouterLink>
 
-          <div class="hero-body">
-            <div class="hero-main">
-              <div class="hero-price" :class="{ free: course.is_free }">
-                <template v-if="course.is_free">Gratuit</template>
-                <template v-else-if="course.price != null">{{ priceLabel }}</template>
-                <template v-else>—</template>
+          <div class="cd-hero-grid" :class="{ 'cd-hero-grid--media': heroImage }">
+            <div class="cd-hero-text">
+              <div class="cd-badges pub-rise">
+                <span v-if="course.category" class="pub-badge pub-badge--on-dark">{{ course.category }}</span>
+                <span v-if="levelLabel" class="cd-badge-line"><i class="bi bi-bar-chart" aria-hidden="true"></i>{{ levelLabel }}</span>
+                <span class="cd-badge-price" :class="{ 'cd-badge-price--free': isFreeCourse }">
+                  {{ isFreeCourse ? 'Gratuit' : priceLabel || '—' }}
+                </span>
               </div>
-              <h1>{{ course.title }}</h1>
-              <p v-if="course.short_description" class="hero-subtitle">{{ course.short_description }}</p>
-              <div class="hero-meta">
-                <span class="meta-item">
-                  <span class="meta-avatar"><i class="bi bi-person-fill"></i></span>
+              <component :is="tags.title" class="pub-title cd-title pub-rise" style="animation-delay: 0.08s">
+                {{ course.title }}
+              </component>
+              <p v-if="course.short_description" class="pub-lead cd-lead pub-rise" style="animation-delay: 0.16s">
+                {{ course.short_description }}
+              </p>
+              <ul class="cd-facts pub-rise" style="animation-delay: 0.24s">
+                <li class="cd-fact-teacher">
+                  <span class="cd-fact-avatar" aria-hidden="true">{{ instructorInitials }}</span>
                   {{ course.instructor.name }}
-                </span>
-                <span class="meta-item">
-                  <i class="bi bi-collection"></i>
-                  {{ plural(course.sections.length, 'section') }}
-                </span>
-                <span class="meta-item">
-                  <i class="bi bi-journal-text"></i>
-                  {{ plural(totalLessonsCount, 'leçon') }}
-                </span>
-                <span v-if="totalQuizCount" class="meta-item">
-                  <i class="bi bi-patch-question"></i>
-                  {{ totalQuizCount }} quiz
-                </span>
+                </li>
+                <li><i class="bi bi-collection" aria-hidden="true"></i>{{ plural(course.sections.length, 'section') }}</li>
+                <li><i class="bi bi-journal-text" aria-hidden="true"></i>{{ plural(totalLessonsCount, 'leçon') }}</li>
+                <li v-if="totalQuizCount"><i class="bi bi-patch-question" aria-hidden="true"></i>{{ totalQuizCount }} quiz</li>
+                <li><i class="bi bi-award" aria-hidden="true"></i>Certificat à la clé</li>
+              </ul>
+
+              <!-- Progression (inscrit) -->
+              <div v-if="isEnrolled" class="cd-hero-progress pub-rise" style="animation-delay: 0.32s">
+                <div class="cd-hero-progress-head">
+                  <span>Votre progression <span class="cd-hero-progress-badge" :class="progressBadgeClass">{{ progressLabel }}</span></span>
+                  <strong>{{ effectiveProgress }}&nbsp;%</strong>
+                </div>
+                <div
+                  class="cd-hero-progress-bar"
+                  role="progressbar"
+                  :aria-valuenow="effectiveProgress"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  aria-label="Progression dans la formation"
+                >
+                  <span :class="progressBarClass" :style="{ width: effectiveProgress + '%' }"></span>
+                </div>
+                <p>
+                  {{ completedLessonsTotal }} / {{ plural(totalLessonsCount, 'leçon') }}
+                  terminée{{ completedLessonsTotal > 1 ? 's' : '' }}
+                </p>
               </div>
+            </div>
+
+            <div v-if="heroImage" class="cd-hero-media pub-rise" style="animation-delay: 0.2s">
+              <img :src="heroImage" :alt="course.title" @error="heroBroken = true">
             </div>
           </div>
         </div>
       </section>
 
-      <!-- ═══ Progress Strip ═══ -->
-      <div v-if="isEnrolled" class="progress-strip">
-        <div class="progress-strip-inner">
-          <div class="progress-strip-info">
-            <span class="progress-strip-label">Progression</span>
-            <span class="progress-strip-badge" :class="progressBadgeClass">{{ progressLabel }}</span>
-          </div>
-          <div class="progress-strip-bar">
-            <div class="progress-strip-fill" :class="progressBarClass" :style="{ width: effectiveProgress + '%' }"></div>
-          </div>
-          <div class="progress-strip-details">
-            <span>{{ completedLessonsTotal }} / {{ plural(totalLessonsCount, 'leçon') }} terminée{{ completedLessonsTotal > 1 ? 's' : '' }}</span>
-            <strong :class="progressTextClass">{{ effectiveProgress }}%</strong>
-          </div>
-        </div>
-      </div>
+      <!-- ═════ Contenu ═════ -->
+      <section class="cd-body">
+        <div class="pub-wrap cd-layout">
+          <div class="cd-main">
+            <!-- Description -->
+            <article v-if="course.description" v-reveal class="pub-card pub-card--pad cd-block">
+              <component :is="tags.block" class="cd-h2">À propos de cette formation</component>
+              <p class="cd-text">{{ course.description }}</p>
+            </article>
 
-      <!-- ═══ Main Layout ═══ -->
-      <div class="main-layout">
-        <!-- ── Left Column ── -->
-        <div class="content-col">
-          <!-- Description -->
-          <div v-if="course.description" class="detail-card">
-            <h3 class="detail-card-title"><i class="bi bi-info-circle"></i> À propos de ce cours</h3>
-            <p class="detail-card-text">{{ course.description }}</p>
-          </div>
-
-          <!-- Objectives + Prerequisites -->
-          <div class="detail-card" v-if="(course.objectives && course.objectives.length > 0) || (course.prerequisites && course.prerequisites.length > 0)">
-            <div v-if="course.objectives && course.objectives.length > 0" class="objectives-block">
-              <h3 class="detail-card-title"><i class="bi bi-check-circle-fill"></i> Ce que vous apprendrez</h3>
-              <div class="checklist">
-                <div v-for="(objective, index) in course.objectives" :key="'obj-' + index" class="check-item">
-                  <i class="bi bi-check-lg"></i>
-                  <span>{{ objective }}</span>
-                </div>
+            <!-- Objectifs et prérequis -->
+            <article
+              v-if="(course.objectives && course.objectives.length > 0) || (course.prerequisites && course.prerequisites.length > 0)"
+              v-reveal
+              class="pub-card pub-card--pad cd-block"
+            >
+              <div v-if="course.objectives && course.objectives.length > 0">
+                <component :is="tags.block" class="cd-h2">Ce que vous apprendrez</component>
+                <ul class="cd-checklist">
+                  <li v-for="(objective, index) in course.objectives" :key="'obj-' + index">
+                    <span class="cd-check" aria-hidden="true"><i class="bi bi-check-lg"></i></span>
+                    <span>{{ objective }}</span>
+                  </li>
+                </ul>
               </div>
-            </div>
 
-            <div
-              v-if="course.objectives && course.objectives.length > 0 && course.prerequisites && course.prerequisites.length > 0"
-              class="detail-divider"
-            ></div>
-
-            <div v-if="course.prerequisites && course.prerequisites.length > 0" class="prerequisites-block">
-              <h3 class="detail-card-title"><i class="bi bi-list-ul"></i> Prérequis</h3>
-              <div class="checklist prereq">
-                <div v-for="(prerequisite, index) in course.prerequisites" :key="'pre-' + index" class="check-item">
-                  <i class="bi bi-arrow-right-short"></i>
-                  <span>{{ prerequisite }}</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Course Sections -->
-          <div class="sections-block">
-            <h3 class="sections-title">
-              <i class="bi bi-book"></i> Contenu du cours
-              <span class="sections-count">{{ contentSummary }}</span>
-            </h3>
-
-            <div class="section-accordion">
               <div
-                v-for="(section, sectionIndex) in course.sections"
-                :key="section.id"
-                class="section-panel"
-                :class="{ complete: isSectionComplete(section), 'in-progress': !isSectionComplete(section) && getCompletedLessonsCount(section) > 0 }"
-              >
-                <button
-                  class="section-header"
-                  :class="{ open: sectionIndex === activeSection }"
-                  @click="activeSection = activeSection === sectionIndex ? -1 : sectionIndex"
+                v-if="course.objectives && course.objectives.length > 0 && course.prerequisites && course.prerequisites.length > 0"
+                class="cd-divider"
+              ></div>
+
+              <div v-if="course.prerequisites && course.prerequisites.length > 0">
+                <component :is="tags.block" class="cd-h2 cd-h2--sm">Prérequis</component>
+                <ul class="cd-prereq">
+                  <li v-for="(prerequisite, index) in course.prerequisites" :key="'pre-' + index">
+                    <i class="bi bi-arrow-right-short" aria-hidden="true"></i>
+                    <span>{{ prerequisite }}</span>
+                  </li>
+                </ul>
+              </div>
+            </article>
+
+            <!-- Programme -->
+            <div v-reveal class="cd-program">
+              <div class="cd-program-head">
+                <div>
+                  <div class="pub-eyebrow"><span class="pub-eyebrow-dot"></span>Programme</div>
+                  <component :is="tags.block" class="cd-h2 cd-h2--lg">Contenu de la formation</component>
+                </div>
+                <p class="cd-program-summary">{{ contentSummary }}</p>
+              </div>
+
+              <div class="cd-accordion">
+                <div
+                  v-for="(section, sectionIndex) in course.sections"
+                  :key="section.id"
+                  class="cd-section"
+                  :class="{
+                    'is-open': sectionIndex === activeSection,
+                    'is-complete': isEnrolled && isSectionComplete(section),
+                    'is-progress': isEnrolled && !isSectionComplete(section) && getCompletedLessonsCount(section) > 0,
+                  }"
                 >
-                  <div class="section-header-left">
-                    <span class="section-dot" :class="getSectionDotClass(section)"></span>
-                    <span class="section-label">Section {{ sectionIndex + 1 }}</span>
-                    <span class="section-name">{{ section.title }}</span>
-                  </div>
-                  <div class="section-header-right">
-                    <template v-if="isEnrolled">
-                      <div class="section-mini-bar">
-                        <div :class="getSectionBarClass(section)" :style="{ width: getSectionProgress(section) + '%' }"></div>
-                      </div>
-                      <span class="section-counter" :class="getSectionCountClass(section)">
-                        {{ sectionDone(section) }}/{{ sectionTotal(section) }}
+                  <component :is="tags.sub" class="cd-section-heading">
+                    <button
+                      type="button"
+                      class="cd-section-head"
+                      :aria-expanded="sectionIndex === activeSection"
+                      :aria-controls="`cd-section-${section.id}`"
+                      @click="activeSection = activeSection === sectionIndex ? -1 : sectionIndex"
+                    >
+                      <span class="cd-section-num" :class="getSectionDotClass(section)" aria-hidden="true">
+                        <i v-if="isEnrolled && isSectionComplete(section)" class="bi bi-check-lg"></i>
+                        <template v-else>{{ String(sectionIndex + 1).padStart(2, '0') }}</template>
                       </span>
-                    </template>
-                    <span v-else class="section-counter text-muted">{{ sectionSummary(section) }}</span>
-                    <i class="bi bi-chevron-down section-chevron" :class="{ rotated: sectionIndex === activeSection }"></i>
-                  </div>
-                </button>
+                      <span class="cd-section-text">
+                        <span class="cd-section-label">Section {{ sectionIndex + 1 }}</span>
+                        <span class="cd-section-name">{{ section.title }}</span>
+                      </span>
+                      <span class="cd-section-side">
+                        <template v-if="isEnrolled">
+                          <span class="cd-mini-bar" aria-hidden="true">
+                            <span :class="getSectionBarClass(section)" :style="{ width: getSectionProgress(section) + '%' }"></span>
+                          </span>
+                          <span class="cd-section-count" :class="getSectionCountClass(section)">
+                            {{ sectionDone(section) }}/{{ sectionTotal(section) }}
+                          </span>
+                        </template>
+                        <span v-else class="cd-section-count">{{ sectionSummary(section) }}</span>
+                        <i class="bi bi-chevron-down cd-chevron" aria-hidden="true"></i>
+                      </span>
+                    </button>
+                  </component>
 
-                <div class="section-body" v-show="sectionIndex === activeSection">
-                  <div
-                    v-for="lesson in section.lessons"
-                    :key="lesson.id"
-                    class="lesson-row"
-                    :class="{ completed: lesson.is_completed }"
-                  >
-                    <div class="lesson-icon">
-                      <i class="bi" :class="lesson.is_completed ? 'bi-check-circle-fill' : 'bi-circle'"></i>
-                    </div>
-                    <div class="lesson-info">
-                      <span class="lesson-title">{{ lesson.title }}</span>
-                      <span v-if="lesson.duration" class="lesson-duration"><i class="bi bi-clock"></i> {{ lesson.duration }}</span>
-                    </div>
-                    <router-link v-if="isEnrolled" :to="`/lesson/${course.id}/${lesson.id}`" class="lesson-action">
-                      {{ lesson.is_completed ? 'Revoir' : 'Commencer' }}
-                      <i class="bi bi-arrow-right"></i>
-                    </router-link>
-                    <span v-else class="lesson-locked" title="Réservé aux inscrits"><i class="bi bi-lock"></i></span>
-                  </div>
-                  <div v-if="section.test?.id" class="lesson-row" :class="{ completed: isQuizPassed(section.test.id) }">
-                    <div class="lesson-icon">
-                      <i class="bi" :class="isQuizPassed(section.test.id) ? 'bi-check-circle-fill' : 'bi-question-circle'"></i>
-                    </div>
-                    <div class="lesson-info">
-                      <span class="lesson-title">Quiz : {{ section.test.title }}</span>
-                      <span v-if="questionCount(section)" class="lesson-duration">
-                        {{ plural(questionCount(section), 'question') }}
+                  <ul v-show="sectionIndex === activeSection" :id="`cd-section-${section.id}`" class="cd-lessons">
+                    <li v-for="lesson in section.lessons" :key="lesson.id" class="cd-lesson" :class="{ 'is-done': lesson.is_completed }">
+                      <i
+                        class="bi cd-lesson-icon"
+                        :class="lesson.is_completed ? 'bi-check-circle-fill' : 'bi-play-circle'"
+                        aria-hidden="true"
+                      ></i>
+                      <span class="cd-lesson-info">
+                        <span class="cd-lesson-title">{{ lesson.title }}</span>
+                        <span v-if="lesson.duration" class="cd-lesson-meta"><i class="bi bi-clock" aria-hidden="true"></i> {{ lesson.duration }}</span>
                       </span>
-                    </div>
-                    <router-link v-if="isEnrolled" :to="`/lesson/${course.id}/section/${section.id}/quiz`" class="lesson-action">
-                      {{ isQuizPassed(section.test.id) ? 'Revoir' : 'Passer le quiz' }}
-                      <i class="bi bi-arrow-right"></i>
-                    </router-link>
-                    <span v-else class="lesson-locked" title="Réservé aux inscrits"><i class="bi bi-lock"></i></span>
-                  </div>
-                  <div v-if="!section.lessons.length && !section.test?.id" class="lesson-row empty">
-                    <span class="text-muted small">Cette section ne contient pas encore de leçon.</span>
-                  </div>
+                      <router-link v-if="isEnrolled" :to="`/lesson/${course.id}/${lesson.id}`" class="cd-lesson-action">
+                        {{ lesson.is_completed ? 'Revoir' : 'Commencer' }}
+                        <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                      </router-link>
+                      <span v-else class="cd-lesson-lock" title="Réservé aux inscrits">
+                        <i class="bi bi-lock" aria-hidden="true"></i><span class="visually-hidden">Réservé aux inscrits</span>
+                      </span>
+                    </li>
+                    <li v-if="section.test?.id" class="cd-lesson cd-lesson--quiz" :class="{ 'is-done': isQuizPassed(section.test.id) }">
+                      <i
+                        class="bi cd-lesson-icon"
+                        :class="isQuizPassed(section.test.id) ? 'bi-check-circle-fill' : 'bi-patch-question'"
+                        aria-hidden="true"
+                      ></i>
+                      <span class="cd-lesson-info">
+                        <span class="cd-lesson-title">Quiz : {{ section.test.title }}</span>
+                        <span v-if="questionCount(section)" class="cd-lesson-meta">{{ plural(questionCount(section), 'question') }}</span>
+                      </span>
+                      <router-link v-if="isEnrolled" :to="`/lesson/${course.id}/section/${section.id}/quiz`" class="cd-lesson-action">
+                        {{ isQuizPassed(section.test.id) ? 'Revoir' : 'Passer le quiz' }}
+                        <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                      </router-link>
+                      <span v-else class="cd-lesson-lock" title="Réservé aux inscrits">
+                        <i class="bi bi-lock" aria-hidden="true"></i><span class="visually-hidden">Réservé aux inscrits</span>
+                      </span>
+                    </li>
+                    <li v-if="!section.lessons.length && !section.test?.id" class="cd-lesson cd-lesson--empty">
+                      Cette section ne contient pas encore de leçon.
+                    </li>
+                  </ul>
                 </div>
               </div>
             </div>
           </div>
-        </div>
 
-        <!-- ── Right Sidebar ── -->
-        <aside class="sidebar-col">
-          <!-- Progress Card -->
-          <div v-if="!isEnrolled" class="sidebar-card enroll-card">
-            <div class="enroll-card-price" :class="{ free: isFreeCourse }">
-              {{ isFreeCourse ? 'Gratuit' : priceLabel }}
+          <!-- ── Colonne de droite ── -->
+          <div class="cd-side">
+            <!-- Offre (non inscrit) -->
+            <div v-if="!isEnrolled" class="pub-card cd-offer">
+              <p class="cd-offer-label">{{ isFreeCourse ? 'Formation gratuite' : 'Prix de la formation' }}</p>
+              <p class="cd-offer-price" :class="{ 'cd-offer-price--free': isFreeCourse }">
+                {{ isFreeCourse ? 'Gratuit' : priceLabel }}
+              </p>
+              <ul class="cd-offer-list">
+                <li><i class="bi bi-collection" aria-hidden="true"></i>{{ plural(course.sections.length, 'section') }}</li>
+                <li><i class="bi bi-journal-text" aria-hidden="true"></i>{{ plural(totalLessonsCount, 'leçon') }}</li>
+                <li v-if="totalQuizCount"><i class="bi bi-patch-question" aria-hidden="true"></i>{{ totalQuizCount }} quiz</li>
+                <li><i class="bi bi-clock-history" aria-hidden="true"></i>À votre rythme, en ligne</li>
+                <li><i class="bi bi-award" aria-hidden="true"></i>Certificat à la fin du cours</li>
+              </ul>
+              <button type="button" class="pub-btn pub-btn--gold pub-btn--block cd-offer-cta" @click="openEnrollModal">
+                <i
+                  class="bi"
+                  :class="!authStore.isAuthenticated ? 'bi-box-arrow-in-right' : isFreeCourse ? 'bi-bookmark-plus' : 'bi-lock-fill'"
+                  aria-hidden="true"
+                ></i>
+                <template v-if="!authStore.isAuthenticated">Se connecter pour s'inscrire</template>
+                <template v-else>{{ isFreeCourse ? "S'inscrire à la formation" : "Payer et s'inscrire" }}</template>
+              </button>
+              <p v-if="!authStore.isAuthenticated" class="cd-offer-hint">
+                Pas encore de compte ?
+                <RouterLink :to="{ name: 'register', query: { redirect: route.fullPath } }">Créer un compte</RouterLink>
+              </p>
+              <p v-else-if="!isFreeCourse" class="cd-offer-hint">
+                <i class="bi bi-shield-lock" aria-hidden="true"></i> Mobile Money ou carte bancaire, via FeexPay
+              </p>
             </div>
-            <ul class="enroll-card-list">
-              <li><i class="bi bi-collection"></i> {{ plural(course.sections.length, 'section') }}</li>
-              <li><i class="bi bi-journal-text"></i> {{ plural(totalLessonsCount, 'leçon') }}</li>
-              <li v-if="totalQuizCount"><i class="bi bi-patch-question"></i> {{ totalQuizCount }} quiz</li>
-              <li><i class="bi bi-award"></i> Certificat à la fin du cours</li>
-            </ul>
-            <button class="btn-continue enroll" @click="openEnrollModal">
-              <i class="bi bi-box-arrow-in-right"></i>
-              <template v-if="!authStore.isAuthenticated">Se connecter pour s'inscrire</template>
-              <template v-else>{{ isFreeCourse ? "S'inscrire à la formation" : "Payer et s'inscrire" }}</template>
-            </button>
-            <p v-if="!authStore.isAuthenticated" class="enroll-card-hint">
-              Pas encore de compte ? <RouterLink :to="{ name: 'register', query: { redirect: route.fullPath } }">Créer un compte</RouterLink>
-            </p>
-          </div>
 
-          <div v-else class="sidebar-card progress-card">
-            <h4>Votre progression</h4>
-            <div class="progress-ring-wrap">
-              <div class="progress-ring" :class="progressCircleClass" :style="{ '--progress': effectiveProgress }">
-                <div class="progress-ring-inner">
-                  <span class="ring-value" :class="progressTextClass">{{ effectiveProgress }}%</span>
-                  <span class="ring-label">{{ progressLabel }}</span>
+            <!-- Progression (inscrit) -->
+            <div v-else class="pub-card cd-progress-card">
+              <component :is="tags.block" class="cd-side-title">Votre progression</component>
+              <div class="cd-ring-wrap">
+                <div class="cd-ring" :class="progressCircleClass" :style="{ '--progress': effectiveProgress }">
+                  <div class="cd-ring-inner">
+                    <span class="cd-ring-value" :class="progressTextClass">{{ effectiveProgress }}%</span>
+                    <span class="cd-ring-label">{{ progressLabel }}</span>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <div class="sidebar-summary">
-              <div
-                v-for="(section, idx) in course.sections"
-                :key="'summary-' + section.id"
-                class="summary-row"
-              >
-                <i class="bi" :class="isSectionComplete(section) ? 'bi-check-circle-fill text-success' : (sectionDone(section) > 0 ? 'bi-circle-half text-warning' : 'bi-circle text-muted')"></i>
-                <span class="summary-name">S{{ idx + 1 }}: {{ section.title }}</span>
-                <span class="summary-badge" :class="isSectionComplete(section) ? 'done' : (sectionDone(section) > 0 ? 'wip' : '')">
-                  {{ sectionDone(section) }}/{{ sectionTotal(section) }}
-                </span>
-              </div>
-            </div>
+              <ul class="cd-summary">
+                <li v-for="(section, idx) in course.sections" :key="'summary-' + section.id" class="cd-summary-row">
+                  <i
+                    class="bi"
+                    :class="isSectionComplete(section) ? 'bi-check-circle-fill text-success' : (sectionDone(section) > 0 ? 'bi-circle-half text-warning' : 'bi-circle text-muted')"
+                    aria-hidden="true"
+                  ></i>
+                  <span class="cd-summary-name">S{{ idx + 1 }} : {{ section.title }}</span>
+                  <span class="cd-summary-badge" :class="isSectionComplete(section) ? 'done' : (sectionDone(section) > 0 ? 'wip' : '')">
+                    {{ sectionDone(section) }}/{{ sectionTotal(section) }}
+                  </span>
+                </li>
+              </ul>
 
-            <div class="sidebar-actions">
-              <template v-if="isEnrolled">
-                <button v-if="effectiveProgress < 100" class="btn-continue" @click="continueLastLesson">
-                  <i class="bi bi-play-fill"></i> Continuer le cours
-                </button>
-                <button v-else-if="!certificate?.certificate_url" class="btn-continue success" @click="continueLastLesson">
-                  <i class="bi bi-check-circle"></i> Revoir le cours
+              <div class="cd-side-actions">
+                <button v-if="effectiveProgress < 100" type="button" class="pub-btn pub-btn--gold pub-btn--block" @click="continueLastLesson">
+                  <i class="bi bi-play-fill" aria-hidden="true"></i> Continuer le cours
                 </button>
                 <button
-                  class="btn-certificate"
-                  :class="{ earned: certificate?.certificate_url }"
-                  @click="handleGetCertificate"
+                  v-else-if="!certificate?.certificate_url"
+                  type="button"
+                  class="pub-btn pub-btn--teal pub-btn--block"
+                  @click="continueLastLesson"
+                >
+                  <i class="bi bi-arrow-repeat" aria-hidden="true"></i> Revoir le cours
+                </button>
+                <button
+                  type="button"
+                  class="pub-btn pub-btn--block cd-cert-btn"
+                  :class="certificate?.certificate_url ? 'pub-btn--ink' : 'pub-btn--outline'"
                   :disabled="isCertificateButtonDisabled"
+                  @click="handleGetCertificate"
                 >
                   <span v-if="isCertificateLoading" class="spinner-border spinner-border-sm" role="status"></span>
-                  <i v-else-if="certificate?.certificate_url" class="bi bi-award"></i>
-                  <i v-else-if="effectiveProgress === 100" class="bi bi-patch-check"></i>
-                  <i v-else class="bi bi-lock"></i>
+                  <i v-else-if="certificate?.certificate_url" class="bi bi-award" aria-hidden="true"></i>
+                  <i v-else-if="effectiveProgress === 100" class="bi bi-patch-check" aria-hidden="true"></i>
+                  <i v-else class="bi bi-lock" aria-hidden="true"></i>
                   {{ certificateButtonText }}
                 </button>
-              </template>
+              </div>
+              <div v-if="certificateError" class="pub-alert pub-alert--info cd-cert-error" role="status">
+                <i class="bi bi-info-circle-fill" aria-hidden="true"></i>
+                <span>{{ certificateError }}</span>
+              </div>
             </div>
-            <div v-if="certificateError" class="cert-error">{{ certificateError }}</div>
-          </div>
 
-          <!-- Instructor Card -->
-          <div v-if="course.instructor" class="sidebar-card instructor-card">
-            <h4><i class="bi bi-person-badge"></i> Votre formateur</h4>
-            <p class="instructor-name">{{ course.instructor.name }}</p>
-            <p v-if="instructorProfile?.specialization" class="instructor-spec">{{ instructorProfile.specialization }}</p>
-            <p v-if="instructorProfile?.bio" class="instructor-bio">{{ instructorProfile.bio }}</p>
-            <div v-if="instructorProfile?.skills?.length" class="instructor-skills">
-              <span v-for="skill in instructorProfile.skills" :key="skill">{{ skill }}</span>
+            <!-- Formateur -->
+            <div v-if="course.instructor" class="pub-card cd-teacher instructor-card">
+              <component :is="tags.block" class="cd-side-title">Votre formateur</component>
+              <div class="cd-teacher-head">
+                <span class="cd-teacher-avatar" aria-hidden="true">{{ instructorInitials }}</span>
+                <div class="cd-teacher-id">
+                  <p class="instructor-name">{{ course.instructor.name }}</p>
+                  <p v-if="instructorProfile?.specialization" class="instructor-spec">{{ instructorProfile.specialization }}</p>
+                </div>
+              </div>
+              <p v-if="instructorProfile?.bio" class="instructor-bio">{{ instructorProfile.bio }}</p>
+              <ul v-if="instructorProfile?.skills?.length" class="instructor-skills">
+                <li v-for="skill in instructorProfile.skills" :key="skill" class="pub-badge">{{ skill }}</li>
+              </ul>
             </div>
           </div>
-        </aside>
-      </div>
+        </div>
+      </section>
 
       <!-- ═══ Inscription à un cours gratuit ═══ -->
       <Teleport to="body">
         <div v-if="showEnrollModal" class="enroll-modal-backdrop" @click.self="closeEnrollModal">
-          <div class="enroll-modal" role="dialog" aria-modal="true">
-            <button class="enroll-modal-close" aria-label="Fermer" @click="closeEnrollModal"><i class="bi bi-x-lg"></i></button>
+          <div class="enroll-modal" role="dialog" aria-modal="true" aria-labelledby="cd-enroll-title">
+            <button type="button" class="enroll-modal-close" aria-label="Fermer" @click="closeEnrollModal">
+              <i class="bi bi-x-lg" aria-hidden="true"></i>
+            </button>
 
             <div v-if="enrollSuccess" class="enroll-modal-body enroll-success-state">
-              <div class="success-icon"><i class="bi bi-check-circle-fill"></i></div>
-              <h3>Inscription réussie !</h3>
+              <div class="success-icon"><i class="bi bi-check-lg" aria-hidden="true"></i></div>
+              <h2 id="cd-enroll-title" class="enroll-modal-title">Inscription réussie !</h2>
               <p>Vous êtes maintenant inscrit à <strong>{{ course.title }}</strong>.</p>
-              <button class="enroll-modal-btn primary" @click="startCourse">
-                <i class="bi bi-play-fill"></i> Commencer le cours
+              <button type="button" class="pub-btn pub-btn--gold" @click="startCourse">
+                <i class="bi bi-play-fill" aria-hidden="true"></i> Commencer le cours
               </button>
             </div>
 
             <template v-else>
               <div class="enroll-modal-header">
-                <div class="enroll-modal-icon free"><i class="bi bi-bookmark-check-fill"></i></div>
-                <h3>Confirmer l'inscription</h3>
+                <div class="enroll-modal-icon"><i class="bi bi-bookmark-check-fill" aria-hidden="true"></i></div>
+                <h2 id="cd-enroll-title" class="enroll-modal-title">Confirmer l'inscription</h2>
                 <p class="enroll-modal-subtitle">{{ course.title }}</p>
               </div>
 
               <div class="enroll-modal-body">
-                <div class="enroll-modal-details">
+                <dl class="enroll-modal-details">
                   <div class="enroll-detail-row">
-                    <span class="detail-label"><i class="bi bi-person"></i> Formateur</span>
-                    <span class="detail-value">{{ course.instructor.name }}</span>
+                    <dt class="detail-label"><i class="bi bi-person" aria-hidden="true"></i> Formateur</dt>
+                    <dd class="detail-value">{{ course.instructor.name }}</dd>
                   </div>
                   <div class="enroll-detail-row">
-                    <span class="detail-label"><i class="bi bi-collection"></i> Contenu</span>
-                    <span class="detail-value">{{ contentSummary }}</span>
+                    <dt class="detail-label"><i class="bi bi-collection" aria-hidden="true"></i> Contenu</dt>
+                    <dd class="detail-value">{{ contentSummary }}</dd>
                   </div>
-                  <div class="enroll-detail-row highlight">
-                    <span class="detail-label"><i class="bi bi-tag-fill"></i> Prix</span>
-                    <span class="detail-value price">Gratuit</span>
+                  <div class="enroll-detail-row">
+                    <dt class="detail-label"><i class="bi bi-tag" aria-hidden="true"></i> Prix</dt>
+                    <dd class="detail-value detail-value--price">Gratuit</dd>
                   </div>
-                </div>
+                </dl>
 
-                <div v-if="enrollError" class="enroll-error">
-                  <i class="bi bi-exclamation-triangle-fill"></i> {{ enrollError }}
+                <div v-if="enrollError" class="pub-alert pub-alert--error enroll-error" role="alert">
+                  <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i> {{ enrollError }}
                 </div>
 
                 <div class="enroll-modal-actions">
-                  <button class="enroll-modal-btn secondary" @click="closeEnrollModal" :disabled="enrolling">
+                  <button type="button" class="pub-btn pub-btn--outline" :disabled="enrolling" @click="closeEnrollModal">
                     Annuler
                   </button>
-                  <button class="enroll-modal-btn primary" @click="confirmEnroll" :disabled="enrolling">
-                    <span v-if="enrolling" class="spinner-border spinner-border-sm"></span>
-                    <template v-else><i class="bi bi-check-lg"></i> Confirmer l'inscription</template>
+                  <button type="button" class="pub-btn pub-btn--gold" :disabled="enrolling" @click="confirmEnroll">
+                    <span v-if="enrolling" class="spinner-border spinner-border-sm" role="status"></span>
+                    <template v-else><i class="bi bi-check-lg" aria-hidden="true"></i> Confirmer</template>
                   </button>
                 </div>
               </div>
@@ -357,6 +417,8 @@ import { useAuthStore } from '../../../stores/auth'
 import { getCourseById, getMyCertificateForCourse, getMyCourseEnrollmentProgress, triggerStudentCertificateCheck, enrollInCourse } from '../../../services/api/course';
 import PaymentModal, { type PaymentTarget } from '../../../components/payment/PaymentModal.vue';
 import { getApiErrorMessage } from '../../../services/api/errors';
+import { resolveMediaUrl } from '../../../services/api/upload';
+import { vReveal } from '../../../directives/reveal';
 import type { Course, CourseSection, EnrollmentProgress } from '../../../types/api';
 import type { CertificateDisplay } from '../../../types/api';
 
@@ -364,6 +426,21 @@ const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 // const courseStore = useCourseStore() // Remove if not used
+
+// Même règle que App.vue : un visiteur voit la page dans le site public, un
+// utilisateur connecté dans son tableau de bord (dont la barre du haut porte déjà le h1).
+const inDashboard = computed(
+  () => route.meta.layout === 'dashboard' || (route.meta.layout === 'auto' && authStore.isAuthenticated),
+)
+const tags = computed(() =>
+  inDashboard.value ? { title: 'h2', block: 'h3', sub: 'h4' } : { title: 'h1', block: 'h2', sub: 'h3' })
+const LEVEL_LABELS: Record<string, string> = { beginner: 'Débutant', intermediate: 'Intermédiaire', advanced: 'Avancé' }
+const levelLabel = computed(() => {
+  const level = course.value?.level
+  return level ? LEVEL_LABELS[level] ?? level : ''
+})
+const instructorInitials = computed(() =>
+  (course.value?.instructor?.name || '').split(' ').filter(Boolean).slice(0, 2).map(w => w[0]?.toUpperCase()).join(''))
 
 // State
 const course = ref<Course | null>(null)
@@ -394,7 +471,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`;
 
 // Image du bandeau : celle du cours, sinon un fond uni (pas d'image « Cours » sous le titre).
 const heroBroken = ref(false);
-const heroImage = computed(() => (heroBroken.value ? '' : course.value?.image_url || ''));
+const heroImage = computed(() => (heroBroken.value ? '' : resolveMediaUrl(course.value?.image_url)));
 
 const isFreeCourse = computed(() => !!course.value && (course.value.is_free || !course.value.price || course.value.price <= 0));
 const priceLabel = computed(() =>
@@ -767,1058 +844,1143 @@ onMounted(() => {
 </script>
 
 <style scoped lang="scss">
-@use "sass:color";
+@use '../../../styles/brand' as *;
 
-// ─── Palette ────────────────────────────────────
-$primary:      #2453a7;
-$primary-dark: #1a3f8a;
-$primary-soft:  #eaf2ff;
-$dark:         #1a2332;
-$gray:         #6b7280;
-$gray-light:   #f4f7fb;
-$border:       #dfe8f6;
-$radius:       14px;
-$success:      #10b981;
-$warning:      #f59e0b;
-
-.course-detail {
-  max-width: 1140px;
-  margin: 0 auto;
-}
-
-// ─── Loading / Error ────────────────────────────
-.loading-state {
-  text-align: center;
-  padding: 5rem 1rem;
-
-  .spinner {
-    width: 40px;
-    height: 40px;
-    border: 3px solid $border;
-    border-top-color: $primary;
-    border-radius: 50%;
-    animation: spin 0.7s linear infinite;
-    margin: 0 auto 1rem;
-  }
-  p { color: $gray; font-size: 0.9rem; }
-}
-
-@keyframes spin { to { transform: rotate(360deg); } }
-
-.error-banner {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 1rem 1.2rem;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  border-radius: 12px;
-  color: #dc2626;
-  font-size: 0.88rem;
-}
-
-// ═══════════════════════════════════════════════
-// HERO
-// ═══════════════════════════════════════════════
-.hero {
-  position: relative;
-  border-radius: $radius;
-  overflow: hidden;
-  margin-bottom: 0;
-  min-height: 260px;
-  display: flex;
-  align-items: flex-end;
-}
-
-.hero.no-image {
-  background: linear-gradient(135deg, $primary-dark 0%, $dark 100%);
-}
-
-.hero-bg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.hero-overlay {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    to top,
-    rgba($dark, 0.92) 0%,
-    rgba($dark, 0.65) 50%,
-    rgba($dark, 0.35) 100%
-  );
-}
-
-.hero-content {
-  position: relative;
-  z-index: 1;
-  width: 100%;
-  padding: 1.5rem 2rem 1.8rem;
+/* ═════ États ═════ */
+.cd-state {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
-}
-
-.hero-breadcrumb {
-  display: flex;
   align-items: center;
-  gap: 0.5rem;
-  font-size: 0.78rem;
-  color: rgba(#fff, 0.6);
-
-  a {
-    color: rgba(#fff, 0.75);
-    text-decoration: none;
-    &:hover { color: #fff; }
+  justify-content: center;
+  gap: 20px;
+  min-height: 60vh;
+  padding: 64px 24px;
+  text-align: center;
+  color: $muted;
+  .pub-alert {
+    max-width: 560px;
+    text-align: left;
   }
-  i { font-size: 0.6rem; }
-  span { color: rgba(#fff, 0.5); }
 }
-
-.hero-body {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-end;
-  gap: 2rem;
+.cd-spinner {
+  width: 44px;
+  height: 44px;
+  border: 3px solid $line;
+  border-top-color: $teal;
+  border-radius: 50%;
+  animation: cd-spin 0.8s linear infinite;
 }
-
-.hero-main {
-  flex: 1;
-  min-width: 0;
-}
-
-.hero-price {
-  display: inline-block;
-  background: rgba(#fff, 0.15);
-  border: 1px solid rgba(#fff, 0.2);
-  color: #fff;
-  border-radius: 999px;
-  padding: 0.2rem 0.85rem;
-  font-size: 0.78rem;
-  font-weight: 700;
-  margin-bottom: 0.6rem;
-  backdrop-filter: blur(4px);
-
-  &.free {
-    background: rgba($success, 0.25);
-    border-color: rgba($success, 0.4);
-    color: color.adjust($success, $lightness: 30%);
+@keyframes cd-spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 
-.hero h1 {
-  color: #fff;
-  font-size: 1.65rem;
-  font-weight: 800;
-  line-height: 1.25;
-  margin-bottom: 0.3rem;
+/* ═════ Bandeau ═════ */
+.cd-hero {
+  padding: 56px 0 72px;
 }
-
-.hero-subtitle {
-  color: rgba(#fff, 0.75);
-  font-size: 0.92rem;
-  margin-bottom: 0.75rem;
-  max-width: 600px;
+.cd-crumb-current {
+  max-width: 360px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-
-.hero-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1.2rem;
-}
-
-.meta-item {
+.cd-back {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  color: rgba(#fff, 0.8);
-  font-size: 0.82rem;
-
-  i { font-size: 0.9rem; }
+  gap: 8px;
+  margin-bottom: 20px;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba($cream, 0.82);
+  text-decoration: none;
+  &:hover {
+    color: $gold;
+  }
+  &:focus-visible {
+    outline: 3px solid $gold;
+    outline-offset: 3px;
+    border-radius: 6px;
+  }
+}
+.cd-hero-grid {
+  display: grid;
+  gap: 48px;
+  align-items: center;
+}
+.cd-hero-grid--media {
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+}
+.cd-hero-text {
+  min-width: 0;
+}
+.cd-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.cd-badge-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid rgba($cream, 0.24);
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba($cream, 0.86);
+}
+.cd-badge-price {
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: $gold;
+  color: $ink;
+  font-size: 13px;
+  font-weight: 700;
+}
+.cd-badge-price--free {
+  background: $teal-light;
+  color: $night;
+}
+.cd-title {
+  font-size: clamp(30px, 4.2vw, 54px);
+  overflow-wrap: anywhere;
+}
+.cd-lead {
+  font-size: 18px;
+}
+.cd-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+  margin: 28px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+  color: rgba($cream, 0.82);
+  li {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  i {
+    color: $gold;
+  }
+}
+.cd-fact-teacher {
+  font-weight: 600;
+  color: $cream;
+}
+.cd-fact-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: $gold;
+  color: $ink;
+  font-family: $display;
+  font-size: 13px;
+  font-weight: 800;
+}
+.cd-hero-progress {
+  max-width: 520px;
+  margin-top: 28px;
+  padding: 18px 20px;
+  border: 1px solid rgba($cream, 0.14);
+  border-radius: 18px;
+  background: rgba($cream, 0.06);
+  p {
+    margin: 8px 0 0;
+    font-size: 14px;
+    color: rgba($cream, 0.7);
+  }
+}
+.cd-hero-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  font-size: 15px;
+  font-weight: 600;
+  strong {
+    font-family: $display;
+    font-size: 24px;
+    color: $gold;
+  }
+}
+.cd-hero-progress-badge {
+  margin-left: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  vertical-align: 2px;
+}
+.cd-hero-progress-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba($cream, 0.14);
+  overflow: hidden;
+  span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    transition: width 0.6s $ease;
+  }
+}
+.cd-hero-media {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  border-radius: 28px;
+  overflow: hidden;
+  background: $night-3;
+  box-shadow: 0 40px 80px -40px rgba($deep, 0.9), 0 0 0 1px rgba($cream, 0.1);
+  transform: rotate(1.5deg);
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(200deg, rgba($night, 0) 55%, rgba($night, 0.35) 100%);
+  }
 }
 
-.meta-avatar {
+/* Couleurs d'état (classes calculées par le script), aux couleurs de la charte */
+.bg-success {
+  background-color: $teal-light !important;
+  color: $night !important;
+}
+.bg-warning {
+  background-color: $gold !important;
+  color: $ink !important;
+}
+.bg-info {
+  background-color: $teal-soft !important;
+  color: $teal-ink !important;
+}
+.bg-secondary {
+  background-color: rgba($cream, 0.24) !important;
+  color: $cream !important;
+}
+.text-success {
+  color: $teal-ink !important;
+}
+.text-warning {
+  color: $brick !important;
+}
+.text-info {
+  color: $teal-ink !important;
+}
+.text-muted {
+  color: $muted !important;
+}
+
+/* ═════ Corps de page ═════ */
+.cd-body {
+  padding: 56px 0 96px;
+}
+.cd-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 40px;
+  align-items: start;
+}
+.cd-main {
+  display: grid;
+  gap: 24px;
+  min-width: 0;
+}
+.cd-h2 {
+  margin: 0 0 16px;
+  font-family: $display;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: $ink;
+}
+.cd-h2--sm {
+  font-size: 20px;
+}
+.cd-h2--lg {
+  margin: 10px 0 0;
+  font-size: clamp(26px, 2.6vw, 34px);
+  font-weight: 800;
+}
+.cd-text {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.75;
+  color: #2c3834;
+  white-space: pre-line;
+}
+.cd-checklist {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  gap: 14px 24px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  li {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    font-size: 16px;
+    line-height: 1.5;
+  }
+}
+.cd-check {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
   width: 26px;
   height: 26px;
   border-radius: 50%;
-  background: rgba(#fff, 0.15);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  i { font-size: 0.75rem; color: #fff; }
+  background: $teal-soft;
+  color: $teal;
+  font-size: 14px;
 }
-
-// ═══════════════════════════════════════════════
-// PROGRESS STRIP
-// ═══════════════════════════════════════════════
-.progress-strip {
-  background: #fff;
-  border: 1px solid $border;
-  border-top: none;
-  border-radius: 0 0 $radius $radius;
-  margin-bottom: 1.5rem;
-}
-
-.progress-strip-inner {
-  padding: 0.85rem 1.5rem;
-}
-
-.progress-strip-info {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 0.5rem;
-}
-
-.progress-strip-label {
-  font-size: 0.82rem;
-  font-weight: 600;
-  color: $dark;
-}
-
-.progress-strip-badge {
-  font-size: 0.7rem;
-  font-weight: 600;
-  padding: 0.2rem 0.65rem;
-  border-radius: 999px;
-  color: #fff;
-}
-
-.progress-strip-bar {
-  height: 6px;
-  background: #e9ecef;
-  border-radius: 3px;
-  overflow: hidden;
-  margin-bottom: 0.4rem;
-}
-
-.progress-strip-fill {
-  height: 100%;
-  border-radius: 3px;
-  transition: width 0.5s ease;
-}
-
-.progress-strip-details {
-  display: flex;
-  justify-content: space-between;
-  font-size: 0.75rem;
-  color: $gray;
-}
-
-// ═══════════════════════════════════════════════
-// MAIN LAYOUT
-// ═══════════════════════════════════════════════
-.main-layout {
-  display: grid;
-  grid-template-columns: 1fr 320px;
-  gap: 1.5rem;
-  align-items: start;
-}
-
-.content-col {
-  min-width: 0;
-}
-
-// ── Detail Cards ────────────────────────────────
-.detail-card {
-  background: #fff;
-  border: 1px solid $border;
-  border-radius: $radius;
-  padding: 1.3rem 1.5rem;
-  margin-bottom: 1.2rem;
-}
-
-.detail-card-title {
-  font-size: 0.95rem;
-  font-weight: 700;
-  color: $dark;
-  margin-bottom: 0.8rem;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-
-  i {
-    color: $primary;
-    font-size: 1rem;
-  }
-
-  .objectives-block & i { color: $success; }
-}
-
-.detail-card-text {
-  font-size: 0.88rem;
-  color: $gray;
-  line-height: 1.65;
-  margin: 0;
-}
-
-.detail-divider {
+.cd-divider {
   height: 1px;
-  background: $border;
-  margin: 1.2rem 0;
+  margin: 28px 0;
+  background: $line;
 }
-
-// Checklists
-.checklist {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.check-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.55rem;
-  font-size: 0.85rem;
-  color: $dark;
-  line-height: 1.5;
-
+.cd-prereq {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  li {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 16px;
+    line-height: 1.5;
+  }
   i {
-    margin-top: 0.15rem;
-    flex-shrink: 0;
-    color: $success;
-    font-size: 0.9rem;
+    color: $brick;
+    font-size: 22px;
+    line-height: 1;
   }
 }
 
-.checklist.prereq .check-item i {
-  color: $primary;
+/* Programme */
+.cd-program {
+  margin-top: 16px;
 }
-
-// ── Sections Block ──────────────────────────────
-.sections-block {
-  margin-bottom: 1.5rem;
+.cd-program-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin-bottom: 24px;
 }
-
-.sections-title {
-  font-size: 1.05rem;
-  font-weight: 700;
-  color: $dark;
+.cd-program-summary {
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: $sand;
+  font-size: 14px;
+  font-weight: 600;
+  color: $muted;
+}
+.cd-accordion {
+  display: grid;
+  gap: 12px;
+}
+.cd-section {
+  border: 1px solid $line;
+  border-radius: 20px;
+  background: #fff;
+  overflow: hidden;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+  &.is-open {
+    border-color: $field;
+    box-shadow: 0 24px 48px -36px rgba($night, 0.45);
+  }
+}
+.cd-section-heading {
+  margin: 0;
+  font: inherit;
+}
+.cd-section-head {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 1rem;
-
-  i { color: $primary; }
+  gap: 16px;
+  width: 100%;
+  padding: 18px 20px;
+  border: 0;
+  background: transparent;
+  color: $ink;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.2s ease;
+  &:hover {
+    background: rgba($sand, 0.6);
+  }
+  &:focus-visible {
+    outline: 3px solid $teal;
+    outline-offset: -3px;
+    border-radius: 20px;
+  }
 }
-
-.sections-count {
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: $gray;
-  margin-left: auto;
+.cd-section-num {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: $sand;
+  color: $ink;
+  font-family: $display;
+  font-size: 16px;
+  font-weight: 800;
+  transition: background 0.25s ease, color 0.25s ease;
+  &.dot-success {
+    background: $teal;
+    color: #fff;
+    font-size: 20px;
+  }
+  &.dot-warning {
+    background: $gold-soft;
+    color: $ink;
+    box-shadow: inset 0 0 0 2px $gold;
+  }
 }
-
-.section-accordion {
+.cd-section.is-open .cd-section-num.dot-muted {
+  background: $ink;
+  color: $cream;
+}
+.cd-section-text {
   display: flex;
   flex-direction: column;
-  gap: 0.65rem;
-}
-
-.section-panel {
-  background: #fff;
-  border: 1px solid $border;
-  border-radius: 12px;
-  overflow: hidden;
-  transition: border-color 0.2s;
-
-  &.complete { border-left: 3px solid $success; }
-  &.in-progress { border-left: 3px solid $warning; }
-}
-
-.section-header {
-  width: 100%;
-  background: none;
-  border: none;
-  padding: 0.85rem 1.1rem;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 1rem;
-  cursor: pointer;
-  transition: background 0.15s;
-
-  &:hover { background: $gray-light; }
-  &.open { background: $primary-soft; }
-}
-
-.section-header-left {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
+  flex: 1;
   min-width: 0;
 }
-
-.section-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.dot-success { background: $success; }
-.dot-warning { background: $warning; }
-.dot-muted   { background: #ced4da; }
-
-.section-label {
-  font-size: 0.72rem;
+.cd-section-label {
+  font-size: 12px;
   font-weight: 700;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: $primary;
-  white-space: nowrap;
+  color: $teal;
 }
-
-.section-name {
-  font-size: 0.88rem;
-  font-weight: 600;
-  color: $dark;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.cd-section-name {
+  margin-top: 2px;
+  font-family: $display;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
 }
-
-.section-header-right {
+.cd-section-side {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  gap: 12px;
   flex-shrink: 0;
 }
-
-.section-mini-bar {
-  width: 50px;
-  height: 4px;
-  background: #e9ecef;
-  border-radius: 2px;
+.cd-mini-bar {
+  width: 64px;
+  height: 6px;
+  border-radius: 999px;
+  background: $sand;
   overflow: hidden;
-
-  > div {
+  span {
+    display: block;
     height: 100%;
-    border-radius: 2px;
+    border-radius: inherit;
     transition: width 0.4s ease;
   }
+  .bg-success {
+    background-color: $teal !important;
+  }
+  .bg-secondary {
+    background-color: $field !important;
+  }
 }
-
-.section-counter {
-  font-size: 0.75rem;
+.cd-section-count {
+  font-size: 14px;
   font-weight: 600;
+  color: $muted;
   white-space: nowrap;
 }
-
-.section-chevron {
-  font-size: 0.75rem;
-  color: $gray;
-  transition: transform 0.25s;
-
-  &.rotated { transform: rotate(180deg); }
-}
-
-// Lesson rows
-.section-body {
-  border-top: 1px solid $border;
-}
-
-.lesson-row {
-  display: flex;
-  align-items: center;
-  padding: 0.7rem 1.1rem;
-  gap: 0.75rem;
-  border-bottom: 1px solid color.adjust($border, $lightness: 3%);
-  transition: background 0.15s;
-
-  &:last-child { border-bottom: none; }
-  &:hover { background: $gray-light; }
-
-  &.completed {
-    .lesson-icon i { color: $success; }
-    .lesson-title { color: $gray; }
-  }
-}
-
-.lesson-icon {
-  flex-shrink: 0;
-  i { font-size: 1.05rem; color: #ced4da; }
-}
-
-.lesson-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.lesson-title {
-  font-size: 0.85rem;
-  font-weight: 500;
-  color: $dark;
-}
-
-.lesson-duration {
-  font-size: 0.72rem;
-  color: $gray;
-  i { margin-right: 0.2rem; }
-}
-
-.lesson-locked {
-  flex-shrink: 0;
-  color: $gray;
-  font-size: 0.85rem;
-  padding: 0.3rem 0.5rem;
-}
-
-.lesson-row.empty {
-  justify-content: center;
-}
-
-.lesson-action {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  font-size: 0.78rem;
-  font-weight: 500;
-  color: $primary;
-  text-decoration: none;
-  padding: 0.3rem 0.7rem;
-  border: 1px solid $border;
-  border-radius: 8px;
-  transition: all 0.2s;
-
-  &:hover {
-    background: $primary-soft;
-    border-color: $primary;
-  }
-}
-
-// ═══════════════════════════════════════════════
-// SIDEBAR
-// ═══════════════════════════════════════════════
-.sidebar-col {
-  position: sticky;
-  top: 1rem;
-}
-
-.sidebar-card {
-  background: #fff;
-  border: 1px solid $border;
-  border-radius: $radius;
-  padding: 1.3rem;
-  margin-bottom: 1rem;
-
-  h4 {
-    font-size: 0.92rem;
-    font-weight: 700;
-    color: $dark;
-    margin-bottom: 1rem;
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-
-    i { color: $primary; }
-  }
-}
-
-.progress-card {
-  border-top: 3px solid $primary;
-}
-
-// Ring
-.progress-ring-wrap {
-  text-align: center;
-  margin-bottom: 1rem;
-}
-
-.progress-ring {
-  width: 130px;
-  height: 130px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.5s ease;
-}
-
-.circle-success { background: conic-gradient($success calc(var(--progress) * 1%), #e9ecef calc(var(--progress) * 1%)); }
-.circle-warning { background: conic-gradient($warning calc(var(--progress) * 1%), #e9ecef calc(var(--progress) * 1%)); }
-.circle-info    { background: conic-gradient(#0dcaf0 calc(var(--progress) * 1%), #e9ecef calc(var(--progress) * 1%)); }
-.circle-muted   { background: conic-gradient(#6c757d calc(var(--progress) * 1%), #e9ecef calc(var(--progress) * 1%)); }
-
-.progress-ring-inner {
-  width: 105px;
-  height: 105px;
-  background: #fff;
-  border-radius: 50%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-}
-
-.ring-value {
-  font-size: 1.6rem;
-  font-weight: 800;
-  line-height: 1;
-}
-
-.ring-label {
-  font-size: 0.68rem;
-  color: $gray;
-  margin-top: 0.15rem;
-}
-
-// Summary list
-.sidebar-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  margin-bottom: 1rem;
-}
-
-.summary-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.4rem 0;
-  border-bottom: 1px solid color.adjust($border, $lightness: 3%);
-  font-size: 0.8rem;
-
-  &:last-child { border-bottom: none; }
-
-  > i { flex-shrink: 0; font-size: 0.85rem; }
-}
-
-.summary-name {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: $dark;
-}
-
-.summary-badge {
-  flex-shrink: 0;
-  font-size: 0.68rem;
-  font-weight: 600;
-  padding: 0.15rem 0.5rem;
-  border-radius: 999px;
-  background: $gray-light;
-  color: $gray;
-
-  &.done { background: rgba($success, 0.1); color: $success; }
-  &.wip  { background: rgba($warning, 0.12); color: color.adjust($warning, $lightness: -10%); }
-}
-
-// Actions
-.sidebar-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.btn-continue {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.4rem;
-  padding: 0.6rem;
-  background: $primary;
-  color: #fff;
-  border: none;
-  border-radius: 10px;
-  font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.2s;
-
-  &:hover { background: $primary-dark; }
-  &.success { background: $success; &:hover { background: color.adjust($success, $lightness: -8%); } }
-  &.enroll { background: #10b981; &:hover { background: color.adjust(#10b981, $lightness: -8%); } }
-}
-
-.enroll-card {
-  border-top: 3px solid #10b981;
-
-  .enroll-card-price {
-    font-size: 1.6rem;
-    font-weight: 800;
-    color: $dark;
-    margin-bottom: 0.8rem;
-    &.free { color: #10b981; }
-  }
-
-  .enroll-card-list {
-    list-style: none;
-    padding: 0;
-    margin: 0 0 1rem;
-    display: grid;
-    gap: 0.45rem;
-    font-size: 0.85rem;
-    color: $gray;
-    i { color: $primary; margin-right: 0.4rem; }
-  }
-
-  .enroll-card-hint {
-    margin: 0.75rem 0 0;
-    text-align: center;
-    font-size: 0.78rem;
-    color: $gray;
-  }
-}
-
-.btn-certificate {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.35rem;
-  padding: 0.55rem;
-  background: #fff;
-  color: $primary;
-  border: 1.5px solid $border;
-  border-radius: 10px;
-  font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s;
-
-  &:hover:not(:disabled) { border-color: $primary; background: $primary-soft; }
-  &:disabled { opacity: 0.5; cursor: not-allowed; }
-  &.earned { background: $success; color: #fff; border-color: $success; &:hover { background: color.adjust($success, $lightness: -8%); } }
-}
-
-.cert-error {
-  margin-top: 0.6rem;
-  padding: 0.5rem 0.75rem;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  border-radius: 8px;
-  font-size: 0.78rem;
-  color: #92400e;
-}
-
-// Notes
-.sidebar-card textarea {
-  width: 100%;
-  border: 1.5px solid $border;
-  border-radius: 10px;
-  padding: 0.65rem 0.85rem;
-  font-size: 0.85rem;
-  color: $dark;
-  background: $gray-light;
-  resize: vertical;
-  outline: none;
-  transition: border-color 0.2s;
-  margin-bottom: 0.6rem;
-
-  &:focus { border-color: $primary; background: #fff; }
-}
-
-.instructor-card {
-  .instructor-name { font-weight: 600; margin: 0 0 2px; }
-  .instructor-spec { color: $primary; font-size: .9rem; margin: 0 0 8px; }
-  .instructor-bio { font-size: .9rem; color: #4b5563; margin: 0 0 8px; white-space: pre-line; }
-  .instructor-skills { display: flex; flex-wrap: wrap; gap: 6px;
-    span { font-size: .75rem; background: $primary-soft; color: $primary; padding: 2px 8px; border-radius: 999px; } }
-}
-
-.btn-save-notes {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.35rem;
-  padding: 0.5rem;
-  background: $gray-light;
-  color: $dark;
-  border: 1.5px solid $border;
-  border-radius: 10px;
-  font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s;
-
-  &:hover { border-color: $primary; color: $primary; }
-}
-
-// ─── Bootstrap overrides ────────────────────────
-.bg-success  { background-color: $success !important; }
-.bg-warning  { background-color: $warning !important; }
-.bg-info     { background-color: #0dcaf0 !important; }
-.bg-secondary { background-color: #6c757d !important; }
-
-.text-success { color: $success !important; }
-.text-warning { color: $warning !important; }
-.text-info    { color: #0dcaf0 !important; }
-.text-muted   { color: $gray !important; }
-
-// ═══════════════════════════════════════════════
-// ENROLLMENT MODAL
-// ═══════════════════════════════════════════════
-.enroll-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.55);
-  z-index: 9999;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
-  animation: modalFadeIn 0.2s ease;
-}
-
-@keyframes modalFadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-.enroll-modal {
-  position: relative;
-  width: 100%;
-  max-width: 440px;
-  background: #fff;
-  border-radius: 16px;
-  overflow: hidden;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
-  animation: modalSlideUp 0.25s ease;
-}
-
-@keyframes modalSlideUp {
-  from { transform: translateY(20px); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
-}
-
-.enroll-modal-close {
-  position: absolute;
-  top: 0.75rem;
-  right: 0.75rem;
-  background: none;
-  border: none;
-  color: $gray;
-  font-size: 1rem;
-  cursor: pointer;
-  z-index: 1;
+.cd-chevron {
+  display: grid;
+  place-items: center;
   width: 32px;
   height: 32px;
   border-radius: 50%;
+  background: $sand;
+  font-size: 13px;
+  transition: transform 0.3s $ease, background 0.2s ease;
+}
+.cd-section.is-open .cd-chevron {
+  transform: rotate(180deg);
+  background: $gold;
+}
+.cd-lessons {
+  margin: 0;
+  padding: 4px 12px 12px;
+  list-style: none;
+  border-top: 1px solid $sand;
+}
+.cd-lesson {
   display: flex;
   align-items: center;
-  justify-content: center;
-  transition: all 0.15s;
-  &:hover { background: $gray-light; color: $dark; }
-}
-
-.enroll-modal-header {
-  padding: 1.5rem 1.5rem 0.75rem;
-  text-align: center;
-
-  h3 {
-    font-size: 1.15rem;
-    font-weight: 700;
-    color: $dark;
-    margin: 0 0 0.25rem;
+  gap: 14px;
+  padding: 12px;
+  border-radius: 14px;
+  transition: background 0.2s ease;
+  &:hover {
+    background: $cream;
+  }
+  & + & {
+    border-top: 1px dashed $line;
+  }
+  &.is-done {
+    .cd-lesson-icon {
+      color: $teal;
+    }
+    .cd-lesson-title {
+      color: $muted;
+    }
   }
 }
-
-.enroll-modal-subtitle {
-  font-size: 0.85rem;
-  color: $gray;
-  margin: 0;
+.cd-lesson--empty {
+  justify-content: center;
+  font-size: 15px;
+  color: $muted;
 }
-
-.enroll-modal-icon {
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  background: $primary-soft;
+.cd-lesson-icon {
+  flex-shrink: 0;
+  font-size: 20px;
+  color: $teal-light;
+}
+.cd-lesson--quiz .cd-lesson-icon {
+  color: $brick;
+}
+.cd-lesson--quiz.is-done .cd-lesson-icon {
+  color: $teal;
+}
+.cd-lesson-info {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.cd-lesson-title {
+  font-size: 16px;
+  font-weight: 500;
+  color: $ink;
+  overflow-wrap: anywhere;
+}
+.cd-lesson-meta {
+  margin-top: 2px;
+  font-size: 13px;
+  color: $muted;
+}
+.cd-lesson-action {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  margin-bottom: 0.75rem;
-
-  i { font-size: 1.4rem; color: $primary; }
-
-  &.free {
-    background: rgba($success, 0.1);
-    i { color: $success; }
-  }
-}
-
-.enroll-modal-body {
-  padding: 0.75rem 1.5rem 1.5rem;
-}
-
-.enroll-modal-details {
-  background: $gray-light;
-  border: 1px solid $border;
-  border-radius: 12px;
-  padding: 0.15rem 0;
-  margin-bottom: 1rem;
-}
-
-.enroll-detail-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 0.6rem 1rem;
-  font-size: 0.85rem;
-
-  &:not(:last-child) { border-bottom: 1px solid $border; }
-
-  &.highlight {
-    background: rgba($primary, 0.03);
-  }
-}
-
-.detail-label {
-  color: $gray;
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-
-  i { color: $primary; font-size: 0.85rem; }
-}
-
-.detail-value {
+  gap: 6px;
+  flex-shrink: 0;
+  min-height: 38px;
+  padding: 6px 14px;
+  border: 1px solid $field;
+  border-radius: 999px;
+  background: #fff;
+  color: $ink;
+  font-size: 14px;
   font-weight: 600;
-  color: $dark;
-
-  &.price {
-    font-size: 1.05rem;
-    font-weight: 800;
-    color: $primary;
+  text-decoration: none;
+  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+  &:hover {
+    border-color: $ink;
+    background: $ink;
+    color: $cream;
+  }
+  &:focus-visible {
+    outline: 3px solid $teal;
+    outline-offset: 2px;
   }
 }
-
-.enroll-error {
-  padding: 0.6rem 0.85rem;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  border-radius: 10px;
-  color: #dc2626;
-  font-size: 0.82rem;
-  margin-bottom: 1rem;
-
-  i { margin-right: 0.3rem; }
+.cd-lesson-lock {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: $sand;
+  color: $muted;
+  font-size: 14px;
 }
 
-.enroll-modal-actions {
-  display: flex;
-  gap: 0.6rem;
+/* ═════ Colonne de droite ═════ */
+.cd-side {
+  position: sticky;
+  top: 96px;
+  display: grid;
+  gap: 20px;
 }
-
-.enroll-modal-btn {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.4rem;
-  padding: 0.65rem;
-  border-radius: 10px;
-  font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-  border: none;
-  transition: all 0.2s;
-
-  &.primary {
-    background: $primary;
-    color: #fff;
-    &:hover:not(:disabled) { background: $primary-dark; }
+.cd-side-title {
+  margin: 0 0 18px;
+  font-family: $display;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: $ink;
+}
+.cd-offer {
+  padding: 28px;
+  border-top: 4px solid $gold;
+  box-shadow: 0 40px 80px -48px rgba($night, 0.5);
+}
+.cd-offer-label {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: $teal;
+}
+.cd-offer-price {
+  margin: 6px 0 0;
+  font-family: $display;
+  font-size: 40px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: $ink;
+}
+.cd-offer-price--free {
+  color: $teal;
+}
+.cd-offer-list {
+  display: grid;
+  gap: 12px;
+  margin: 22px 0 24px;
+  padding: 20px 0 0;
+  border-top: 1px solid $sand;
+  list-style: none;
+  font-size: 15px;
+  color: $ink;
+  li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
   }
-
-  &.secondary {
-    background: $gray-light;
-    color: $gray;
-    border: 1px solid $border;
-    &:hover:not(:disabled) { color: $dark; border-color: color.adjust($border, $lightness: -8%); }
+  i {
+    color: $teal;
+    font-size: 17px;
   }
-
-  &:disabled { opacity: 0.6; cursor: not-allowed; }
 }
-
-.enroll-success-state {
+.cd-offer-cta {
+  min-height: 54px;
+  padding-left: 16px;
+  padding-right: 16px;
+}
+.cd-cert-btn {
+  padding-left: 16px;
+  padding-right: 16px;
+  font-size: 14px;
+}
+.cd-offer-hint {
+  margin: 14px 0 0;
+  font-size: 14px;
   text-align: center;
-  padding: 2rem 1.5rem !important;
-
-  h3 {
-    font-size: 1.15rem;
-    font-weight: 700;
-    color: $dark;
-    margin: 0 0 0.4rem;
+  color: $muted;
+  a {
+    color: $teal-ink;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    &:hover {
+      color: $brick;
+    }
   }
-
-  p {
-    font-size: 0.88rem;
-    color: $gray;
-    margin: 0 0 1.2rem;
-  }
-
-  .enroll-modal-btn { max-width: 250px; margin: 0 auto; }
 }
 
+/* Progression */
+.cd-progress-card {
+  padding: 28px;
+  border-top: 4px solid $teal;
+}
+.cd-ring-wrap {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 20px;
+}
+.cd-ring {
+  display: grid;
+  place-items: center;
+  width: 148px;
+  height: 148px;
+  border-radius: 50%;
+  background: conic-gradient($teal calc(var(--progress) * 1%), $sand 0);
+}
+.cd-ring.circle-warning {
+  background: conic-gradient($gold calc(var(--progress) * 1%), $sand 0);
+}
+.cd-ring.circle-info {
+  background: conic-gradient($teal-light calc(var(--progress) * 1%), $sand 0);
+}
+.cd-ring.circle-muted {
+  background: conic-gradient($field calc(var(--progress) * 1%), $sand 0);
+}
+.cd-ring-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  background: #fff;
+}
+.cd-ring-value {
+  font-family: $display;
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1;
+}
+.cd-ring-label {
+  margin-top: 4px;
+  font-size: 13px;
+  color: $muted;
+}
+.cd-summary {
+  margin: 0 0 20px;
+  padding: 0;
+  list-style: none;
+}
+.cd-summary-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  font-size: 14px;
+  &:not(:last-child) {
+    border-bottom: 1px solid $sand;
+  }
+  > i {
+    flex-shrink: 0;
+  }
+}
+.cd-summary-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: $ink;
+}
+.cd-summary-badge {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: $sand;
+  color: $muted;
+  font-size: 12px;
+  font-weight: 700;
+  &.done {
+    background: $teal-soft;
+    color: $teal-ink;
+  }
+  &.wip {
+    background: $gold-soft;
+    color: $ink;
+  }
+}
+.cd-side-actions {
+  display: grid;
+  gap: 10px;
+}
+.cd-cert-error {
+  margin-top: 14px;
+  font-size: 14px;
+}
+
+/* Formateur */
+.cd-teacher {
+  padding: 28px;
+}
+.cd-teacher-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.cd-teacher-avatar {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 56px;
+  height: 56px;
+  border-radius: 18px;
+  background: $night;
+  color: $gold;
+  font-family: $display;
+  font-size: 20px;
+  font-weight: 800;
+}
+.cd-teacher-id {
+  min-width: 0;
+}
+.instructor-name {
+  margin: 0;
+  font-family: $display;
+  font-size: 19px;
+  font-weight: 700;
+  color: $ink;
+  overflow-wrap: anywhere;
+}
+.instructor-spec {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: $teal-ink;
+}
+.instructor-bio {
+  margin: 16px 0 0;
+  font-size: 15px;
+  line-height: 1.65;
+  color: $muted;
+  white-space: pre-line;
+}
+.instructor-skills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* ═════ Dans le tableau de bord ═════ */
+.cd--dash {
+  color: $ink;
+  .cd-hero {
+    border-radius: 24px;
+    padding: 36px 0 44px;
+  }
+  .pub-wrap {
+    max-width: none;
+    padding: 0;
+  }
+  .cd-hero > .pub-wrap {
+    padding: 0 40px;
+  }
+  .cd-title {
+    font-size: clamp(28px, 3vw, 44px);
+  }
+  .cd-body {
+    padding: 32px 0 16px;
+  }
+  .cd-layout {
+    grid-template-columns: minmax(0, 1fr) 340px;
+    gap: 28px;
+  }
+  .cd-state {
+    min-height: 50vh;
+  }
+}
+
+/* ═════ Fenêtre d'inscription (cours gratuit) ═════ */
+.enroll-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1080;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba($night, 0.62);
+  backdrop-filter: blur(4px);
+  animation: enroll-fade 0.2s ease;
+}
+.enroll-modal {
+  position: relative;
+  width: 100%;
+  max-width: 460px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  border-radius: 24px;
+  background: $cream;
+  color: $ink;
+  box-shadow: 0 40px 80px -32px rgba($deep, 0.7);
+  animation: enroll-rise 0.3s $ease;
+}
+.enroll-modal-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: $sand;
+  color: $ink;
+  cursor: pointer;
+  &:hover {
+    background: $line;
+  }
+  &:focus-visible {
+    outline: 3px solid $teal;
+    outline-offset: 2px;
+  }
+}
+.enroll-modal-header {
+  padding: 36px 28px 8px;
+  text-align: center;
+}
+.enroll-modal-icon,
 .success-icon {
+  display: inline-grid;
+  place-items: center;
   width: 64px;
   height: 64px;
+  margin-bottom: 16px;
   border-radius: 50%;
-  background: rgba($success, 0.1);
+  background: $teal-soft;
+  color: $teal;
+  font-size: 26px;
+}
+.success-icon {
+  background: $teal;
+  color: #fff;
+  font-size: 32px;
+}
+.enroll-modal-title {
+  margin: 0;
+  font-family: $display;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: $ink;
+}
+.enroll-modal-subtitle {
+  margin: 6px 0 0;
+  color: $muted;
+}
+.enroll-modal-body {
+  padding: 20px 28px 28px;
+}
+.enroll-modal-details {
+  margin: 0 0 20px;
+  border: 1px solid $line;
+  border-radius: 16px;
+  background: #fff;
+}
+.enroll-detail-row {
   display: flex;
   align-items: center;
-  justify-content: center;
-  margin: 0 auto 1rem;
-  i { font-size: 2rem; color: $success; }
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  font-size: 15px;
+  &:not(:last-child) {
+    border-bottom: 1px solid $sand;
+  }
+}
+.detail-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+  color: $muted;
+  i {
+    color: $teal;
+  }
+}
+.detail-value {
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+}
+.detail-value--price {
+  font-family: $display;
+  font-size: 18px;
+  font-weight: 800;
+  color: $teal;
+}
+.enroll-error {
+  margin-bottom: 16px;
+}
+.enroll-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  .pub-btn {
+    flex: 1 1 140px;
+  }
+}
+.enroll-success-state {
+  padding: 40px 28px 32px;
+  text-align: center;
+  p {
+    margin: 10px 0 24px;
+    color: $muted;
+  }
+}
+@keyframes enroll-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes enroll-rise {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
 }
 
-// ─── Responsive ─────────────────────────────────
+/* ═════ Tablette et téléphone ═════ */
+@media (max-width: 1199.98px) {
+  .cd--dash .cd-hero-grid--media {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cd--dash .cd-hero-media {
+    display: none;
+  }
+}
 @media (max-width: 991.98px) {
-  .main-layout {
-    grid-template-columns: 1fr;
+  .cd-hero-grid--media {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
   }
-
-  .sidebar-col {
-    position: static;
+  .cd-hero-media {
+    max-width: 560px;
+    aspect-ratio: 16 / 9;
+    transform: none;
+  }
+  // Une seule colonne : l'offre (ou la progression) passe juste sous le bandeau,
+  // le formateur après le programme.
+  .cd-layout,
+  .cd--dash .cd-layout {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 24px;
+  }
+  .cd-main {
+    order: 1;
+  }
+  .cd-side {
+    display: contents;
+  }
+  .cd-offer,
+  .cd-progress-card {
+    order: 0;
+  }
+  // La carte de progression suit juste le bandeau : pas de doublon.
+  .cd-hero-progress {
+    display: none;
+  }
+  .cd-teacher {
+    order: 2;
   }
 }
-
-@media (max-width: 767.98px) {
-  .hero {
-    min-height: 220px;
+@media (max-width: 575.98px) {
+  .cd-hero {
+    padding: 40px 0 52px;
   }
-
-  .hero-content {
-    padding: 1.2rem 1.2rem 1.4rem;
+  .cd-lead {
+    font-size: 17px;
   }
-
-  .hero h1 {
-    font-size: 1.3rem;
+  .cd-facts {
+    gap: 10px 18px;
+    font-size: 14px;
   }
-
-  .hero-meta {
-    gap: 0.75rem;
+  .cd-body {
+    padding: 32px 0 64px;
   }
-
-  .progress-strip-inner {
-    padding: 0.75rem 1rem;
+  .cd-offer,
+  .cd-progress-card,
+  .cd-teacher {
+    padding: 24px;
   }
-
-  .detail-card {
-    padding: 1rem;
+  .cd-offer-price {
+    font-size: 34px;
   }
-
-  .section-header {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.5rem;
+  .cd-section-head {
+    flex-wrap: wrap;
+    gap: 12px 14px;
+    padding: 16px;
   }
-
-  .section-header-right {
+  .cd-section-num {
+    width: 40px;
+    height: 40px;
+  }
+  .cd-section-side {
     width: 100%;
     justify-content: flex-end;
+    padding-left: 54px;
+  }
+  .cd-section-side .cd-section-count {
+    margin-right: auto;
+  }
+  .cd-lessons {
+    padding: 4px 6px 8px;
+  }
+  .cd-lesson {
+    gap: 10px;
+    padding: 12px 10px;
+  }
+  .cd-lesson-action {
+    padding: 6px 12px;
+  }
+  .cd--dash {
+    .cd-hero {
+      padding: 28px 0 32px;
+    }
+    .cd-hero > .pub-wrap {
+      padding: 0 22px;
+    }
+    .cd-body {
+      padding-top: 24px;
+    }
+  }
+  .enroll-modal-header {
+    padding: 32px 20px 4px;
+  }
+  .enroll-modal-body {
+    padding: 16px 20px 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cd-spinner {
+    animation-duration: 2.5s;
+  }
+  .enroll-modal,
+  .enroll-modal-backdrop {
+    animation: none !important;
+  }
+  .cd-section,
+  .cd-section-head,
+  .cd-section-num,
+  .cd-chevron,
+  .cd-lesson,
+  .cd-lesson-action,
+  .cd-mini-bar span,
+  .cd-hero-progress-bar span {
+    transition: none !important;
   }
 }
 </style>

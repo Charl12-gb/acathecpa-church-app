@@ -1,23 +1,25 @@
 <template>
-  <div class="container py-5 legal">
-    <div class="row">
-      <article class="col-lg-8 mx-auto">
-        <h1 class="h2 mb-2">{{ title }}</h1>
-        <p class="text-muted small mb-4">Dernière mise à jour : {{ ORGANISATION.legalUpdatedAt }}</p>
+  <div class="pub-page">
+    <PageHero eyebrow="Informations légales" :title="title" compact narrow>
+      <template #lead>Dernière mise à jour : {{ ORGANISATION.legalUpdatedAt }}</template>
+    </PageHero>
+    <section class="pub-section">
+      <article class="pub-wrap pub-wrap--narrow pub-prose">
         <slot />
       </article>
-    </div>
+    </section>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ORGANISATION } from '../config';
+import PageHero from './layout/PageHero.vue';
 
 defineProps<{ title: string }>();
 </script>
 
 <style scoped>
-.legal :deep(h2) { font-size: 1.2rem; margin-top: 2rem; margin-bottom: .75rem; }
-.legal :deep(p), .legal :deep(li) { line-height: 1.7; color: #374151; }
-.legal :deep(ul) { padding-left: 1.2rem; }
+.pub-prose > :deep(:first-child) {
+  margin-top: 0;
+}
 </style>

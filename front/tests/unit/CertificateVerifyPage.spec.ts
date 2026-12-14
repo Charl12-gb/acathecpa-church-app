@@ -34,7 +34,7 @@ describe('CertificateVerifyPage', () => {
   it('says when no certificate matches', async () => {
     mocked.verifyCertificate.mockRejectedValue({ response: { status: 404 } })
     const { wrapper } = await mountAt('/certificates/verify/CERT-FAUX')
-    expect(wrapper.get('.alert-danger').text()).toContain('Aucun certificat ne correspond au code « CERT-FAUX »')
+    expect(wrapper.get('.pub-alert--error').text()).toContain('Aucun certificat ne correspond au code « CERT-FAUX »')
   })
 
   it('puts a typed code in the URL so the result can be shared', async () => {

@@ -1,0 +1,22 @@
+// Charte du site public (couleurs du logo). À utiliser dans les styles des
+// composants : @use '<chemin relatif>/styles/brand' as *;
+$night: #0b231d; // fond sombre principal
+$night-2: #0e2923;
+$night-3: #10302a;
+$deep: #071a15; // pied de page
+$teal: #1b7a78; // globe du logo
+$teal-ink: #135b59; // texte sarcelle sur fond clair teinté
+$teal-soft: #dcebe8;
+$teal-light: #5fb8a8; // sarcelle lisible sur fond sombre
+$gold: #f4c542; // éclairs du logo
+$gold-soft: #f7e3b3;
+$brick: #c14428; // texte du logo
+$brick-soft: #f3d6cc;
+$cream: #fff8ee; // fond clair
+$sand: #f3eadb; // fond clair alterné
+$ink: #13211d; // texte principal
+$muted: #4f5b57; // texte secondaire (contraste AA sur crème)
+$line: #eadfcc; // bordures des cartes
+$field: #e2d6c2; // bordures des champs
+$display: 'Bricolage Grotesque Variable', 'Bricolage Grotesque', Inter, system-ui, sans-serif;
+$ease: cubic-bezier(0.2, 0.7, 0.2, 1);

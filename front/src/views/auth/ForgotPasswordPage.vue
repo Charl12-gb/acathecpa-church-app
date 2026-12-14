@@ -32,48 +32,54 @@ const handleSubmit = async () => {
 
 <template>
   <AuthShell
-    headline="Mot de passe oublié ?"
+    headline="Retrouvez l'accès à vos formations"
     text="Indiquez l'adresse email de votre compte : nous vous envoyons un lien pour choisir un nouveau mot de passe."
+    title="Mot de passe oublié"
+    subtitle="Vous recevrez un lien valable quelques minutes."
+    :points="[
+      'Un lien personnel envoyé à votre adresse',
+      'Valable quelques minutes, pour votre sécurité',
+      'Vos cours et certificats vous attendent',
+    ]"
   >
-    <div class="mb-4">
-      <h2 class="fw-bold mb-2 text-dark-blue">Mot de passe oublié</h2>
-      <p class="text-muted mb-0">Vous recevrez un lien valable quelques minutes.</p>
+    <div v-if="error" class="pub-alert pub-alert--error auth-alert" role="alert">
+      <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+      <span class="auth-alert-text">{{ error }}</span>
+    </div>
+    <div v-if="message" class="pub-alert pub-alert--success auth-alert" role="status">
+      <i class="bi bi-envelope-check-fill" aria-hidden="true"></i>
+      <span class="auth-alert-text">{{ message }}</span>
     </div>
 
-    <div v-if="error" class="alert alert-danger custom-alert" role="alert">
-      <i class="bi bi-exclamation-triangle-fill me-2"></i>{{ error }}
-    </div>
-    <div v-if="message" class="alert alert-success custom-alert" role="status">
-      <i class="bi bi-envelope-check-fill me-2"></i>{{ message }}
-    </div>
-
-    <form @submit.prevent="handleSubmit">
-      <div class="mb-4">
-        <label for="email" class="form-label fw-semibold">Adresse email</label>
-        <div class="input-group custom-input-group">
-          <span class="input-group-text"><i class="bi bi-envelope"></i></span>
+    <form class="auth-form" @submit.prevent="handleSubmit">
+      <div class="pub-field">
+        <label for="email" class="pub-label">Adresse email</label>
+        <div class="auth-control">
+          <i class="bi bi-envelope auth-control-icon" aria-hidden="true"></i>
           <input
-            type="email"
-            class="form-control"
             id="email"
             v-model="email"
+            type="email"
+            class="pub-input"
             placeholder="vous@exemple.com"
             autocomplete="email"
             required
           />
         </div>
       </div>
-      <div class="d-grid mb-4">
-        <button type="submit" class="btn btn-primary btn-lg custom-btn" :disabled="loading">
-          <span v-if="loading" class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
-          <span v-if="loading">Envoi en cours…</span>
-          <span v-else>Recevoir le lien <i class="bi bi-arrow-right ms-1"></i></span>
-        </button>
-      </div>
+
+      <button type="submit" class="pub-btn pub-btn--gold pub-btn--block auth-submit" :disabled="loading">
+        <template v-if="loading">
+          <span class="spinner-border auth-spinner" aria-hidden="true"></span>
+          Envoi en cours…
+        </template>
+        <template v-else>Recevoir le lien <i class="bi bi-arrow-right" aria-hidden="true"></i></template>
+      </button>
     </form>
 
-    <div class="text-center">
-      <RouterLink to="/login" class="auth-link fw-bold text-decoration-none">Retour à la connexion</RouterLink>
-    </div>
+    <p class="auth-foot">
+      Vous vous en souvenez ?
+      <RouterLink to="/login" class="auth-link">Retour à la connexion</RouterLink>
+    </p>
   </AuthShell>
 </template>

@@ -55,50 +55,110 @@ onBeforeUnmount(() => clearTimeout(timer))
 </script>
 
 <template>
-  <div class="container py-5">
-    <div class="return-card mx-auto text-center">
-      <template v-if="error">
-        <i class="bi bi-exclamation-triangle-fill text-danger display-5"></i>
-        <h1 class="h4 mt-3">Vérification impossible</h1>
-        <p class="text-muted">{{ error }}</p>
-        <RouterLink to="/dashboard" class="btn btn-outline-primary">Mon tableau de bord</RouterLink>
-      </template>
+  <div class="pub-page return-page">
+    <section class="pub-section">
+      <div class="pub-wrap">
+        <div class="return-card pub-card pub-rise" aria-live="polite">
+          <template v-if="error">
+            <span class="return-icon return-icon--error"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i></span>
+            <h1 class="return-title pub-display">Vérification impossible</h1>
+            <p class="return-text">{{ error }}</p>
+            <RouterLink to="/dashboard" class="pub-btn pub-btn--outline">Mon tableau de bord</RouterLink>
+          </template>
 
-      <template v-else-if="!payment || payment.status === 'pending'">
-        <div class="spinner-border text-warning" role="status"></div>
-        <h1 class="h4 mt-3">Vérification du paiement…</h1>
-        <p v-if="timedOut" class="text-muted">
-          La confirmation n'est pas encore arrivée. Si votre paiement a abouti, l'accès sera débloqué
-          automatiquement dans quelques minutes.
-        </p>
-        <p v-else class="text-muted">Nous confirmons votre paiement auprès de FeexPay.</p>
-      </template>
+          <template v-else-if="!payment || payment.status === 'pending'">
+            <span class="return-icon return-icon--pending"><span class="return-spinner" role="status"></span></span>
+            <h1 class="return-title pub-display">Vérification du paiement…</h1>
+            <p v-if="timedOut" class="return-text">
+              La confirmation n'est pas encore arrivée. Si votre paiement a abouti, l'accès sera débloqué
+              automatiquement dans quelques minutes.
+            </p>
+            <p v-else class="return-text">Nous confirmons votre paiement auprès de FeexPay.</p>
+          </template>
 
-      <template v-else-if="payment.status === 'completed'">
-        <i class="bi bi-check-circle-fill text-success display-5"></i>
-        <h1 class="h4 mt-3">Paiement confirmé</h1>
-        <p class="text-muted">
-          Vous avez maintenant accès à <strong>{{ target?.title }}</strong>.
-        </p>
-        <RouterLink v-if="target" :to="target.to" class="btn btn-warning">{{ target.label }}</RouterLink>
-      </template>
+          <template v-else-if="payment.status === 'completed'">
+            <span class="return-icon return-icon--success"><i class="bi bi-check-lg" aria-hidden="true"></i></span>
+            <h1 class="return-title pub-display">Paiement confirmé</h1>
+            <p class="return-text">
+              Vous avez maintenant accès à <strong>{{ target?.title }}</strong>.
+            </p>
+            <RouterLink v-if="target" :to="target.to" class="pub-btn pub-btn--gold">
+              {{ target.label }} <i class="bi bi-arrow-right" aria-hidden="true"></i>
+            </RouterLink>
+          </template>
 
-      <template v-else>
-        <i class="bi bi-x-circle-fill text-danger display-5"></i>
-        <h1 class="h4 mt-3">Paiement non abouti</h1>
-        <p class="text-muted">{{ payment.failure_message || 'Le paiement a échoué. Vous pouvez réessayer.' }}</p>
-        <RouterLink v-if="target" :to="target.to" class="btn btn-outline-primary">Revenir et réessayer</RouterLink>
-      </template>
-    </div>
+          <template v-else>
+            <span class="return-icon return-icon--error"><i class="bi bi-x-lg" aria-hidden="true"></i></span>
+            <h1 class="return-title pub-display">Paiement non abouti</h1>
+            <p class="return-text">{{ payment.failure_message || 'Le paiement a échoué. Vous pouvez réessayer.' }}</p>
+            <RouterLink v-if="target" :to="target.to" class="pub-btn pub-btn--outline">Revenir et réessayer</RouterLink>
+          </template>
+        </div>
+      </div>
+    </section>
   </div>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
+@use '../../styles/brand' as *;
+
+.return-page {
+  min-height: calc(100vh - 64px);
+}
 .return-card {
-  max-width: 520px;
-  padding: 40px 28px;
-  background: #fff;
-  border-radius: 16px;
-  box-shadow: 0 10px 30px rgba(26, 35, 50, 0.08);
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 48px 32px;
+  text-align: center;
+  box-shadow: 0 40px 80px -48px rgba($night, 0.45);
+}
+.return-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  font-size: 32px;
+}
+.return-icon--success {
+  background: $teal;
+  color: #fff;
+}
+.return-icon--error {
+  background: $brick-soft;
+  color: $brick;
+}
+.return-icon--pending {
+  background: $gold-soft;
+}
+.return-spinner {
+  width: 32px;
+  height: 32px;
+  border: 3px solid rgba($ink, 0.15);
+  border-top-color: $ink;
+  border-radius: 50%;
+  animation: return-spin 0.9s linear infinite;
+}
+@keyframes return-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.return-title {
+  margin: 20px 0 0;
+  font-size: 28px;
+  font-weight: 700;
+  color: $ink;
+}
+.return-text {
+  margin: 12px 0 28px;
+  font-size: 16px;
+  line-height: 1.6;
+  color: $muted;
+}
+@media (prefers-reduced-motion: reduce) {
+  .return-spinner {
+    animation-duration: 2.5s;
+  }
 }
 </style>

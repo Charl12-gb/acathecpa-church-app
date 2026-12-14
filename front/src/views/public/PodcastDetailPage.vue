@@ -1,138 +1,166 @@
 <template>
-    <div class="container py-5">
-        <div v-if="loading" class="text-center py-5">
-            <div class="spinner-border text-primary" role="status">
-                <span class="visually-hidden">Chargement…</span>
-            </div>
+  <div class="pub-page">
+    <!-- ═════ Chargement ═════ -->
+    <div v-if="loading" role="status">
+      <span class="visually-hidden">Chargement du podcast…</span>
+      <section class="pub-hero pub-hero--compact" aria-hidden="true">
+        <div class="pub-wrap pub-wrap--narrow">
+          <div class="sk sk--dark sk--crumbs"></div>
+          <div class="sk sk--dark sk--title"></div>
+          <div class="sk sk--dark sk--title sk--short"></div>
+          <div class="sk sk--dark sk--meta"></div>
         </div>
-
-        <div v-else-if="error" class="alert alert-danger" role="alert">
-            {{ error }}
-            <RouterLink to="/podcasts" class="alert-link ms-2">Retour aux podcasts</RouterLink>
+      </section>
+      <section class="pub-section" aria-hidden="true">
+        <div class="pub-wrap pub-wrap--narrow">
+          <div class="sk sk--card"></div>
         </div>
+      </section>
+    </div>
 
-        <template v-else-if="podcast">
-            <!-- Podcast Header -->
-            <div class="row mb-4">
-                <div class="col-lg-8 mx-auto">
-                    <nav aria-label="breadcrumb" class="mb-4">
-                        <ol class="breadcrumb">
-                            <li class="breadcrumb-item">
-                                <RouterLink to="/podcasts">Podcasts</RouterLink>
-                            </li>
-                            <li class="breadcrumb-item active" aria-current="page">
-                                {{ podcast.title }}
-                            </li>
-                        </ol>
-                    </nav>
+    <!-- ═════ Podcast introuvable ═════ -->
+    <PageHero v-else-if="error" class="detail-missing" center eyebrow="Podcasts" title="Podcast introuvable" :lead="error">
+      <template #crumbs>
+        <RouterLink to="/">Accueil</RouterLink>
+        <i class="bi bi-chevron-right crumb-sep" aria-hidden="true"></i>
+        <RouterLink to="/podcasts">Podcasts</RouterLink>
+      </template>
+      <RouterLink to="/podcasts" class="pub-btn pub-btn--gold">
+        Voir tous les podcasts <i class="bi bi-arrow-right" aria-hidden="true"></i>
+      </RouterLink>
+      <RouterLink to="/" class="pub-btn pub-btn--ghost">Retour à l'accueil</RouterLink>
+    </PageHero>
 
-                    <div class="card border-0 shadow-sm">
-                        <div class="card-body">
-                            <div class="row">
-                                <div class="col-md-4 mb-4 mb-md-0">
-                                    <img :src="coverImage" class="img-fluid rounded podcast-cover" :alt="podcast.title"
-                                        @error="fallbackImage('podcast')($event)">
-                                </div>
-                                <div class="col-md-8">
-                                    <h1 class="mb-3">{{ podcast.title }}</h1>
-
-                                    <div class="d-flex flex-wrap gap-3 mb-3">
-                                        <span v-if="podcast.format" class="badge"
-                                            :class="podcast.format === 'audio' ? 'bg-success' : 'bg-danger'">
-                                            {{ formatLabel(podcast.format) }}
-                                        </span>
-                                        <span v-if="isPremium" class="badge bg-warning text-dark">
-                                            <i class="bi bi-star-fill me-1"></i> Premium · {{ priceLabel }}
-                                        </span>
-                                        <div class="d-flex align-items-center">
-                                            <i class="bi bi-calendar me-2"></i>
-                                            <span>{{ new Date(podcast.created_at).toLocaleDateString('fr-FR') }}</span>
-                                        </div>
-                                    </div>
-
-                                    <div class="d-flex align-items-center mb-4" v-if="podcast.author">
-                                        <div class="rounded-circle bg-light p-2 me-2">
-                                            <i class="bi bi-person-circle text-primary"></i>
-                                        </div>
-                                        <span>{{ podcast.author.name }}</span>
-                                    </div>
-
-                                    <p class="lead mb-4">{{ podcast.description }}</p>
-
-                                    <div class="d-flex flex-wrap gap-2 mb-4">
-                                        <span v-for="tag in podcast.tags" :key="tag" class="badge bg-light text-dark">
-                                            {{ tag }}
-                                        </span>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Podcast Content -->
-            <div class="row">
-                <div class="col-lg-8 mx-auto">
-                    <div class="card border-0 shadow-sm mb-4">
-                        <div class="card-body">
-                            <!-- Premium gate -->
-                            <div v-if="pData.requires_payment" class="premium-gate text-center py-5">
-                                <div class="premium-icon mb-3">
-                                    <i class="bi bi-headphones"></i>
-                                </div>
-                                <h3 class="mb-2 fw-bold">Écoutez l'épisode complet</h3>
-                                <p class="text-muted mb-2">
-                                    Cet épisode est réservé à nos auditeurs premium. Débloquez-le pour
-                                    profiter de <strong>l'enregistrement intégral</strong>, des
-                                    <strong>notes d'épisode détaillées</strong> et soutenez la production
-                                    de contenus de qualité.
-                                </p>
-                                <ul class="list-unstyled text-start d-inline-block mt-3 mb-4">
-                                    <li><i class="bi bi-check2-circle text-success me-2"></i>Écoute illimitée à vie</li>
-                                    <li><i class="bi bi-check2-circle text-success me-2"></i>Streaming sur tous vos appareils</li>
-                                    <li><i class="bi bi-check2-circle text-success me-2"></i>Soutien direct à l'auteur</li>
-                                </ul>
-                                <div class="price-tag mb-3">
-                                    <span class="display-5 fw-bold text-primary">{{ priceNumber }}</span>
-                                    <span class="text-muted ms-2">XOF · paiement unique</span>
-                                </div>
-                                <button
-                                    class="btn btn-warning btn-lg px-4 mt-2"
-                                    @click="openPurchaseModal"
-                                >
-                                    <i class="bi bi-unlock-fill me-2"></i>
-                                    {{ authStore.isAuthenticated ? `Débloquer pour ${priceLabel}` : 'Se connecter pour acheter' }}
-                                </button>
-                                <p class="small text-muted mt-3 mb-0">
-                                    <i class="bi bi-shield-check me-1"></i>
-                                    Paiement sécurisé par Mobile Money ou carte · Accès dès la confirmation
-                                </p>
-                            </div>
-
-                            <template v-else>
-                            <!-- Audio Player -->
-                            <div v-if="podcast.format === 'audio'" class="audio-player mb-4">
-                                <audio controls class="w-100">
-                                    <source :src="mediaUrl" type="audio/mpeg">
-                                    Votre navigateur ne peut pas lire ce fichier audio.
-                                </audio>
-                            </div>
-
-                            <!-- Video Player -->
-                            <div v-else-if="podcast.format === 'video'" class="ratio ratio-16x9 mb-4">
-                                <iframe :src="mediaUrl" :title="podcast.title" allowfullscreen
-                                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"></iframe>
-                            </div>
-
-                            <!-- Text Content -->
-                            <div v-if="pData.content_body || podcast.content" class="podcast-content" v-html="pData.content_body || podcast.content"></div>
-                            </template>
-                        </div>
-                    </div>
-                </div>
-            </div>
+    <!-- ═════ Podcast ═════ -->
+    <template v-else-if="podcast">
+      <PageHero class="detail-hero" narrow :eyebrow="eyebrow" :title="podcast.title" :lead="podcast.description || ''">
+        <template #crumbs>
+          <RouterLink to="/">Accueil</RouterLink>
+          <i class="bi bi-chevron-right crumb-sep" aria-hidden="true"></i>
+          <RouterLink to="/podcasts">Podcasts</RouterLink>
+          <i class="bi bi-chevron-right crumb-sep" aria-hidden="true"></i>
+          <span class="crumb-current" aria-current="page">{{ podcast.title }}</span>
         </template>
+
+        <span v-if="podcast.author" class="meta-chip">
+          <span class="meta-avatar" aria-hidden="true">{{ initials(podcast.author.name) }}</span>
+          <span><span class="visually-hidden">Auteur : </span>{{ podcast.author.name }}</span>
+        </span>
+        <span class="meta-chip">
+          <i class="bi bi-calendar3" aria-hidden="true"></i>
+          <span class="visually-hidden">Publié le </span>
+          <time :datetime="podcast.created_at">{{ formatDate(podcast.created_at) }}</time>
+        </span>
+        <span v-if="isPremium" class="meta-chip meta-chip--gold">
+          <i class="bi bi-star-fill" aria-hidden="true"></i> Premium · {{ priceLabel }}
+        </span>
+      </PageHero>
+
+      <section class="pub-section detail-body">
+        <div class="pub-wrap pub-wrap--narrow">
+          <!-- Accès premium -->
+          <div v-if="pData.requires_payment" class="episode pub-rise">
+            <div class="episode-glow" aria-hidden="true"></div>
+            <div class="episode-cover" aria-hidden="true">
+              <img v-if="showCover" :src="coverImage" alt="" @error="coverBroken = true" />
+              <i v-else class="bi bi-mic-fill"></i>
+            </div>
+            <div class="episode-main">
+              <div class="episode-head">
+                <span class="pub-badge pub-badge--on-dark">
+                  <i class="bi bi-lock-fill" aria-hidden="true"></i> Épisode premium
+                </span>
+                <h2 class="gate-title">Écoutez l'épisode complet</h2>
+              </div>
+              <p class="gate-text">
+                Cet épisode est réservé à nos auditeurs premium. Débloquez-le pour profiter de
+                <strong>l'enregistrement intégral</strong>, des <strong>notes d'épisode détaillées</strong> et soutenez
+                la production de contenus de qualité.
+              </p>
+              <ul class="gate-perks">
+                <li><i class="bi bi-check-lg" aria-hidden="true"></i>Écoute illimitée à vie</li>
+                <li><i class="bi bi-check-lg" aria-hidden="true"></i>Streaming sur tous vos appareils</li>
+                <li><i class="bi bi-check-lg" aria-hidden="true"></i>Soutien direct à l'auteur</li>
+              </ul>
+              <p class="gate-price">
+                <span class="gate-amount">{{ priceNumber }}</span>
+                <span class="gate-currency">XOF · paiement unique</span>
+              </p>
+              <button type="button" class="pub-btn pub-btn--gold" @click="openPurchaseModal">
+                <i class="bi bi-unlock-fill" aria-hidden="true"></i>
+                {{ authStore.isAuthenticated ? `Débloquer pour ${priceLabel}` : 'Se connecter pour acheter' }}
+              </button>
+              <p class="gate-note">
+                <i class="bi bi-shield-check" aria-hidden="true"></i>
+                Paiement sécurisé par Mobile Money ou carte · Accès dès la confirmation
+              </p>
+            </div>
+          </div>
+
+          <template v-else>
+            <!-- Lecteur audio -->
+            <div v-if="podcast.format === 'audio'" class="episode pub-rise">
+              <div class="episode-glow" aria-hidden="true"></div>
+              <div class="episode-cover" aria-hidden="true">
+                <img v-if="showCover" :src="coverImage" alt="" @error="coverBroken = true" />
+                <i v-else class="bi bi-mic-fill"></i>
+              </div>
+              <div class="episode-main">
+                <div class="episode-head">
+                  <p class="episode-kicker">
+                    <i class="bi bi-headphones" aria-hidden="true"></i> Écouter l'épisode
+                  </p>
+                  <p class="episode-title">{{ podcast.title }}</p>
+                  <p v-if="podcast.author" class="episode-by">Par {{ podcast.author.name }}</p>
+                </div>
+                <div class="eq" :class="{ 'is-playing': playing }" aria-hidden="true">
+                  <span v-for="n in 28" :key="n" :style="eqBarStyle(n)"></span>
+                </div>
+                <audio
+                  controls
+                  class="episode-audio"
+                  @play="playing = true"
+                  @pause="playing = false"
+                  @ended="playing = false"
+                >
+                  <source :src="mediaUrl" type="audio/mpeg" />
+                  Votre navigateur ne peut pas lire ce fichier audio.
+                </audio>
+              </div>
+            </div>
+
+            <!-- Lecteur vidéo -->
+            <div v-else-if="podcast.format === 'video'" class="media-frame pub-rise">
+              <iframe
+                :src="mediaUrl"
+                :title="podcast.title"
+                allowfullscreen
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              ></iframe>
+            </div>
+
+            <!-- Notes de l'épisode -->
+            <div v-if="pData.content_body || podcast.content" v-reveal class="episode-notes">
+              <h2 class="notes-title">Notes de l'épisode</h2>
+              <div class="podcast-content pub-prose" v-html="pData.content_body || podcast.content"></div>
+            </div>
+          </template>
+
+          <!-- Mots-clés et retour -->
+          <footer v-reveal class="detail-foot">
+            <div v-if="podcast.tags?.length" class="detail-tags">
+              <h2 class="detail-foot-title">Mots-clés</h2>
+              <ul class="detail-tag-list">
+                <li v-for="tag in podcast.tags" :key="tag" class="pub-badge">{{ tag }}</li>
+              </ul>
+            </div>
+            <RouterLink to="/podcasts" class="pub-btn pub-btn--outline pub-btn--sm">
+              <i class="bi bi-arrow-left" aria-hidden="true"></i> Tous les podcasts
+            </RouterLink>
+          </footer>
+        </div>
+      </section>
+    </template>
 
     <PaymentModal
       :open="showPurchaseModal"
@@ -141,7 +169,7 @@
       @paid="onPaid"
       @continue="closePurchaseModal"
     />
-    </div>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -151,7 +179,9 @@ import { useContentStore } from '../../stores/content'
 import { useAuthStore } from '../../stores/auth'
 import type { Content } from '../../stores/content'
 import PaymentModal, { type PaymentTarget } from '../../components/payment/PaymentModal.vue'
-import { PLACEHOLDER_IMAGES, fallbackImage, formatLabel } from '../../services/ui/media'
+import PageHero from '../../components/layout/PageHero.vue'
+import { vReveal } from '../../directives/reveal'
+import { PLACEHOLDER_IMAGES, formatLabel } from '../../services/ui/media'
 
 const route = useRoute()
 const router = useRouter()
@@ -166,6 +196,10 @@ const loading = ref(true)
 const error = ref('')
 const showPurchaseModal = ref(false)
 const paid = ref(false)
+// Couverture absente ou qui ne se charge pas : pochette aux couleurs du site.
+const coverBroken = ref(false)
+// Lecteur audio en cours de lecture : anime l'égaliseur décoratif.
+const playing = ref(false)
 
 const isPremium = computed(() => !!(podcast.value?.is_premium ?? podcast.value?.isPremium))
 const priceNumber = computed(() => Math.round(podcast.value?.price ?? 0).toLocaleString('fr-FR'))
@@ -174,109 +208,496 @@ const mediaUrl = computed(() => podcast.value?.media_url || podcast.value?.media
 // Le média d'un podcast est un fichier audio ou une vidéo, pas une image :
 // on ne l'utilise comme couverture que s'il s'agit bien d'une image.
 const coverImage = computed(() =>
-    /\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i.test(mediaUrl.value) ? mediaUrl.value : PLACEHOLDER_IMAGES.podcast)
+  /\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i.test(mediaUrl.value) ? mediaUrl.value : PLACEHOLDER_IMAGES.podcast)
+const showCover = computed(() => coverImage.value !== PLACEHOLDER_IMAGES.podcast && !coverBroken.value)
+// « Podcast », ou « Podcast · Vidéo » pour un épisode filmé.
+const eyebrow = computed(() =>
+  podcast.value?.format === 'video' ? `Podcast · ${formatLabel('video')}` : 'Podcast')
+
+const formatDate = (iso: string) =>
+  new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })
+const initials = (name: string) =>
+  name.split(/\s+/).filter(Boolean).slice(0, 2).map(word => word[0]).join('').toUpperCase()
+// Hauteurs et décalages variés pour les barres de l'égaliseur.
+const eqBarStyle = (n: number) => ({ height: `${30 + ((n * 37) % 70)}%`, animationDelay: `${(n * 137) % 900}ms` })
 
 const paymentTarget = computed<PaymentTarget | null>(() =>
-    podcast.value
-        ? {
-            kind: 'podcast',
-            id: podcast.value.id,
-            title: podcast.value.title,
-            price: podcast.value.price ?? 0,
-            author: podcast.value.author?.name,
-        }
-        : null)
+  podcast.value
+    ? {
+        kind: 'podcast',
+        id: podcast.value.id,
+        title: podcast.value.title,
+        price: podcast.value.price ?? 0,
+        author: podcast.value.author?.name,
+      }
+    : null)
 
 const openPurchaseModal = () => {
-    if (!authStore.isAuthenticated) {
-        router.push({ name: 'login', query: { redirect: route.fullPath } })
-        return
-    }
-    showPurchaseModal.value = true
+  if (!authStore.isAuthenticated) {
+    router.push({ name: 'login', query: { redirect: route.fullPath } })
+    return
+  }
+  showPurchaseModal.value = true
 }
 
 // Le serveur débloque le podcast dès que FeexPay confirme le paiement.
 const onPaid = () => {
-    paid.value = true
+  paid.value = true
 }
 
 const closePurchaseModal = async () => {
-    showPurchaseModal.value = false
-    if (paid.value) {
-        paid.value = false
-        await loadPodcast()
-    }
+  showPurchaseModal.value = false
+  if (paid.value) {
+    paid.value = false
+    await loadPodcast()
+  }
 }
 
 const loadPodcast = async () => {
-    loading.value = true
-    error.value = ''
-    try {
-        const podcastId = parseInt(route.params.id as string)
-        podcast.value = await contentStore.getContent(podcastId)
-    } catch {
-        error.value = "Ce podcast est introuvable ou n'est plus disponible."
-    } finally {
-        loading.value = false
-    }
+  loading.value = true
+  error.value = ''
+  try {
+    const podcastId = parseInt(route.params.id as string)
+    podcast.value = await contentStore.getContent(podcastId)
+  } catch {
+    error.value = "Ce podcast est introuvable ou n'est plus disponible."
+  } finally {
+    loading.value = false
+  }
 }
 
 onMounted(() => {
-    loadPodcast()
+  loadPodcast()
 })
 </script>
 
-<style scoped>
-/* Tables written in the content editor */
-.podcast-content :deep(table) { width: 100%; border-collapse: collapse; margin: 1rem 0; display: block; overflow-x: auto; }
-.podcast-content :deep(th), .podcast-content :deep(td) { border: 1px solid #cbd5e1; padding: 8px 10px; vertical-align: top; }
-.podcast-content :deep(th) { background: #f4f7fb; font-weight: 700; text-align: left; }
-.podcast-content :deep(td p), .podcast-content :deep(th p) { margin: 0; }
+<style scoped lang="scss">
+@use '../../styles/brand' as *;
 
-.badge {
-    padding: 0.5rem 1rem;
+/* ═════ En-tête ═════ */
+.detail-hero :deep(.pub-title) {
+  max-width: 900px;
+  font-size: clamp(30px, 4.2vw, 50px);
+  overflow-wrap: break-word;
 }
-
-.audio-player {
-    background: #f8f9fa;
-    padding: 1rem;
-    border-radius: 0.5rem;
+.detail-hero :deep(.pub-lead) {
+  max-width: 720px;
 }
-
-.podcast-content {
-    font-size: 1.1rem;
-    line-height: 1.8;
-}
-
-.podcast-content :deep(h2),
-.podcast-content :deep(h3) {
-    margin: 2rem 0 1rem;
-}
-
-.podcast-content :deep(p) {
-    margin-bottom: 1.5rem;
-}
-
-.premium-gate {
-    background: linear-gradient(160deg, #fff8eb 0%, #fff 100%);
-    border-radius: 0.75rem;
-}
-.premium-icon {
-    width: 80px;
-    height: 80px;
-    margin: 0 auto;
-    display: grid;
-    place-items: center;
-    background: linear-gradient(135deg, #FFD86B 0%, #F4A300 100%);
-    border-radius: 50%;
-    box-shadow: 0 8px 24px rgba(244, 163, 0, 0.35);
-}
-.premium-icon i { font-size: 2.5rem; color: #fff; }
-.price-tag { line-height: 1; }
-
-.podcast-cover {
+// Contenu introuvable : bandeau plein écran, comme la page 404.
+.detail-missing {
+  display: flex;
+  align-items: center;
+  min-height: calc(100vh - 64px);
+  padding: 72px 0 96px;
+  :deep(.pub-wrap) {
     width: 100%;
-    aspect-ratio: 1;
+  }
+}
+.crumb-sep {
+  font-size: 11px;
+  color: rgba($cream, 0.4);
+}
+.crumb-current {
+  max-width: min(100%, 420px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgba($cream, 0.6);
+}
+.meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 16px;
+  border: 1px solid rgba($cream, 0.16);
+  border-radius: 999px;
+  background: rgba($cream, 0.05);
+  color: rgba($cream, 0.88);
+  font-size: 14px;
+  font-weight: 500;
+  > i {
+    color: $teal-light;
+  }
+}
+.meta-chip:has(.meta-avatar) {
+  padding-left: 6px;
+}
+.meta-avatar {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: $gold;
+  color: $ink;
+  font-family: $display;
+  font-size: 12px;
+  font-weight: 700;
+}
+.meta-chip--gold {
+  border-color: rgba($gold, 0.4);
+  background: rgba($gold, 0.12);
+  color: $gold;
+  font-weight: 600;
+  > i {
+    color: $gold;
+  }
+}
+
+/* ═════ Chargement ═════ */
+@keyframes sk-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+.sk {
+  height: 18px;
+  margin-bottom: 16px;
+  border-radius: 999px;
+  background: rgba($ink, 0.08);
+  animation: sk-pulse 1.4s ease-in-out infinite;
+}
+.sk--dark {
+  background: rgba($cream, 0.12);
+}
+.sk--crumbs {
+  width: 220px;
+  height: 14px;
+  margin-bottom: 28px;
+}
+.sk--title {
+  width: min(100%, 760px);
+  height: 44px;
+  border-radius: 14px;
+}
+.sk--short {
+  width: min(70%, 460px);
+}
+.sk--meta {
+  width: min(100%, 380px);
+  height: 40px;
+  margin: 32px 0 0;
+}
+.sk--card {
+  height: 260px;
+  border-radius: 28px;
+}
+
+/* ═════ Épisode (lecteur ou accès premium) ═════ */
+.detail-body {
+  padding-top: 64px;
+}
+.episode {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  align-items: start;
+  gap: 32px;
+  padding: 32px;
+  border-radius: 32px;
+  background: $night;
+  color: $cream;
+  box-shadow: 0 40px 80px -40px rgba($night, 0.6);
+  > * {
+    position: relative;
+  }
+}
+.episode-glow {
+  position: absolute;
+  top: -200px;
+  right: -160px;
+  width: 480px;
+  height: 480px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba($teal, 0.5), rgba($teal, 0) 65%);
+  pointer-events: none;
+}
+.episode-cover {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 22px;
+  background: radial-gradient(circle at 30% 25%, rgba($gold, 0.3), rgba($gold, 0) 55%), $teal;
+  box-shadow: 0 24px 48px -24px rgba($deep, 0.9);
+  img {
+    width: 100%;
+    height: 100%;
     object-fit: cover;
+  }
+  i {
+    font-size: 64px;
+    color: $gold;
+  }
+}
+.episode-main {
+  min-width: 0;
+  align-self: center;
+}
+.episode-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: $teal-light;
+}
+.episode-title {
+  margin: 8px 0 0;
+  font-family: $display;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  color: $cream;
+  overflow-wrap: break-word;
+}
+.episode-by {
+  margin: 6px 0 0;
+  font-size: 15px;
+  color: rgba($cream, 0.7);
+}
+.episode-audio {
+  display: block;
+  width: 100%;
+  margin-top: 20px;
+}
+
+/* Égaliseur décoratif (s'anime pendant la lecture) */
+@keyframes eq {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+.eq {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 44px;
+  margin-top: 22px;
+  span {
+    flex: 1;
+    border-radius: 3px;
+    background: rgba($cream, 0.22);
+    transform-origin: bottom;
+    &:nth-child(4n + 1) {
+      background: $gold;
+    }
+  }
+  &.is-playing span {
+    animation: eq 1.1s ease-in-out infinite;
+  }
+}
+
+/* Accès premium (dans la carte de l'épisode) */
+.gate-title {
+  margin: 16px 0 0;
+  font-family: $display;
+  font-size: clamp(24px, 3vw, 30px);
+  font-weight: 800;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  color: $cream;
+}
+.gate-text {
+  margin: 12px 0 0;
+  font-size: 16px;
+  line-height: 1.65;
+  color: rgba($cream, 0.78);
+  strong {
+    color: $cream;
+  }
+}
+.gate-perks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 22px 0 0;
+  padding: 0;
+  list-style: none;
+  li {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 14px;
+    border: 1px solid rgba($cream, 0.14);
+    border-radius: 999px;
+    font-size: 14px;
+    color: rgba($cream, 0.9);
+  }
+  i {
+    color: $teal-light;
+  }
+}
+.gate-price {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 28px 0 20px;
+}
+.gate-amount {
+  font-family: $display;
+  font-size: clamp(44px, 6vw, 56px);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: $gold;
+}
+.gate-currency {
+  font-size: 15px;
+  color: rgba($cream, 0.7);
+}
+.gate-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 18px 0 0;
+  font-size: 14px;
+  color: rgba($cream, 0.62);
+  i {
+    color: $teal-light;
+  }
+}
+
+/* Vidéo */
+.media-frame {
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  border-radius: 24px;
+  background: $night;
+  box-shadow: 0 30px 60px -36px rgba($night, 0.55);
+  iframe {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+  }
+}
+
+/* ═════ Notes de l'épisode (texte saisi dans l'éditeur) ═════ */
+.episode-notes {
+  margin-top: 56px;
+}
+.notes-title {
+  margin: 0 0 20px;
+  font-family: $display;
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: $ink;
+}
+/* ═════ Pied de page de l'épisode ═════ */
+.detail-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  margin-top: 56px;
+  padding-top: 32px;
+  border-top: 1px solid $line;
+}
+.detail-foot-title {
+  margin: 0 0 12px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: $muted;
+}
+.detail-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+// Petits écrans : pochette réduite à côté du titre, le reste en dessous.
+@media (max-width: 767.98px) {
+  .episode {
+    grid-template-columns: 88px minmax(0, 1fr);
+    gap: 20px 16px;
+  }
+  .episode-main {
+    display: contents;
+    > * {
+      position: relative;
+      grid-column: 1 / -1;
+    }
+    > .episode-head {
+      grid-column: 2;
+      grid-row: 1;
+      align-self: center;
+    }
+  }
+  .episode-cover {
+    grid-column: 1;
+    grid-row: 1;
+    border-radius: 18px;
+    i {
+      font-size: 36px;
+    }
+  }
+  .episode-head {
+    .gate-title {
+      margin-top: 10px;
+    }
+  }
+  .episode-kicker {
+    font-size: 12px;
+    letter-spacing: 0.1em;
+  }
+  .eq,
+  .gate-text,
+  .gate-perks,
+  .gate-price {
+    margin-top: 0;
+  }
+  .gate-price {
+    margin-bottom: 0;
+  }
+  .episode-audio,
+  .gate-note {
+    margin-top: 0;
+  }
+}
+@media (max-width: 575.98px) {
+  .detail-body {
+    padding-top: 40px;
+  }
+  .episode {
+    padding: 24px 20px;
+    border-radius: 24px;
+  }
+  .episode-title {
+    font-size: 20px;
+  }
+  .media-frame {
+    border-radius: 18px;
+  }
+
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sk,
+  .eq.is-playing span {
+    animation: none !important;
+  }
 }
 </style>

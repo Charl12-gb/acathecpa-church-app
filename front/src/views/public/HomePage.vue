@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, type Directive } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { RouterLink } from 'vue-router'
 import { getAllCourses } from '../../services/api/course'
 import { getTeamMembers } from '../../services/api/team'
@@ -9,6 +9,7 @@ import { imageOrPlaceholder, fallbackImage } from '../../services/ui/media'
 import { useAuthStore } from '../../stores/auth'
 import { PARTNERS, TESTIMONIALS } from '../../config'
 import logoMark from '../../assets/logo-mark.png'
+import { vReveal } from '../../directives/reveal'
 import type { Course, TeamMember } from '../../types/api'
 import type { PublicStats } from '../../types/api/authTypes'
 
@@ -113,30 +114,6 @@ const initials = (name: string) =>
 const testimonials = TESTIMONIALS
 const partners = PARTNERS
 
-// ─── Apparition des sections au défilement ───
-let observer: IntersectionObserver | null = null
-const vReveal: Directive<HTMLElement> = {
-  mounted(el) {
-    if (reduceMotion || typeof IntersectionObserver === 'undefined') return
-    observer ??= new IntersectionObserver(
-      entries => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            entry.target.classList.add('is-visible')
-            observer?.unobserve(entry.target)
-          }
-        }
-      },
-      { threshold: 0.12, rootMargin: '0px 0px -40px 0px' },
-    )
-    el.classList.add('reveal')
-    observer.observe(el)
-  },
-  unmounted(el) {
-    observer?.unobserve(el)
-  },
-}
-
 onMounted(async () => {
   getPublicStats()
     .then(data => {
@@ -167,8 +144,6 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(rafId)
-  observer?.disconnect()
-  observer = null
 })
 </script>
 
@@ -862,16 +837,6 @@ $ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 .flicker {
   animation: flicker 3.2s infinite;
-}
-// Ajoutées par la directive v-reveal (absentes si le navigateur limite les animations).
-.reveal {
-  opacity: 0;
-  transform: translateY(28px);
-  transition: opacity 0.8s $ease, transform 0.8s $ease;
-}
-.reveal.is-visible {
-  opacity: 1;
-  transform: none;
 }
 
 /* ═════ HERO ═════ */
@@ -2051,7 +2016,7 @@ $ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 /* ═════ Appel à l'action ═════ */
 .section--cta {
   padding-top: 0;
-  padding-bottom: 56px;
+  padding-bottom: 104px;
 }
 .section--sand + .section--cta,
 .section--partners + .section--cta {

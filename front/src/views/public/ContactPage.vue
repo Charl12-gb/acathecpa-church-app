@@ -4,6 +4,8 @@ import { RouterLink } from 'vue-router'
 import { sendContactMessage } from '../../services/api/contact'
 import { getApiErrorMessage } from '../../services/api/errors'
 import { ORGANISATION } from '../../config'
+import PageHero from '../../components/layout/PageHero.vue'
+import { vReveal } from '../../directives/reveal'
 
 // Coordonnées centralisées dans config.ts : seules celles qui sont renseignées s'affichent.
 const org = ORGANISATION
@@ -11,7 +13,7 @@ const phoneHref = (phone: string) => `tel:${phone.replace(/[^\d+]/g, '')}`
 const mapUrl = computed(() =>
   org.address ? `https://www.google.com/maps?q=${encodeURIComponent(org.address)}&output=embed` : ''
 )
-const socialClass = (label: string) => label.toLowerCase().replace(/[^a-z]/g, '')
+const hasCoordinates = computed(() => !!(org.address || org.phone || org.email || org.openingHours))
 
 const contactForm = ref({
   name: '',
@@ -25,7 +27,33 @@ const formSubmitted = ref(false)
 const loading = ref(false)
 const error = ref('')
 
+// Vérification avant l'envoi : un message clair sous chaque champ à corriger.
+type Field = 'name' | 'email' | 'subject' | 'message'
+const FIELDS: Field[] = ['name', 'email', 'subject', 'message']
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const fieldErrors = ref<Partial<Record<Field, string>>>({})
+
+const validate = () => {
+  const form = contactForm.value
+  const errors: Partial<Record<Field, string>> = {}
+  if (!form.name.trim()) errors.name = 'Indiquez votre nom.'
+  if (!form.email.trim()) errors.email = 'Indiquez votre adresse email.'
+  else if (!EMAIL_PATTERN.test(form.email.trim()))
+    errors.email = "Cette adresse email n'est pas valide (exemple : jean@exemple.com)."
+  if (!form.subject.trim()) errors.subject = "Indiquez l'objet de votre message."
+  if (!form.message.trim()) errors.message = 'Écrivez votre message.'
+  fieldErrors.value = errors
+  const firstInvalid = FIELDS.find(field => errors[field])
+  if (firstInvalid) document.getElementById(firstInvalid)?.focus()
+  return !firstInvalid
+}
+
+const clearFieldError = (field: Field) => {
+  if (fieldErrors.value[field]) fieldErrors.value = { ...fieldErrors.value, [field]: undefined }
+}
+
 const submitForm = async () => {
+  if (!validate()) return
   loading.value = true
   error.value = ''
   try {
@@ -46,162 +74,254 @@ const submitForm = async () => {
 </script>
 
 <template>
-  <div class="contact-page">
+  <div class="pub-page">
+    <PageHero
+      eyebrow="Contact"
+      title="Contactez-nous"
+      lead="Une question, un projet ou besoin d'informations ? Notre équipe est là pour vous accompagner."
+    >
+      <a v-if="org.email" :href="`mailto:${org.email}`" class="pub-btn pub-btn--ghost">
+        <i class="bi bi-envelope" aria-hidden="true"></i>{{ org.email }}
+      </a>
+      <a v-if="org.phone" :href="phoneHref(org.phone)" class="pub-btn pub-btn--ghost">
+        <i class="bi bi-telephone" aria-hidden="true"></i>{{ org.phone }}
+      </a>
+    </PageHero>
 
-    <!-- ════════ HERO ════════ -->
-    <section class="page-hero">
-      <div class="hero-pattern"></div>
-      <div class="hero-inner">
-        <span class="hero-badge"><i class="bi bi-chat-dots-fill"></i> Contact</span>
-        <h1 class="hero-title">Contactez-Nous</h1>
-        <p class="hero-sub">
-          Une question, un projet ou besoin d'informations ? Notre équipe est là pour vous accompagner.
-        </p>
-      </div>
-    </section>
+    <section class="pub-section">
+      <div class="pub-wrap contact-grid">
+        <!-- ═════ Formulaire ═════ -->
+        <div v-reveal class="pub-card contact-card">
+          <div class="pub-eyebrow"><span class="pub-eyebrow-dot"></span>Écrivez-nous</div>
+          <h2 class="pub-h2 contact-title">Envoyez-nous un message</h2>
+          <p class="contact-intro">
+            Remplissez le formulaire ci-dessous et nous vous répondrons dans les plus brefs délais.
+          </p>
 
-    <!-- ════════ MAIN ════════ -->
-    <div class="container">
-
-      <!-- Coordonnées (config.ts : ORGANISATION) -->
-      <div class="info-cards">
-        <div v-if="org.address" class="info-card">
-          <div class="info-icon"><i class="bi bi-geo-alt-fill"></i></div>
-          <h4>Adresse</h4>
-          <p>{{ org.address }}</p>
-        </div>
-        <div v-if="org.phone" class="info-card">
-          <div class="info-icon phone"><i class="bi bi-telephone-fill"></i></div>
-          <h4>Téléphone</h4>
-          <p><a :href="phoneHref(org.phone)">{{ org.phone }}</a></p>
-        </div>
-        <div v-if="org.email" class="info-card">
-          <div class="info-icon email"><i class="bi bi-envelope-fill"></i></div>
-          <h4>Email</h4>
-          <p class="text-break"><a :href="`mailto:${org.email}`">{{ org.email }}</a></p>
-        </div>
-        <div v-if="org.openingHours" class="info-card">
-          <div class="info-icon hours"><i class="bi bi-clock-fill"></i></div>
-          <h4>Horaires</h4>
-          <p>{{ org.openingHours }}</p>
-        </div>
-      </div>
-
-      <!-- Two columns: Form + Sidebar -->
-      <div class="contact-grid">
-
-        <!-- Form -->
-        <div class="form-card">
-          <div class="form-header">
-            <h2>Envoyez-nous un message</h2>
-            <p>Remplissez le formulaire ci-dessous et nous vous répondrons dans les plus brefs délais.</p>
-          </div>
-
-          <!-- Success -->
-          <div v-if="formSubmitted" class="success-msg">
-            <div class="success-icon"><i class="bi bi-check-circle-fill"></i></div>
-            <h3>Message envoyé !</h3>
+          <!-- Message envoyé -->
+          <div v-if="formSubmitted" class="contact-success" role="status">
+            <span class="contact-success-icon" aria-hidden="true"><i class="bi bi-check-lg"></i></span>
+            <h3 class="contact-success-title">Message envoyé !</h3>
             <p>Merci pour votre message. Nous vous répondrons très bientôt.</p>
-            <button class="btn-reset" @click="formSubmitted = false">
-              <i class="bi bi-pencil-square"></i> Envoyer un autre message
+            <button type="button" class="pub-btn pub-btn--outline" @click="formSubmitted = false">
+              <i class="bi bi-pencil-square" aria-hidden="true"></i> Envoyer un autre message
             </button>
           </div>
 
-          <!-- Error -->
-          <div v-if="error" class="error-msg">
-            <i class="bi bi-exclamation-triangle-fill"></i> {{ error }}
+          <!-- Erreur d'envoi -->
+          <div v-if="error" class="pub-alert pub-alert--error contact-alert" role="alert">
+            <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+            <span>{{ error }}</span>
           </div>
 
-          <!-- Form fields -->
-          <form v-if="!formSubmitted" @submit.prevent="submitForm" class="contact-form">
+          <form v-if="!formSubmitted" class="contact-form" novalidate @submit.prevent="submitForm">
             <!-- Honeypot: invisible to visitors and screen readers -->
             <div class="hp-field" aria-hidden="true">
               <label for="website">Site web</label>
               <input id="website" v-model="contactForm.website" type="text" name="website" tabindex="-1" autocomplete="off">
             </div>
-            <div class="form-row">
-              <div class="form-group">
-                <label for="name">Nom complet</label>
-                <div class="input-wrap">
-                  <i class="bi bi-person"></i>
-                  <input id="name" type="text" v-model="contactForm.name" placeholder="Jean Dupont" required />
-                </div>
+
+            <div class="contact-row">
+              <div class="pub-field">
+                <label for="name" class="pub-label">Nom complet</label>
+                <input
+                  id="name"
+                  v-model="contactForm.name"
+                  type="text"
+                  class="pub-input"
+                  :class="{ 'is-invalid': fieldErrors.name }"
+                  placeholder="Jean Dupont"
+                  autocomplete="name"
+                  maxlength="120"
+                  required
+                  :aria-invalid="fieldErrors.name ? 'true' : undefined"
+                  :aria-describedby="fieldErrors.name ? 'name-error' : undefined"
+                  @input="clearFieldError('name')"
+                />
+                <p v-if="fieldErrors.name" id="name-error" class="pub-field-error">
+                  <i class="bi bi-exclamation-circle" aria-hidden="true"></i> {{ fieldErrors.name }}
+                </p>
               </div>
-              <div class="form-group">
-                <label for="email">Adresse email</label>
-                <div class="input-wrap">
-                  <i class="bi bi-envelope"></i>
-                  <input id="email" type="email" v-model="contactForm.email" placeholder="jean@exemple.com" required />
-                </div>
+              <div class="pub-field">
+                <label for="email" class="pub-label">Adresse email</label>
+                <input
+                  id="email"
+                  v-model="contactForm.email"
+                  type="email"
+                  class="pub-input"
+                  :class="{ 'is-invalid': fieldErrors.email }"
+                  placeholder="jean@exemple.com"
+                  autocomplete="email"
+                  required
+                  :aria-invalid="fieldErrors.email ? 'true' : undefined"
+                  :aria-describedby="fieldErrors.email ? 'email-error' : undefined"
+                  @input="clearFieldError('email')"
+                />
+                <p v-if="fieldErrors.email" id="email-error" class="pub-field-error">
+                  <i class="bi bi-exclamation-circle" aria-hidden="true"></i> {{ fieldErrors.email }}
+                </p>
               </div>
             </div>
-            <div class="form-group">
-              <label for="subject">Sujet</label>
-              <div class="input-wrap">
-                <i class="bi bi-tag"></i>
-                <input id="subject" type="text" v-model="contactForm.subject" placeholder="Objet de votre message" required />
-              </div>
+
+            <div class="pub-field">
+              <label for="subject" class="pub-label">Sujet</label>
+              <input
+                id="subject"
+                v-model="contactForm.subject"
+                type="text"
+                class="pub-input"
+                :class="{ 'is-invalid': fieldErrors.subject }"
+                placeholder="Objet de votre message"
+                maxlength="200"
+                required
+                :aria-invalid="fieldErrors.subject ? 'true' : undefined"
+                :aria-describedby="fieldErrors.subject ? 'subject-error' : undefined"
+                @input="clearFieldError('subject')"
+              />
+              <p v-if="fieldErrors.subject" id="subject-error" class="pub-field-error">
+                <i class="bi bi-exclamation-circle" aria-hidden="true"></i> {{ fieldErrors.subject }}
+              </p>
             </div>
-            <div class="form-group">
-              <label for="message">Message</label>
-              <textarea id="message" v-model="contactForm.message" rows="5" placeholder="Écrivez votre message ici…" required></textarea>
+
+            <div class="pub-field">
+              <label for="message" class="pub-label">Message</label>
+              <textarea
+                id="message"
+                v-model="contactForm.message"
+                rows="6"
+                class="pub-input"
+                :class="{ 'is-invalid': fieldErrors.message }"
+                placeholder="Écrivez votre message ici…"
+                maxlength="5000"
+                required
+                :aria-invalid="fieldErrors.message ? 'true' : undefined"
+                :aria-describedby="fieldErrors.message ? 'message-error' : undefined"
+                @input="clearFieldError('message')"
+              ></textarea>
+              <p v-if="fieldErrors.message" id="message-error" class="pub-field-error">
+                <i class="bi bi-exclamation-circle" aria-hidden="true"></i> {{ fieldErrors.message }}
+              </p>
             </div>
-            <button type="submit" class="btn-submit" :disabled="loading">
-              <span v-if="loading" class="btn-spinner"></span>
-              <i v-else class="bi bi-send-fill"></i>
-              {{ loading ? 'Envoi en cours…' : 'Envoyer le message' }}
-            </button>
+
+            <div class="contact-submit">
+              <button type="submit" class="pub-btn pub-btn--gold" :disabled="loading">
+                <span v-if="loading" class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+                <i v-else class="bi bi-send-fill" aria-hidden="true"></i>
+                {{ loading ? 'Envoi en cours…' : 'Envoyer le message' }}
+              </button>
+              <p class="contact-privacy">
+                Vos informations servent uniquement à vous répondre.
+                <RouterLink to="/confidentialite">En savoir plus</RouterLink>
+              </p>
+            </div>
           </form>
         </div>
 
-        <!-- Sidebar -->
-        <div class="sidebar">
-          <!-- Réseaux sociaux : affichés seulement s'ils sont renseignés -->
-          <div v-if="org.socialLinks.length" class="sidebar-card">
-            <h3>Suivez-nous</h3>
-            <p class="sidebar-desc">Restez connecté avec ACATHECPA sur les réseaux sociaux.</p>
-            <div class="social-links">
-              <a
-                v-for="link in org.socialLinks"
-                :key="link.url"
-                :href="link.url"
-                target="_blank"
-                rel="noopener"
-                class="social-btn"
-                :class="socialClass(link.label)"
-                :aria-label="link.label"
-                :title="link.label"
-              >
-                <i class="bi" :class="link.icon"></i>
-              </a>
+        <!-- ═════ Colonne latérale ═════ -->
+        <aside class="contact-aside">
+          <!-- Coordonnées et réseaux (config.ts : ORGANISATION) -->
+          <div v-if="hasCoordinates || org.socialLinks.length" v-reveal class="contact-info">
+            <div class="contact-info-glow" aria-hidden="true"></div>
+            <h2 class="contact-aside-title">Nos coordonnées</h2>
+            <ul v-if="hasCoordinates" class="contact-info-list">
+              <li v-if="org.address">
+                <span class="contact-info-icon" aria-hidden="true"><i class="bi bi-geo-alt-fill"></i></span>
+                <span>
+                  <span class="contact-info-label">Adresse</span>
+                  <span class="contact-info-value">{{ org.address }}</span>
+                </span>
+              </li>
+              <li v-if="org.phone">
+                <span class="contact-info-icon" aria-hidden="true"><i class="bi bi-telephone-fill"></i></span>
+                <span>
+                  <span class="contact-info-label">Téléphone</span>
+                  <a :href="phoneHref(org.phone)" class="contact-info-value">{{ org.phone }}</a>
+                </span>
+              </li>
+              <li v-if="org.email">
+                <span class="contact-info-icon" aria-hidden="true"><i class="bi bi-envelope-fill"></i></span>
+                <span>
+                  <span class="contact-info-label">Email</span>
+                  <a :href="`mailto:${org.email}`" class="contact-info-value">{{ org.email }}</a>
+                </span>
+              </li>
+              <li v-if="org.openingHours">
+                <span class="contact-info-icon" aria-hidden="true"><i class="bi bi-clock-fill"></i></span>
+                <span>
+                  <span class="contact-info-label">Horaires</span>
+                  <span class="contact-info-value">{{ org.openingHours }}</span>
+                </span>
+              </li>
+            </ul>
+
+            <!-- Réseaux sociaux : affichés seulement s'ils sont renseignés -->
+            <div v-if="org.socialLinks.length" class="contact-socials">
+              <p class="contact-info-label">Suivez-nous</p>
+              <div class="contact-social-list">
+                <a
+                  v-for="link in org.socialLinks"
+                  :key="link.url"
+                  :href="link.url"
+                  target="_blank"
+                  rel="noopener"
+                  class="contact-social"
+                  :aria-label="link.label"
+                  :title="link.label"
+                >
+                  <i class="bi" :class="link.icon" aria-hidden="true"></i>
+                </a>
+              </div>
             </div>
           </div>
 
           <!-- Liens utiles (pages existantes de la plateforme) -->
-          <div class="sidebar-card highlight">
-            <div class="highlight-icon"><i class="bi bi-question-circle-fill"></i></div>
-            <h3>Besoin d'aide ?</h3>
-            <p class="sidebar-desc">Quelques réponses rapides avant de nous écrire :</p>
-            <ul class="help-links">
+          <div v-reveal class="contact-help">
+            <span class="contact-help-icon" aria-hidden="true"><i class="bi bi-question-lg"></i></span>
+            <h2 class="contact-aside-title">Besoin d'aide ?</h2>
+            <p class="contact-help-intro">Quelques réponses rapides avant de nous écrire :</p>
+            <ul class="contact-help-links">
               <li v-if="org.faqUrl">
-                <a :href="org.faqUrl" target="_blank" rel="noopener"><i class="bi bi-patch-question"></i> Questions fréquentes</a>
+                <a :href="org.faqUrl" target="_blank" rel="noopener">
+                  <i class="bi bi-patch-question" aria-hidden="true"></i> Questions fréquentes
+                  <i class="bi bi-arrow-right contact-help-arrow" aria-hidden="true"></i>
+                </a>
               </li>
-              <li><RouterLink to="/browse-courses"><i class="bi bi-mortarboard"></i> Découvrir les formations</RouterLink></li>
-              <li><RouterLink to="/forgot-password"><i class="bi bi-key"></i> Mot de passe oublié</RouterLink></li>
-              <li><RouterLink to="/certificates/verify"><i class="bi bi-patch-check"></i> Vérifier un certificat</RouterLink></li>
-              <li><RouterLink to="/confidentialite"><i class="bi bi-shield-lock"></i> Vos données personnelles</RouterLink></li>
+              <li>
+                <RouterLink to="/browse-courses">
+                  <i class="bi bi-mortarboard" aria-hidden="true"></i> Découvrir les formations
+                  <i class="bi bi-arrow-right contact-help-arrow" aria-hidden="true"></i>
+                </RouterLink>
+              </li>
+              <li>
+                <RouterLink to="/forgot-password">
+                  <i class="bi bi-key" aria-hidden="true"></i> Mot de passe oublié
+                  <i class="bi bi-arrow-right contact-help-arrow" aria-hidden="true"></i>
+                </RouterLink>
+              </li>
+              <li>
+                <RouterLink to="/certificates/verify">
+                  <i class="bi bi-patch-check" aria-hidden="true"></i> Vérifier un certificat
+                  <i class="bi bi-arrow-right contact-help-arrow" aria-hidden="true"></i>
+                </RouterLink>
+              </li>
+              <li>
+                <RouterLink to="/confidentialite">
+                  <i class="bi bi-shield-lock" aria-hidden="true"></i> Vos données personnelles
+                  <i class="bi bi-arrow-right contact-help-arrow" aria-hidden="true"></i>
+                </RouterLink>
+              </li>
             </ul>
           </div>
-        </div>
+        </aside>
       </div>
 
       <!-- Carte : seulement si une adresse est renseignée -->
-      <div v-if="mapUrl" class="map-section">
-        <div class="map-header">
-          <i class="bi bi-pin-map-fill"></i>
-          <h3>Notre localisation</h3>
-        </div>
-        <div class="map-container">
+      <div v-if="mapUrl" v-reveal class="pub-wrap">
+        <div class="contact-map">
+          <div class="contact-map-head">
+            <i class="bi bi-pin-map-fill" aria-hidden="true"></i>
+            <h2 class="contact-aside-title">Notre localisation</h2>
+          </div>
           <iframe
             :src="mapUrl"
             title="Localisation d'ACATHECPA sur Google Maps"
@@ -211,441 +331,369 @@ const submitForm = async () => {
           ></iframe>
         </div>
       </div>
-    </div>
+    </section>
   </div>
 </template>
 
 <style scoped lang="scss">
-@use "sass:color";
+@use '../../styles/brand' as *;
 
 .hp-field { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
 
-$primary:    #C14428;
-$secondary:  #1B7A78;
-$accent:     #F4A300;
-$success:    #27664B;
-$neutral:    #FFF8EE;
-$dark:       #1a1a1a;
-$text:       #2C2C2C;
-$text-light: #5a6474;
-$border:     #e7e0d4;
-$radius:     12px;
-$radius-lg:  18px;
-$shadow-sm:  0 2px 8px rgba(0,0,0,.05);
-$shadow:     0 4px 20px rgba(0,0,0,.07);
-$shadow-lg:  0 8px 40px rgba(0,0,0,.10);
-
-.contact-page {
-  min-height: 100vh;
-  background: $neutral;
-}
-
-/* ═══════ HERO ═══════ */
-.page-hero {
-  position: relative;
-  background: linear-gradient(160deg, $success 0%, color.adjust($secondary, $lightness: -10%) 100%);
-  padding: 110px 24px 60px;
-  text-align: center;
-  overflow: hidden;
-}
-.hero-pattern {
-  position: absolute;
-  inset: 0;
-  background: url("data:image/svg+xml,%3Csvg width='40' height='40' viewBox='0 0 40 40' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%23ffffff' fill-opacity='0.04' fill-rule='evenodd'%3E%3Cpath d='M0 40L40 0H20L0 20M40 40V20L20 40'/%3E%3C/g%3E%3C/svg%3E");
-  z-index: 0;
-}
-.hero-inner {
-  position: relative;
-  z-index: 1;
-  max-width: 600px;
-  margin: 0 auto;
-}
-.hero-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 16px;
-  border-radius: 20px;
-  background: rgba(#fff, .14);
-  color: #fff;
-  font-size: .78rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: .06em;
-  margin-bottom: 18px;
-  backdrop-filter: blur(4px);
-}
-.hero-title {
-  font-size: 2.6rem;
-  font-weight: 800;
-  color: #fff;
-  margin: 0 0 12px;
-  line-height: 1.15;
-}
-.hero-sub {
-  font-size: 1.05rem;
-  color: rgba(#fff, .82);
-  margin: 0;
-  line-height: 1.6;
-}
-
-/* ═══════ CONTAINER ═══════ */
-.container {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 0 24px 60px;
-}
-
-/* ═══════ INFO CARDS ═══════ */
-.info-cards {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 20px;
-  margin-top: -40px;
-  position: relative;
-  z-index: 2;
-  margin-bottom: 40px;
-}
-.info-card {
-  flex: 1 1 220px;
-  max-width: 300px;
-  background: #fff;
-  border-radius: $radius-lg;
-  border: 1px solid $border;
-  padding: 24px 20px;
-  text-align: center;
-  box-shadow: $shadow;
-  transition: transform .25s, box-shadow .25s;
-  &:hover { transform: translateY(-3px); box-shadow: $shadow-lg; }
-  h4 {
-    font-size: .92rem;
-    font-weight: 700;
-    color: $dark;
-    margin: 0 0 6px;
-  }
-  p {
-    font-size: .82rem;
-    color: $text-light;
-    margin: 0;
-    line-height: 1.5;
-  }
-  a { color: inherit; }
-  a:hover { color: $primary; }
-}
-.info-icon {
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
-  display: grid;
-  place-items: center;
-  margin: 0 auto 14px;
-  font-size: 1.15rem;
-  color: #fff;
-  background: $secondary;
-  &.phone { background: $primary; }
-  &.email { background: $accent; color: $dark; }
-  &.hours { background: $success; }
-}
-
-/* ═══════ CONTACT GRID ═══════ */
 .contact-grid {
   display: grid;
-  grid-template-columns: 1fr 360px;
-  gap: 28px;
-  margin-bottom: 40px;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  align-items: start;
+  gap: 32px;
 }
 
-/* ── Form Card ── */
-.form-card {
-  background: #fff;
-  border-radius: $radius-lg;
-  border: 1px solid $border;
-  padding: 36px;
-  box-shadow: $shadow;
+/* ═════ Formulaire ═════ */
+.contact-card {
+  padding: 44px;
+  box-shadow: 0 30px 60px -44px rgba($night, 0.4);
 }
-.form-header {
-  margin-bottom: 28px;
-  h2 {
-    font-size: 1.4rem;
-    font-weight: 800;
-    color: $dark;
-    margin: 0 0 8px;
-  }
-  p {
-    font-size: .9rem;
-    color: $text-light;
-    margin: 0;
-  }
+.contact-title {
+  font-size: clamp(26px, 3vw, 36px);
+}
+.contact-intro {
+  margin: 12px 0 32px;
+  font-size: 16px;
+  line-height: 1.6;
+  color: $muted;
+}
+.contact-alert {
+  margin-bottom: 24px;
 }
 .contact-form {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 22px;
 }
-.form-row {
+.contact-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 18px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px;
 }
-.form-group {
+.pub-field-error {
   display: flex;
-  flex-direction: column;
+  align-items: flex-start;
   gap: 6px;
-  label {
-    font-size: .82rem;
-    font-weight: 600;
-    color: $text;
+  margin: 0;
+  font-weight: 500;
+  i {
+    margin-top: 2px;
   }
 }
-.input-wrap {
-  position: relative;
-  i {
-    position: absolute;
-    left: 14px;
-    top: 50%;
-    transform: translateY(-50%);
-    color: #b0a898;
-    font-size: .88rem;
+.contact-submit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 24px;
+  margin-top: 6px;
+  .pub-btn {
+    min-height: 54px;
+    padding: 12px 30px;
   }
-  input {
-    width: 100%;
-    padding: 12px 14px 12px 40px;
-    border-radius: 10px;
-    border: 1px solid $border;
-    background: $neutral;
-    font-size: .9rem;
-    color: $text;
-    outline: none;
-    transition: border-color .2s, box-shadow .2s;
-    &::placeholder { color: #c4b9a8; }
-    &:focus {
-      border-color: $secondary;
-      box-shadow: 0 0 0 3px rgba($secondary, .1);
-      background: #fff;
+}
+.contact-privacy {
+  flex: 1 1 220px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: $muted;
+  a {
+    color: $teal;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    white-space: nowrap;
+    &:hover {
+      color: $brick;
     }
   }
 }
-textarea {
-  width: 100%;
-  padding: 12px 14px;
-  border-radius: 10px;
-  border: 1px solid $border;
-  background: $neutral;
-  font-size: .9rem;
-  color: $text;
-  resize: vertical;
-  min-height: 120px;
-  outline: none;
-  font-family: inherit;
-  transition: border-color .2s, box-shadow .2s;
-  &::placeholder { color: #c4b9a8; }
-  &:focus {
-    border-color: $secondary;
-    box-shadow: 0 0 0 3px rgba($secondary, .1);
-    background: #fff;
+
+/* Message envoyé */
+.contact-success {
+  padding: 36px 24px;
+  border-radius: 20px;
+  background: $teal-soft;
+  text-align: center;
+  p {
+    margin: 8px 0 24px;
+    color: $teal-ink;
   }
 }
-.btn-submit {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 14px 32px;
-  border-radius: 10px;
-  border: none;
-  background: $secondary;
-  color: #fff;
-  font-weight: 700;
-  font-size: .95rem;
-  cursor: pointer;
-  transition: all .25s;
-  align-self: flex-start;
-  &:hover:not(:disabled) { background: color.adjust($secondary, $lightness: -8%); transform: translateY(-1px); box-shadow: 0 4px 16px rgba($secondary, .3); }
-  &:disabled { opacity: .65; cursor: not-allowed; }
-}
-.btn-spinner {
-  width: 16px; height: 16px;
-  border: 2px solid rgba(#fff, .3);
-  border-top-color: #fff;
-  border-radius: 50%;
-  animation: spin .6s linear infinite;
-}
-@keyframes spin { to { transform: rotate(360deg); } }
-
-/* Success */
-.success-msg {
-  text-align: center;
-  padding: 40px 20px;
-}
-.success-icon {
-  width: 64px; height: 64px;
-  border-radius: 50%;
-  background: rgba($success, .1);
-  display: grid;
+.contact-success-icon {
+  display: inline-grid;
   place-items: center;
-  margin: 0 auto 18px;
-  i { font-size: 1.8rem; color: $success; }
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: $teal;
+  color: #fff;
+  font-size: 30px;
 }
-.success-msg h3 {
-  font-size: 1.25rem;
+.contact-success-title {
+  margin: 18px 0 0;
+  font-family: $display;
+  font-size: 24px;
   font-weight: 700;
-  color: $dark;
-  margin: 0 0 8px;
-}
-.success-msg p {
-  font-size: .92rem;
-  color: $text-light;
-  margin: 0 0 24px;
-}
-.btn-reset {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 22px;
-  border-radius: 8px;
-  border: 1px solid $border;
-  background: #fff;
-  color: $text;
-  font-weight: 600;
-  font-size: .85rem;
-  cursor: pointer;
-  transition: .2s;
-  &:hover { border-color: $secondary; color: $secondary; }
-}
-/* Error */
-.error-msg {
-  padding: 14px 18px;
-  border-radius: 10px;
-  background: rgba($primary, .06);
-  border: 1px solid rgba($primary, .15);
-  color: $primary;
-  font-size: .88rem;
-  font-weight: 600;
-  margin-bottom: 18px;
-  i { margin-right: 6px; }
+  color: $ink;
 }
 
-/* ── Sidebar ── */
-.sidebar {
+/* ═════ Colonne latérale ═════ */
+.contact-aside {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.contact-aside-title {
+  margin: 0;
+  font-family: $display;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: inherit;
+}
+.contact-info {
+  position: relative;
+  overflow: hidden;
+  padding: 32px;
+  border-radius: 28px;
+  background: $night;
+  color: $cream;
+  box-shadow: 0 40px 80px -40px rgba($night, 0.6);
+  > * {
+    position: relative;
+  }
+}
+.contact-info-glow {
+  position: absolute;
+  top: -160px;
+  right: -140px;
+  width: 360px;
+  height: 360px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba($gold, 0.18), rgba($gold, 0) 65%);
+  pointer-events: none;
+}
+.contact-info-list {
   display: flex;
   flex-direction: column;
   gap: 20px;
-}
-.sidebar-card {
-  background: #fff;
-  border-radius: $radius-lg;
-  border: 1px solid $border;
-  padding: 28px 24px;
-  box-shadow: $shadow-sm;
-  h3 {
-    font-size: 1.08rem;
-    font-weight: 700;
-    color: $dark;
-    margin: 0 0 8px;
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+  li {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    min-width: 0;
+    > span:last-child {
+      min-width: 0;
+    }
   }
 }
-.sidebar-desc {
-  font-size: .85rem;
-  color: $text-light;
-  line-height: 1.55;
-  margin: 0 0 18px;
-}
-.social-links {
-  display: flex;
-  gap: 10px;
-}
-.social-btn {
-  width: 44px; height: 44px;
-  border-radius: 12px;
+.contact-info-icon {
   display: grid;
   place-items: center;
-  font-size: 1.1rem;
-  color: #fff;
-  background: $secondary;
-  text-decoration: none;
-  transition: transform .2s, box-shadow .2s;
-  &:hover { transform: translateY(-2px); box-shadow: $shadow; }
-  &.facebook { background: #1877F2; }
-  &.twitter, &.x { background: #14171A; }
-  &.linkedin { background: #0A66C2; }
-  &.whatsapp { background: #25D366; }
-  &.instagram { background: linear-gradient(135deg, #f09433, #e6683c, #dc2743, #cc2366, #bc1888); }
-  &.youtube { background: #FF0000; }
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: rgba($gold, 0.14);
+  color: $gold;
+  font-size: 18px;
 }
-.help-links {
-  list-style: none;
+.contact-info-label {
+  display: block;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: $teal-light;
+}
+.contact-info-value {
+  display: block;
+  margin-top: 4px;
+  font-size: 16px;
+  line-height: 1.5;
+  color: $cream;
+  overflow-wrap: anywhere;
+}
+a.contact-info-value {
+  text-decoration: underline;
+  text-decoration-color: rgba($cream, 0.3);
+  text-underline-offset: 4px;
+  &:hover {
+    color: $gold;
+    text-decoration-color: $gold;
+  }
+  &:focus-visible {
+    outline: 3px solid $gold;
+    outline-offset: 3px;
+    border-radius: 4px;
+  }
+}
+.contact-socials {
+  margin-top: 28px;
+  padding-top: 24px;
+  border-top: 1px solid rgba($cream, 0.12);
+}
+.contact-social-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+.contact-social {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid rgba($cream, 0.2);
+  border-radius: 50%;
+  color: $cream;
+  font-size: 18px;
+  transition: background 0.2s, color 0.2s, border-color 0.2s, transform 0.2s;
+  &:hover {
+    background: $gold;
+    border-color: $gold;
+    color: $ink;
+    transform: translateY(-2px);
+  }
+  &:focus-visible {
+    outline: 3px solid $gold;
+    outline-offset: 3px;
+  }
+}
+
+.contact-help {
+  padding: 32px;
+  border: 1px solid $line;
+  border-radius: 28px;
+  background: $sand;
+  color: $ink;
+}
+.contact-help-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 18px;
+  border-radius: 16px;
+  background: $gold;
+  color: $ink;
+  font-size: 24px;
+}
+.contact-help-intro {
+  margin: 8px 0 16px;
+  font-size: 15px;
+  line-height: 1.55;
+  color: $muted;
+}
+.contact-help-links {
   margin: 0;
   padding: 0;
-  li + li { margin-top: 10px; }
+  list-style: none;
+  li + li {
+    border-top: 1px solid $line;
+  }
   a {
-    display: inline-flex;
+    display: flex;
     align-items: center;
-    gap: 8px;
-    font-size: .88rem;
+    gap: 12px;
+    min-height: 48px;
+    padding: 10px 0;
+    font-size: 15px;
     font-weight: 600;
-    color: $secondary;
+    color: $ink;
     text-decoration: none;
-    &:hover { color: $primary; }
+    > i:first-child {
+      font-size: 18px;
+      color: $teal;
+    }
+    &:hover {
+      color: $teal-ink;
+    }
+    &:hover .contact-help-arrow {
+      transform: translateX(4px);
+      color: $brick;
+    }
+    &:focus-visible {
+      outline: 3px solid $teal;
+      outline-offset: 2px;
+      border-radius: 8px;
+    }
   }
 }
-.sidebar-card.highlight {
-  background: linear-gradient(135deg, rgba($accent, .08), rgba($accent, .03));
-  border-color: rgba($accent, .2);
-}
-.highlight-icon {
-  width: 44px; height: 44px;
-  border-radius: 12px;
-  background: rgba($accent, .15);
-  display: grid;
-  place-items: center;
-  margin-bottom: 14px;
-  i { font-size: 1.2rem; color: color.adjust($accent, $lightness: -10%); }
+.contact-help-arrow {
+  margin-left: auto;
+  font-size: 15px;
+  color: $muted;
+  transition: transform 0.25s ease, color 0.25s ease;
 }
 
-/* ═══════ MAP ═══════ */
-.map-section {
-  background: #fff;
-  border-radius: $radius-lg;
-  border: 1px solid $border;
+/* ═════ Carte ═════ */
+.contact-map {
   overflow: hidden;
-  box-shadow: $shadow-sm;
+  margin-top: 32px;
+  border: 1px solid $line;
+  border-radius: 28px;
+  background: #fff;
+  iframe {
+    display: block;
+    width: 100%;
+    height: 360px;
+    border: 0;
+  }
 }
-.map-header {
+.contact-map-head {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 18px 24px;
-  border-bottom: 1px solid $border;
-  i { font-size: 1.1rem; color: $primary; }
-  h3 {
-    font-size: 1rem;
-    font-weight: 700;
-    color: $dark;
-    margin: 0;
-  }
-}
-.map-container {
-  height: 320px;
-  overflow: hidden;
-  iframe {
-    width: 100%;
-    height: 100%;
-    border: 0;
-    display: block;
+  gap: 12px;
+  padding: 20px 28px;
+  border-bottom: 1px solid $line;
+  > i {
+    font-size: 20px;
+    color: $brick;
   }
 }
 
-/* ═══════ RESPONSIVE ═══════ */
-@media (max-width: 992px) {
-  .contact-grid { grid-template-columns: 1fr; }
+/* ═════ Écrans moyens et petits ═════ */
+@media (max-width: 991.98px) {
+  .contact-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 @media (max-width: 640px) {
-  .page-hero { padding: 90px 18px 42px; }
-  .hero-title { font-size: 1.8rem; }
-  .info-cards { gap: 14px; margin-top: -30px; }
-  .form-card { padding: 24px 18px; }
-  .form-row { grid-template-columns: 1fr; }
-  .map-container { height: 220px; }
+  .contact-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 575.98px) {
+  .contact-card {
+    padding: 28px 22px;
+  }
+  .contact-info,
+  .contact-help {
+    padding: 28px 22px;
+    border-radius: 24px;
+  }
+  .contact-submit .pub-btn {
+    width: 100%;
+  }
+  .contact-map iframe {
+    height: 240px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .contact-social,
+  .contact-help-arrow {
+    transition: none !important;
+    transform: none !important;
+  }
 }
 </style>

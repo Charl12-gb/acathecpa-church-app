@@ -1,0 +1,675 @@
+// Composants visuels communs aux pages publiques (même charte que la page
+// d'accueil). Classes préfixées « pub- » pour ne pas croiser Bootstrap ni les
+// styles globaux (.btn, .card) de style.css.
+@use './brand' as *;
+
+.pub-page {
+  background: $cream;
+  color: $ink;
+  overflow-x: clip;
+}
+.pub-wrap {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+.pub-wrap--narrow {
+  max-width: 820px;
+}
+.pub-display {
+  font-family: $display;
+  letter-spacing: -0.02em;
+}
+.pub-section {
+  padding: 80px 0;
+}
+.pub-section--tight {
+  padding: 48px 0;
+}
+.pub-section--sand {
+  background: $sand;
+}
+
+/* ═════ En-tête de page (bandeau sombre) ═════ */
+.pub-hero {
+  position: relative;
+  overflow: hidden;
+  padding: 64px 0 72px;
+  background: $night;
+  color: $cream;
+
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  &::before {
+    top: -260px;
+    right: -200px;
+    width: 680px;
+    height: 680px;
+    background: radial-gradient(circle, rgba($gold, 0.15), rgba($gold, 0) 65%);
+  }
+  &::after {
+    bottom: -320px;
+    left: -220px;
+    width: 640px;
+    height: 640px;
+    background: radial-gradient(circle, rgba($teal, 0.36), rgba($teal, 0) 65%);
+  }
+  > * {
+    position: relative;
+    z-index: 1;
+  }
+}
+.pub-hero--center {
+  text-align: center;
+  .pub-lead {
+    margin-left: auto;
+    margin-right: auto;
+  }
+  .pub-crumbs,
+  .pub-hero-extra {
+    justify-content: center;
+  }
+}
+.pub-hero--compact {
+  padding: 48px 0 56px;
+}
+.pub-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 20px;
+  font-size: 14px;
+  color: rgba($cream, 0.6);
+  a {
+    color: rgba($cream, 0.82);
+    text-decoration: none;
+    &:hover {
+      color: $gold;
+    }
+  }
+}
+.pub-hero-extra {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 32px;
+}
+
+/* ═════ Titres ═════ */
+.pub-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: $teal;
+}
+.pub-eyebrow-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: $brick;
+}
+.pub-hero .pub-eyebrow {
+  color: $gold;
+  .pub-eyebrow-dot {
+    background: $gold;
+  }
+}
+.pub-title {
+  margin: 16px 0 0;
+  font-family: $display;
+  font-size: clamp(34px, 5vw, 62px);
+  line-height: 1.04;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: inherit;
+}
+.pub-h2 {
+  margin: 12px 0 0;
+  font-family: $display;
+  font-size: clamp(26px, 3.2vw, 40px);
+  line-height: 1.08;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: inherit;
+}
+.pub-lead {
+  margin: 18px 0 0;
+  max-width: 640px;
+  font-size: 18px;
+  line-height: 1.65;
+  color: $muted;
+}
+.pub-hero .pub-lead {
+  color: rgba($cream, 0.78);
+}
+
+/* ═════ Boutons ═════ */
+.pub-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 12px 24px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.2s ease, color 0.2s ease,
+    border-color 0.2s ease;
+  &:hover {
+    transform: translateY(-2px);
+  }
+  &:focus-visible {
+    outline: 3px solid $gold;
+    outline-offset: 3px;
+  }
+  &:disabled,
+  &.disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+    transform: none;
+  }
+  i {
+    transition: transform 0.25s ease;
+  }
+  &:hover .bi-arrow-right {
+    transform: translateX(4px);
+  }
+}
+.pub-btn--gold {
+  background: $gold;
+  color: $ink;
+  font-weight: 700;
+  &:hover {
+    color: $ink;
+    box-shadow: 0 14px 28px -14px rgba($gold, 0.8);
+  }
+}
+.pub-btn--ink {
+  background: $ink;
+  color: $cream;
+  &:hover {
+    color: $cream;
+    box-shadow: 0 14px 28px -14px rgba($ink, 0.6);
+  }
+}
+.pub-btn--teal {
+  background: $teal;
+  color: #fff;
+  &:hover {
+    color: #fff;
+    background: $teal-ink;
+  }
+}
+.pub-btn--ghost {
+  background: transparent;
+  border-color: rgba($cream, 0.32);
+  color: $cream;
+  &:hover {
+    color: $gold;
+    border-color: $gold;
+  }
+}
+.pub-btn--outline {
+  background: #fff;
+  border-color: $field;
+  color: $ink;
+  &:hover {
+    color: $ink;
+    border-color: $ink;
+  }
+}
+.pub-btn--sm {
+  min-height: 40px;
+  padding: 8px 16px;
+  font-size: 14px;
+}
+.pub-btn--block {
+  width: 100%;
+}
+
+/* ═════ Cartes ═════ */
+.pub-card {
+  position: relative;
+  background: #fff;
+  border: 1px solid $line;
+  border-radius: 24px;
+  color: $ink;
+}
+.pub-card--pad {
+  padding: 32px;
+}
+a.pub-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  text-decoration: none;
+  &:hover {
+    color: $ink;
+  }
+  &:focus-visible {
+    outline: 3px solid $teal;
+    outline-offset: 3px;
+  }
+}
+.pub-lift {
+  transition: transform 0.35s ease, box-shadow 0.35s ease;
+  &:hover {
+    transform: translateY(-6px);
+    box-shadow: 0 28px 50px -26px rgba($night, 0.45);
+  }
+}
+.pub-card-media {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  background: $teal-soft;
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: transform 0.6s ease;
+  }
+}
+.pub-lift:hover .pub-card-media img {
+  transform: scale(1.05);
+}
+.pub-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 24px;
+}
+
+/* ═════ Filtres et étiquettes ═════ */
+.pub-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.pub-chip {
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 1px solid $field;
+  border-radius: 999px;
+  background: #fff;
+  color: $ink;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.25s, color 0.25s, border-color 0.25s;
+  &:hover {
+    border-color: $ink;
+  }
+  &.active {
+    background: $ink;
+    border-color: $ink;
+    color: $cream;
+  }
+  &:focus-visible {
+    outline: 3px solid $teal;
+    outline-offset: 2px;
+  }
+}
+.pub-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: $teal-soft;
+  color: $teal-ink;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.pub-badge--gold {
+  background: $gold-soft;
+  color: #5c4100;
+}
+.pub-badge--brick {
+  background: $brick-soft;
+  color: #7e2a17;
+}
+.pub-badge--dark {
+  background: rgba($night, 0.78);
+  color: $cream;
+}
+.pub-badge--on-dark {
+  background: rgba($gold, 0.14);
+  color: $gold;
+}
+
+/* ═════ Formulaires ═════ */
+.pub-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pub-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: $ink;
+}
+.pub-input {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 16px;
+  border: 1px solid $field;
+  border-radius: 14px;
+  background: #fff;
+  color: $ink;
+  font: inherit;
+  font-size: 16px;
+  transition: border-color 0.2s, box-shadow 0.2s;
+  &::placeholder {
+    color: #7d8682;
+  }
+  &:focus {
+    outline: none;
+    border-color: $teal;
+    box-shadow: 0 0 0 4px rgba($teal, 0.16);
+  }
+  &.is-invalid {
+    border-color: $brick;
+  }
+}
+textarea.pub-input {
+  min-height: 140px;
+  resize: vertical;
+}
+select.pub-input {
+  appearance: none;
+  padding-right: 44px;
+  background: #fff
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%2313211d' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3E%3C/svg%3E")
+    no-repeat right 16px center / 14px;
+}
+.pub-field-error {
+  font-size: 14px;
+  color: #a33a22;
+}
+.pub-search {
+  position: relative;
+  width: 100%;
+  max-width: 560px;
+  > i {
+    position: absolute;
+    top: 50%;
+    left: 20px;
+    transform: translateY(-50%);
+    color: $muted;
+    font-size: 18px;
+    pointer-events: none;
+  }
+  .pub-input {
+    min-height: 56px;
+    padding-left: 52px;
+    border-radius: 999px;
+    border-color: transparent;
+  }
+}
+
+/* ═════ Messages ═════ */
+.pub-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 18px;
+  border-radius: 16px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.pub-alert--success {
+  background: $teal-soft;
+  color: $teal-ink;
+}
+.pub-alert--error {
+  background: $brick-soft;
+  color: #7e2a17;
+}
+.pub-alert--info {
+  background: $gold-soft;
+  color: #5c4100;
+}
+.pub-empty {
+  padding: 64px 24px;
+  text-align: center;
+  color: $muted;
+  font-size: 16px;
+  > i {
+    display: block;
+    margin-bottom: 12px;
+    font-size: 40px;
+    color: $teal;
+  }
+}
+
+/* ═════ Texte long (pages légales, articles) ═════ */
+.pub-prose {
+  font-size: 17px;
+  line-height: 1.75;
+  overflow-wrap: break-word;
+  color: #2c3834;
+  h2 {
+    margin: 44px 0 12px;
+    font-family: $display;
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+    color: $ink;
+  }
+  h3 {
+    margin: 32px 0 10px;
+    font-family: $display;
+    font-size: 21px;
+    font-weight: 700;
+    color: $ink;
+  }
+  p {
+    margin: 0 0 16px;
+  }
+  ul,
+  ol {
+    margin: 0 0 16px;
+    padding-left: 1.3rem;
+  }
+  li {
+    margin: 6px 0;
+  }
+  li::marker {
+    color: $teal;
+  }
+  a {
+    color: $teal;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    &:hover {
+      color: $brick;
+    }
+  }
+  blockquote {
+    margin: 24px 0;
+    padding: 20px 24px;
+    border-radius: 16px;
+    background: $sand;
+    font-size: 18px;
+  }
+  blockquote {
+    border-left: 4px solid $gold;
+    p:last-child {
+      margin-bottom: 0;
+    }
+  }
+  img,
+  video,
+  iframe {
+    display: block;
+    max-width: 100%;
+    margin: 28px auto;
+  }
+  img {
+    height: auto;
+    border-radius: 16px;
+  }
+  figure {
+    margin: 28px 0;
+  }
+  figcaption {
+    margin-top: 8px;
+    font-size: 14px;
+    color: $muted;
+    text-align: center;
+  }
+  // Un tableau large défile dans son propre cadre, pas la page.
+  table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    margin: 28px 0;
+    border: 1px solid $line;
+    border-radius: 16px;
+    background: #fff;
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  th,
+  td {
+    min-width: 120px;
+    padding: 12px 16px;
+    border: 0;
+    border-bottom: 1px solid $line;
+    border-right: 1px solid $line;
+    vertical-align: top;
+    text-align: left;
+  }
+  tr:last-child > td,
+  tr:last-child > th {
+    border-bottom: 0;
+  }
+  th:last-child,
+  td:last-child {
+    border-right: 0;
+  }
+  th {
+    background: $sand;
+    color: $ink;
+    font-weight: 700;
+  }
+  td p,
+  th p {
+    margin: 0;
+  }
+  pre {
+    max-width: 100%;
+    overflow-x: auto;
+    margin: 0 0 16px;
+    padding: 16px 20px;
+    border-radius: 16px;
+    background: $night;
+    color: $cream;
+    font-size: 15px;
+  }
+  code {
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: $sand;
+    color: $teal-ink;
+    font-size: 0.9em;
+  }
+  pre code {
+    padding: 0;
+    background: none;
+    color: inherit;
+  }
+  hr {
+    margin: 40px 0;
+    border: 0;
+    border-top: 1px solid $line;
+    opacity: 1;
+  }
+  > :first-child {
+    margin-top: 0;
+  }
+  > :last-child {
+    margin-bottom: 0;
+  }
+}
+
+/* ═════ Animations ═════ */
+@keyframes pub-rise {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.pub-rise {
+  animation: pub-rise 0.8s $ease both;
+}
+// Ajoutées par la directive v-reveal (directives/reveal.ts).
+.reveal {
+  opacity: 0;
+  transform: translateY(28px);
+  transition: opacity 0.8s $ease, transform 0.8s $ease;
+}
+.reveal.is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+@media (max-width: 575.98px) {
+  .pub-section {
+    padding: 56px 0;
+  }
+  .pub-hero {
+    padding: 44px 0 52px;
+  }
+  .pub-card--pad {
+    padding: 24px;
+  }
+  .pub-chips--scroll {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin-right: -24px;
+    padding-right: 24px;
+    padding-bottom: 4px;
+    scrollbar-width: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pub-rise,
+  .reveal {
+    animation: none !important;
+    transition: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  .pub-btn,
+  .pub-lift,
+  .pub-card-media img {
+    transition: none !important;
+    transform: none !important;
+  }
+}

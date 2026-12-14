@@ -14,6 +14,8 @@ import '@fontsource-variable/bricolage-grotesque'
 
 // Import global CSS
 import './style.css'
+// Charte des pages publiques (classes « pub- »)
+import './styles/public.scss'
 
 const app = createApp(App)
 

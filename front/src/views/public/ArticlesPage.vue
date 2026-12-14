@@ -1,138 +1,183 @@
 <template>
-  <div class="articles-page">
+  <div class="pub-page">
+    <PageHero
+      eyebrow="Blog"
+      lead="Découvrez nos dernières publications, analyses et ressources pédagogiques."
+    >
+      <template #title>
+        Nos <span class="hero-accent">articles<svg aria-hidden="true" viewBox="0 0 400 24" preserveAspectRatio="none"><path d="M4 16 C 100 4, 300 4, 396 14" /></svg></span>
+      </template>
 
-    <!-- ════════ HERO HEADER ════════ -->
-    <section class="page-hero">
-      <div class="hero-pattern"></div>
-      <div class="hero-inner">
-        <span class="hero-badge"><i class="bi bi-journal-richtext"></i> Blog</span>
-        <h1 class="hero-title">Nos Articles</h1>
-        <p class="hero-sub">Découvrez nos dernières publications, analyses et ressources pédagogiques.</p>
+      <div class="pub-search hero-search" role="search">
+        <label for="articles-search" class="visually-hidden">Rechercher un article</label>
+        <i class="bi bi-search" aria-hidden="true"></i>
+        <input
+          id="articles-search"
+          v-model="filters.search"
+          type="text"
+          class="pub-input"
+          placeholder="Rechercher un article…"
+          autocomplete="off"
+        />
+        <button
+          v-if="filters.search"
+          type="button"
+          class="search-clear"
+          aria-label="Effacer la recherche"
+          @click="filters.search = ''"
+        >
+          <i class="bi bi-x-lg" aria-hidden="true"></i>
+        </button>
+      </div>
+    </PageHero>
 
-        <!-- Search bar inside hero -->
-        <div class="hero-search">
-          <i class="bi bi-search search-icon"></i>
-          <input
-            type="text"
-            v-model="filters.search"
-            placeholder="Rechercher un article…"
-            class="search-input"
-          />
-          <span v-if="filters.search" class="search-clear" @click="filters.search = ''">
-            <i class="bi bi-x-lg"></i>
-          </span>
+    <section class="pub-section list-section">
+      <div class="pub-wrap">
+        <!-- ═════ Filtres ═════ -->
+        <div class="list-toolbar">
+          <div v-if="tags.length" class="pub-chips pub-chips--scroll" role="group" aria-label="Filtrer par mot-clé">
+            <button
+              type="button"
+              class="pub-chip"
+              :class="{ active: !filters.tag }"
+              :aria-pressed="!filters.tag"
+              @click="filters.tag = ''"
+            >
+              Tous
+            </button>
+            <button
+              v-for="tag in tags"
+              :key="tag"
+              type="button"
+              class="pub-chip"
+              :class="{ active: filters.tag === tag }"
+              :aria-pressed="filters.tag === tag"
+              @click="filters.tag = tag"
+            >
+              {{ tag }}
+            </button>
+          </div>
+
+          <div class="list-bar">
+            <p v-if="!loading && !error" class="list-count" aria-live="polite">
+              <strong>{{ filteredArticles.length }}</strong>
+              article{{ filteredArticles.length !== 1 ? 's' : '' }}
+            </p>
+            <div class="sort-toggle" role="group" aria-label="Trier les articles">
+              <button
+                type="button"
+                :class="{ active: filters.sort === 'recent' }"
+                :aria-pressed="filters.sort === 'recent'"
+                @click="filters.sort = 'recent'"
+              >
+                Plus récents
+              </button>
+              <button
+                type="button"
+                :class="{ active: filters.sort === 'popular' }"
+                :aria-pressed="filters.sort === 'popular'"
+                @click="filters.sort = 'popular'"
+              >
+                Plus populaires
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ═════ Chargement ═════ -->
+        <div v-if="loading" class="art-grid" role="status">
+          <span class="visually-hidden">Chargement des articles…</span>
+          <div v-for="n in 6" :key="n" class="pub-card skel-card" aria-hidden="true">
+            <div class="skel skel-media"></div>
+            <div class="skel-body">
+              <div class="skel skel-line skel-line--short"></div>
+              <div class="skel skel-line skel-line--title"></div>
+              <div class="skel skel-line"></div>
+              <div class="skel skel-line skel-line--mid"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ═════ Erreur ═════ -->
+        <div v-else-if="error" class="list-state" role="alert">
+          <i class="bi bi-wifi-off" aria-hidden="true"></i>
+          <p class="list-state-title pub-display">{{ error }}</p>
+          <button type="button" class="pub-btn pub-btn--teal" @click="loadArticles">
+            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Réessayer
+          </button>
+        </div>
+
+        <!-- ═════ Articles ═════ -->
+        <ul v-else-if="filteredArticles.length" class="art-grid" role="list">
+          <li
+            v-for="(article, i) in filteredArticles"
+            :key="article.id"
+            v-reveal
+            class="art-cell"
+            :class="{ 'art-cell--featured': i === 0 && filteredArticles.length > 1 }"
+            :style="{ transitionDelay: `${(i % 3) * 90}ms` }"
+          >
+            <RouterLink :to="`/articles/${article.id}`" class="pub-card pub-lift art-card">
+              <div class="pub-card-media art-media">
+                <div class="media-fallback" :class="`media-fallback--${article.id % 3}`" aria-hidden="true">
+                  <span class="media-fallback-icon"><i class="bi bi-journal-richtext"></i></span>
+                </div>
+                <img :src="coverOf(article)" :alt="article.title" loading="lazy" @error="onImageError" />
+                <span v-if="article.format" class="pub-badge pub-badge--dark media-format">
+                  <i :class="formatIcon(article.format)" aria-hidden="true"></i>
+                  {{ formatLabel(article.format) }}
+                </span>
+                <span
+                  v-if="isPremium(article)"
+                  class="pub-badge media-premium"
+                  :title="`Contenu premium · ${article.price} XOF`"
+                >
+                  <i class="bi bi-star-fill" aria-hidden="true"></i>
+                  Premium<template v-if="article.price"> · {{ Number(article.price).toLocaleString('fr-FR') }} XOF</template>
+                </span>
+              </div>
+
+              <div class="art-body">
+                <p v-if="i === 0 && filteredArticles.length > 1" class="art-kicker">
+                  <i class="bi bi-lightning-charge-fill" aria-hidden="true"></i> À la une
+                </p>
+                <div v-if="visibleTags(article).length" class="art-top">
+                  <span v-for="tag in visibleTags(article).slice(0, 2)" :key="tag" class="pub-badge art-tag">{{ tag }}</span>
+                </div>
+                <h2 class="art-title pub-display">{{ article.title }}</h2>
+                <p v-if="article.description" class="art-desc">{{ article.description }}</p>
+                <div class="art-spacer"></div>
+                <div class="art-foot">
+                  <span class="art-meta">
+                    <time :datetime="article.created_at">
+                      {{ new Date(article.created_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) }}
+                    </time>
+                    <template v-if="article.author"> · {{ article.author.name }}</template>
+                  </span>
+                  <span class="art-cta">Lire <i class="bi bi-arrow-right" aria-hidden="true"></i></span>
+                </div>
+              </div>
+            </RouterLink>
+          </li>
+        </ul>
+
+        <!-- ═════ Aucun résultat ═════ -->
+        <div v-else class="list-state">
+          <i class="bi bi-journal-x" aria-hidden="true"></i>
+          <template v-if="articles.length">
+            <p class="list-state-title pub-display">Aucun article trouvé</p>
+            <p>Essayez de modifier vos critères de recherche.</p>
+            <button type="button" class="pub-btn pub-btn--ink" @click="resetFilters">
+              <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> Réinitialiser les filtres
+            </button>
+          </template>
+          <template v-else>
+            <p class="list-state-title pub-display">Aucun article pour le moment</p>
+            <p>Revenez bientôt : de nouvelles publications arrivent régulièrement.</p>
+          </template>
         </div>
       </div>
     </section>
-
-    <!-- ════════ TOOLBAR ════════ -->
-    <div class="container">
-      <div class="toolbar">
-        <div class="toolbar-left">
-          <span class="result-count">
-            <strong>{{ filteredArticles.length }}</strong> article{{ filteredArticles.length !== 1 ? 's' : '' }}
-          </span>
-        </div>
-        <div class="toolbar-right">
-          <div class="filter-group">
-            <label class="filter-label">Tag</label>
-            <SearchableSelect
-              v-model="filters.tag"
-              class="filter-select"
-              :options="[{ value: '', label: 'Tous' }, ...tags.map(t => ({ value: t, label: t }))]"
-            />
-          </div>
-          <div class="filter-group">
-            <label class="filter-label">Trier par</label>
-            <SearchableSelect
-              v-model="filters.sort"
-              class="filter-select"
-              :searchable="false"
-              :options="[
-                { value: 'recent', label: 'Plus récents' },
-                { value: 'popular', label: 'Plus populaires' },
-              ]"
-            />
-          </div>
-        </div>
-      </div>
-
-      <!-- ════════ LOADING ════════ -->
-      <div v-if="loading" class="loading-state">
-        <div class="spinner"></div>
-        <p>Chargement des articles…</p>
-      </div>
-
-      <!-- ════════ ERREUR ════════ -->
-      <div v-else-if="error" class="empty-state">
-        <div class="empty-icon"><i class="bi bi-wifi-off"></i></div>
-        <h3>{{ error }}</h3>
-        <button class="btn-reset" @click="loadArticles">
-          <i class="bi bi-arrow-clockwise"></i> Réessayer
-        </button>
-      </div>
-
-      <!-- ════════ ARTICLES GRID ════════ -->
-      <div v-else-if="filteredArticles.length" class="articles-grid">
-        <RouterLink
-          v-for="article in filteredArticles"
-          :key="article.id"
-          :to="`/articles/${article.id}`"
-          class="article-card"
-        >
-          <div class="card-thumb">
-            <img
-              :src="coverOf(article)"
-              :alt="article.title"
-              loading="lazy"
-              @error="onImageError"
-            />
-            <span
-              v-if="isPremium(article)"
-              class="card-premium"
-              :title="`Contenu premium · ${article.price} XOF`"
-            >
-              <i class="bi bi-star-fill"></i> Premium · {{ article.price }} XOF
-            </span>
-            <span v-if="article.format" class="card-format" :class="article.format">
-              <i :class="formatIcon(article.format)"></i>
-              {{ formatLabel(article.format) }}
-            </span>
-          </div>
-          <div class="card-body">
-            <div class="card-meta">
-              <span class="meta-date">
-                <i class="bi bi-calendar3"></i>
-                {{ new Date(article.created_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) }}
-              </span>
-              <span v-if="article.author" class="meta-author">
-                <i class="bi bi-person"></i> {{ article.author.name }}
-              </span>
-            </div>
-            <h3 class="card-title">{{ article.title }}</h3>
-            <p class="card-desc">{{ article.description }}</p>
-            <div class="card-tags" v-if="visibleTags(article).length">
-              <span v-for="tag in visibleTags(article).slice(0, 3)" :key="tag" class="tag">{{ tag }}</span>
-            </div>
-            <span class="card-link">
-              Lire l'article <i class="bi bi-arrow-right"></i>
-            </span>
-          </div>
-        </RouterLink>
-      </div>
-
-      <!-- ════════ EMPTY STATE ════════ -->
-      <div v-else class="empty-state">
-        <div class="empty-icon">
-          <i class="bi bi-journal-x"></i>
-        </div>
-        <h3>Aucun article trouvé</h3>
-        <p>Essayez de modifier vos critères de recherche</p>
-        <button class="btn-reset" @click="resetFilters">
-          <i class="bi bi-arrow-counterclockwise"></i> Réinitialiser les filtres
-        </button>
-      </div>
-    </div>
   </div>
 </template>
 
@@ -140,7 +185,8 @@
 import { ref, computed, onMounted } from 'vue'
 import { useContentStore } from '../../stores/content'
 import type { Content } from '../../stores/content'
-import SearchableSelect from '../../components/ui/SearchableSelect.vue'
+import PageHero from '../../components/layout/PageHero.vue'
+import { vReveal } from '../../directives/reveal'
 import { imageOrPlaceholder, fallbackImage, formatLabel } from '../../services/ui/media'
 import { resolveMediaUrl } from '../../services/api/upload'
 
@@ -228,365 +274,465 @@ onMounted(() => { loadArticles() })
 </script>
 
 <style scoped lang="scss">
-@use "sass:color";
+@use '../../styles/brand' as *;
 
-$primary:    #C14428;
-$secondary:  #1B7A78;
-$accent:     #F4A300;
-$success:    #27664B;
-$neutral:    #FFF8EE;
-$dark:       #1a1a1a;
-$text:       #2C2C2C;
-$text-light: #5a6474;
-$border:     #e7e0d4;
-$radius:     12px;
-$radius-lg:  18px;
-$shadow-sm:  0 2px 8px rgba(0,0,0,.05);
-$shadow:     0 4px 20px rgba(0,0,0,.07);
-$shadow-lg:  0 8px 40px rgba(0,0,0,.10);
-
-.articles-page {
-  min-height: 100vh;
-  background: $neutral;
-}
-
-/* ═══════ HERO ═══════ */
-.page-hero {
+/* ═════ En-tête : mot souligné (comme l'accueil) et recherche ═════ */
+.hero-accent {
   position: relative;
-  background: linear-gradient(160deg, $success 0%, color.adjust($secondary, $lightness: -10%) 100%);
-  padding: 110px 24px 60px;
-  text-align: center;
-  overflow: hidden;
+  display: inline-block;
+  color: $gold;
+  svg {
+    position: absolute;
+    left: 0;
+    bottom: -10px;
+    width: 100%;
+    height: 14px;
+    overflow: visible;
+  }
+  path {
+    fill: none;
+    stroke: $gold;
+    stroke-width: 5;
+    stroke-linecap: round;
+    stroke-dasharray: 420;
+    animation: hero-draw 1.2s 0.6s ease-out both;
+  }
 }
-.hero-pattern {
-  position: absolute;
-  inset: 0;
-  background: url("data:image/svg+xml,%3Csvg width='40' height='40' viewBox='0 0 40 40' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%23ffffff' fill-opacity='0.04' fill-rule='evenodd'%3E%3Cpath d='M0 40L40 0H20L0 20M40 40V20L20 40'/%3E%3C/g%3E%3C/svg%3E");
-  z-index: 0;
-}
-.hero-inner {
-  position: relative;
-  z-index: 1;
-  max-width: 600px;
-  margin: 0 auto;
-}
-.hero-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 16px;
-  border-radius: 20px;
-  background: rgba(#fff, .14);
-  color: #fff;
-  font-size: .78rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: .06em;
-  margin-bottom: 18px;
-  backdrop-filter: blur(4px);
-}
-.hero-title {
-  font-size: 2.6rem;
-  font-weight: 800;
-  color: #fff;
-  margin: 0 0 12px;
-  line-height: 1.15;
-}
-.hero-sub {
-  font-size: 1.05rem;
-  color: rgba(#fff, .82);
-  margin: 0 0 32px;
-  line-height: 1.6;
+@keyframes hero-draw {
+  from {
+    stroke-dashoffset: 420;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
 }
 .hero-search {
-  position: relative;
-  max-width: 500px;
-  margin: 0 auto;
-}
-.search-icon {
-  position: absolute;
-  left: 18px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: $text-light;
-  font-size: 1rem;
-}
-.search-input {
-  width: 100%;
-  padding: 14px 48px 14px 48px;
-  border-radius: 50px;
-  border: none;
-  background: #fff;
-  font-size: .95rem;
-  color: $text;
-  box-shadow: $shadow-lg;
-  outline: none;
-  transition: box-shadow .2s;
-  &::placeholder { color: #b0a898; }
-  &:focus { box-shadow: 0 8px 40px rgba(0,0,0,.15), 0 0 0 3px rgba($accent, .25); }
+  .pub-input {
+    padding-right: 20px;
+    box-shadow: 0 18px 40px -24px rgba($deep, 0.9);
+    // Place pour le bouton « Effacer » dès qu'un texte est saisi.
+    &:not(:placeholder-shown) {
+      padding-right: 56px;
+    }
+  }
 }
 .search-clear {
   position: absolute;
-  right: 16px;
   top: 50%;
-  transform: translateY(-50%);
-  width: 28px;
-  height: 28px;
+  right: 8px;
   display: grid;
   place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
   border-radius: 50%;
+  background: transparent;
+  color: $muted;
   cursor: pointer;
-  color: $text-light;
-  transition: .2s;
-  &:hover { background: rgba(0,0,0,.06); color: $dark; }
+  transform: translateY(-50%);
+  transition: background 0.2s, color 0.2s;
+  &:hover {
+    background: $sand;
+    color: $ink;
+  }
+  &:focus-visible {
+    outline: 3px solid $gold;
+    outline-offset: 2px;
+  }
 }
 
-/* ═══════ TOOLBAR ═══════ */
-.container {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 0 24px 60px;
+/* ═════ Barre de filtres ═════ */
+.list-section {
+  padding-top: 48px;
 }
-.toolbar {
+.list-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 14px;
-  padding: 20px 0 24px;
-  border-bottom: 1px solid $border;
-  margin-bottom: 32px;
+  gap: 16px 24px;
+  padding-bottom: 28px;
+  margin-bottom: 36px;
+  border-bottom: 1px solid $line;
+  .pub-chips {
+    flex: 1 1 420px;
+    min-width: 0;
+  }
 }
-.result-count {
-  font-size: .92rem;
-  color: $text-light;
-  strong { color: $dark; font-weight: 700; }
-}
-.toolbar-right {
+.list-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
-  min-width: 0;
-}
-.filter-group {
-  display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
+  gap: 12px 20px;
+  margin-left: auto;
 }
-.filter-label {
-  font-size: .78rem;
-  font-weight: 600;
-  color: $text-light;
-  white-space: nowrap;
+.list-count {
+  margin: 0;
+  font-size: 15px;
+  color: $muted;
+  strong {
+    font-family: $display;
+    font-size: 20px;
+    font-weight: 800;
+    color: $ink;
+  }
 }
-.filter-select {
-  width: 170px;
-  min-width: 0;
-}
-
-/* ═══════ LOADING ═══════ */
-.loading-state {
-  text-align: center;
-  padding: 80px 0;
-  color: $text-light;
-  p { margin-top: 16px; font-size: .95rem; }
-}
-.spinner {
-  width: 36px; height: 36px;
-  border: 3px solid $border;
-  border-top-color: $secondary;
-  border-radius: 50%;
-  animation: spin .7s linear infinite;
-  margin: 0 auto;
-}
-@keyframes spin { to { transform: rotate(360deg); } }
-
-/* ═══════ ARTICLES GRID ═══════ */
-.articles-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 28px;
-}
-.article-card {
+.sort-toggle {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid $field;
+  border-radius: 999px;
   background: #fff;
-  border-radius: $radius-lg;
-  border: 1px solid $border;
-  overflow: hidden;
-  text-decoration: none;
-  color: inherit;
+  button {
+    min-height: 40px;
+    padding: 8px 16px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: $muted;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.25s, color 0.25s;
+    &:hover {
+      color: $ink;
+    }
+    &.active {
+      background: $ink;
+      color: $cream;
+    }
+    &:focus-visible {
+      outline: 3px solid $teal;
+      outline-offset: 2px;
+    }
+  }
+}
+
+/* ═════ Grille ═════ */
+.art-grid {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 28px 24px;
+}
+.art-cell {
   display: flex;
-  flex-direction: column;
-  transition: transform .25s, box-shadow .25s;
-  &:hover {
-    transform: translateY(-5px);
-    box-shadow: $shadow-lg;
-    .card-link i { transform: translateX(4px); }
-    .card-thumb img { transform: scale(1.04); }
+  min-width: 0;
+  > .art-card {
+    flex: 1;
+    min-width: 0;
   }
 }
-.card-thumb {
-  position: relative;
-  height: 200px;
-  overflow: hidden;
+.art-media {
   img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    transition: transform .4s;
+    position: relative;
+  }
+  // Image par défaut (grise) masquée : le fond aux couleurs de la charte prend le relais.
+  img[src$='placeholder-article.svg'] {
+    opacity: 0;
   }
 }
-.card-format {
+.media-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 85% 12%, rgba($gold, 0.3), rgba($gold, 0) 46%),
+    repeating-radial-gradient(circle at 85% 12%, rgba($cream, 0.08) 0 1px, rgba($cream, 0) 1px 26px), $night;
+  color: $gold;
+}
+.media-fallback--1 {
+  background: radial-gradient(circle at 15% 88%, rgba($gold, 0.32), rgba($gold, 0) 48%),
+    repeating-radial-gradient(circle at 15% 88%, rgba($cream, 0.1) 0 1px, rgba($cream, 0) 1px 26px), $teal;
+  color: $cream;
+}
+.media-fallback--2 {
+  background: radial-gradient(circle at 82% 85%, rgba($gold, 0.55), rgba($gold, 0) 50%),
+    repeating-radial-gradient(circle at 82% 85%, rgba($ink, 0.06) 0 1px, rgba($ink, 0) 1px 26px), $sand;
+  color: $brick;
+}
+.media-fallback-icon {
+  display: grid;
+  place-items: center;
+  width: 84px;
+  height: 84px;
+  border: 1px solid rgba($cream, 0.16);
+  border-radius: 24px;
+  background: rgba($cream, 0.08);
+  font-size: 38px;
+  transition: transform 0.5s $ease;
+  .media-fallback--2 & {
+    border-color: $line;
+    background: rgba(#fff, 0.7);
+  }
+}
+.art-card:hover .media-fallback-icon {
+  transform: scale(1.08) rotate(-4deg);
+}
+.media-format,
+.media-premium {
   position: absolute;
   top: 14px;
-  right: 14px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 12px;
-  border-radius: 20px;
-  font-size: .72rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: .04em;
+  z-index: 1;
+}
+.media-format {
+  left: 14px;
   backdrop-filter: blur(6px);
-  color: #fff;
-  background: rgba($secondary, .85);
-  &.video { background: rgba($primary, .85); }
 }
-.card-premium {
-  position: absolute;
-  top: 50px;
+.media-premium {
   right: 14px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 12px;
-  border-radius: 20px;
-  font-size: .72rem;
-  font-weight: 800;
-  letter-spacing: .03em;
-  color: $dark;
-  background: linear-gradient(135deg, #FFD86B 0%, $accent 100%);
-  box-shadow: 0 4px 14px rgba($accent, .5);
-  i { color: $primary; }
+  background: $gold;
+  color: $ink;
+  font-weight: 700;
+  box-shadow: 0 10px 22px -12px rgba($deep, 0.8);
+  i {
+    color: $brick;
+  }
 }
-.card-body {
-  padding: 20px;
+
+/* ═════ Carte ═════ */
+.art-body {
+  flex: 1;
   display: flex;
   flex-direction: column;
-  flex: 1;
+  padding: 24px;
 }
-.card-meta {
+.art-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
-  margin-bottom: 12px;
-  font-size: .78rem;
-  color: $text-light;
-  i { font-size: .72rem; margin-right: 4px; }
+  gap: 8px;
+  margin-bottom: 16px;
 }
-.card-title {
-  font-size: 1.08rem;
+.art-tag {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.art-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+  font-size: 13px;
   font-weight: 700;
-  color: $dark;
-  margin: 0 0 8px;
-  line-height: 1.35;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: $brick;
+  i {
+    color: $gold;
+    font-size: 15px;
+  }
+}
+.art-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: $ink;
+  overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.card-desc {
-  font-size: .88rem;
-  color: $text-light;
+.art-desc {
+  margin: 10px 0 0;
+  font-size: 15px;
   line-height: 1.6;
-  margin: 0 0 14px;
+  color: $muted;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+.art-spacer {
   flex: 1;
+  min-height: 20px;
 }
-.card-tags {
+.art-foot {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 16px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 18px;
+  border-top: 1px solid $line;
+  font-size: 14px;
+  color: $muted;
 }
-.tag {
-  padding: 4px 10px;
-  border-radius: 6px;
-  font-size: .72rem;
-  font-weight: 600;
-  background: rgba($secondary, .08);
-  color: $secondary;
+.art-meta {
+  min-width: 0;
 }
-.card-link {
-  font-size: .85rem;
-  font-weight: 700;
-  color: $primary;
+.art-cta {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-top: auto;
-  i { transition: transform .25s; font-size: .78rem; }
+  flex-shrink: 0;
+  font-weight: 700;
+  color: $brick;
+  i {
+    font-size: 17px;
+    transition: transform 0.25s ease;
+  }
+}
+.art-card:hover .art-cta i {
+  transform: translateX(5px);
 }
 
-/* ═══════ EMPTY STATE ═══════ */
-.empty-state {
-  text-align: center;
-  padding: 80px 24px;
+/* Premier article mis en avant (carte large) */
+@media (min-width: 640px) {
+  .art-cell--featured {
+    grid-column: span 2;
+    .art-card {
+      flex-direction: row;
+    }
+    .art-media {
+      flex: 0 0 52%;
+      aspect-ratio: auto;
+      min-height: 320px;
+    }
+    .media-fallback-icon {
+      width: 104px;
+      height: 104px;
+      border-radius: 28px;
+      font-size: 48px;
+    }
+    .art-body {
+      padding: 32px;
+    }
+    .art-title {
+      font-size: clamp(24px, 2.4vw, 32px);
+      line-height: 1.15;
+      -webkit-line-clamp: 3;
+    }
+    .art-desc {
+      font-size: 16px;
+      -webkit-line-clamp: 4;
+    }
+  }
 }
-.empty-icon {
-  width: 80px;
-  height: 80px;
-  border-radius: 50%;
-  background: rgba($primary, .08);
-  display: grid;
-  place-items: center;
-  margin: 0 auto 20px;
-  i { font-size: 2rem; color: $primary; }
+
+/* ═════ Chargement ═════ */
+.skel-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
-.empty-state h3 {
-  font-size: 1.3rem;
-  font-weight: 700;
-  color: $dark;
-  margin: 0 0 8px;
-}
-.empty-state p {
-  font-size: .95rem;
-  color: $text-light;
-  margin: 0 0 24px;
-}
-.btn-reset {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 24px;
+.skel {
   border-radius: 10px;
-  border: none;
-  background: $secondary;
-  color: #fff;
-  font-weight: 600;
-  font-size: .9rem;
-  cursor: pointer;
-  transition: .2s;
-  &:hover { background: color.adjust($secondary, $lightness: -8%); transform: translateY(-1px); }
+  background: $sand;
+  animation: skel-pulse 1.4s ease-in-out infinite;
+}
+.skel-media {
+  aspect-ratio: 16 / 10;
+  border-radius: 0;
+}
+.skel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 24px;
+}
+.skel-line {
+  height: 14px;
+}
+.skel-line--short {
+  width: 35%;
+}
+.skel-line--title {
+  height: 22px;
+  width: 85%;
+}
+.skel-line--mid {
+  width: 60%;
+}
+@keyframes skel-pulse {
+  50% {
+    opacity: 0.5;
+  }
 }
 
-/* ═══════ RESPONSIVE ═══════ */
-@media (max-width: 992px) {
-  .articles-grid { grid-template-columns: repeat(2, 1fr); gap: 20px; }
+/* ═════ Erreur et liste vide ═════ */
+.list-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 64px 24px;
+  border: 1px dashed $field;
+  border-radius: 24px;
+  background: #fff;
+  text-align: center;
+  color: $muted;
+  > i {
+    display: grid;
+    place-items: center;
+    width: 72px;
+    height: 72px;
+    margin-bottom: 12px;
+    border-radius: 50%;
+    background: $teal-soft;
+    color: $teal-ink;
+    font-size: 30px;
+  }
+  p {
+    margin: 0;
+  }
+  .pub-btn {
+    margin-top: 20px;
+  }
 }
-@media (max-width: 640px) {
-  .page-hero { padding: 90px 18px 42px; }
-  .hero-title { font-size: 1.8rem; }
-  .articles-grid { grid-template-columns: 1fr; gap: 18px; }
-  .toolbar { flex-direction: column; align-items: stretch; }
-  .toolbar-right { width: 100%; flex-direction: column; }
-  .filter-group { flex: 1 1 auto; width: 100%; }
-  .filter-label { min-width: 64px; }
-  .filter-select { flex: 1; width: auto; }
+.list-state-title {
+  font-size: 22px;
+  font-weight: 700;
+  color: $ink;
+}
+
+/* ═════ Écrans moyens et petits ═════ */
+@media (max-width: 991.98px) {
+  .art-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 639.98px) {
+  .art-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .list-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    .pub-chips {
+      flex-basis: auto;
+    }
+  }
+  .list-bar {
+    margin-left: 0;
+  }
+  .sort-toggle {
+    flex: 1 1 100%;
+    button {
+      flex: 1;
+    }
+  }
+  .art-body {
+    padding: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-accent path,
+  .skel {
+    animation: none;
+  }
+  .media-fallback-icon,
+  .art-cta i {
+    transition: none;
+  }
 }
 </style>

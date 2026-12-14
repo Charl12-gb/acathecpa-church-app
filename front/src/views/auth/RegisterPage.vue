@@ -26,6 +26,9 @@ const form = ref({
   terms: false,
 })
 
+const showPassword = ref(false)
+const showConfirm = ref(false)
+
 const errors = ref<Record<string, string>>({})
 const formError = ref('')
 const today = new Date().toISOString().slice(0, 10)
@@ -85,58 +88,89 @@ const register = async () => {
   <AuthShell
     headline="Commencez votre parcours de formation"
     text="Rejoignez la communauté d'ACATHECPA et suivez des formations en théologie et en missiologie ancrées dans le contexte africain."
-    image="/auth_register_illustration_1783456506134.png"
+    title="Inscription"
+    subtitle="Créez votre compte étudiant pour commencer vos cours."
+    :points="[
+      'Des formations ancrées dans le contexte africain',
+      'Des sessions en direct avec les formateurs',
+      'Des certificats vérifiables par QR code',
+    ]"
     wide
   >
-    <div class="mb-4">
-      <h2 class="fw-bold mb-2 text-dark-blue">Inscription</h2>
-      <p class="text-muted mb-0">Créez votre compte étudiant pour commencer vos cours.</p>
+    <div v-if="formError" class="pub-alert pub-alert--error auth-alert anim-shake" role="alert">
+      <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+      <span class="auth-alert-text">{{ formError }}</span>
     </div>
 
-    <div v-if="formError" class="alert alert-danger custom-alert anim-shake" role="alert">
-      <i class="bi bi-exclamation-triangle-fill me-2"></i>
-      {{ formError }}
-    </div>
-
-    <form @submit.prevent="register" novalidate>
-      <div class="row g-3">
-        <!-- Name -->
-        <div class="col-12">
-          <label for="name" class="form-label fw-semibold">Nom et prénoms</label>
-          <div class="input-group custom-input-group" :class="{ 'is-invalid': errors.name }">
-            <span class="input-group-text"><i class="bi bi-person"></i></span>
-            <input type="text" class="form-control" id="name" v-model="form.name"
-              placeholder="Nom et prénoms" autocomplete="name" required>
+    <form class="auth-form" novalidate @submit.prevent="register">
+      <div class="register-grid">
+        <!-- Nom -->
+        <div class="pub-field register-full">
+          <label for="name" class="pub-label">Nom et prénoms</label>
+          <div class="auth-control">
+            <i class="bi bi-person auth-control-icon" aria-hidden="true"></i>
+            <input
+              id="name"
+              v-model="form.name"
+              type="text"
+              class="pub-input"
+              :class="{ 'is-invalid': errors.name }"
+              placeholder="Nom et prénoms"
+              autocomplete="name"
+              required
+              :aria-invalid="!!errors.name"
+              :aria-describedby="errors.name ? 'name-error' : undefined"
+            >
           </div>
-          <small v-if="errors.name" class="field-error">{{ errors.name }}</small>
+          <p v-if="errors.name" id="name-error" class="pub-field-error auth-field-error">{{ errors.name }}</p>
         </div>
 
         <!-- Email -->
-        <div class="col-sm-6 col-lg-12 col-xxl-6">
-          <label for="email" class="form-label fw-semibold">Email</label>
-          <div class="input-group custom-input-group" :class="{ 'is-invalid': errors.email }">
-            <span class="input-group-text"><i class="bi bi-envelope"></i></span>
-            <input type="email" class="form-control" id="email" v-model="form.email"
-              placeholder="vous@exemple.com" autocomplete="email" required>
+        <div class="pub-field">
+          <label for="email" class="pub-label">Email</label>
+          <div class="auth-control">
+            <i class="bi bi-envelope auth-control-icon" aria-hidden="true"></i>
+            <input
+              id="email"
+              v-model="form.email"
+              type="email"
+              class="pub-input"
+              :class="{ 'is-invalid': errors.email }"
+              placeholder="vous@exemple.com"
+              autocomplete="email"
+              required
+              :aria-invalid="!!errors.email"
+              :aria-describedby="errors.email ? 'email-error' : undefined"
+            >
           </div>
-          <small v-if="errors.email" class="field-error">{{ errors.email }}</small>
+          <p v-if="errors.email" id="email-error" class="pub-field-error auth-field-error">{{ errors.email }}</p>
         </div>
 
-        <!-- Phone -->
-        <div class="col-sm-6 col-lg-12 col-xxl-6">
-          <label for="phone" class="form-label fw-semibold">Téléphone <span class="text-muted fw-normal">(facultatif)</span></label>
-          <div class="input-group custom-input-group" :class="{ 'is-invalid': errors.phone }">
-            <span class="input-group-text"><i class="bi bi-telephone"></i></span>
-            <input type="tel" class="form-control" id="phone" v-model="form.phone"
-              placeholder="+229 01 90 00 00 00" autocomplete="tel" inputmode="tel">
+        <!-- Téléphone -->
+        <div class="pub-field">
+          <label for="phone" class="pub-label">Téléphone <span class="auth-optional">(facultatif)</span></label>
+          <div class="auth-control">
+            <i class="bi bi-telephone auth-control-icon" aria-hidden="true"></i>
+            <input
+              id="phone"
+              v-model="form.phone"
+              type="tel"
+              class="pub-input"
+              :class="{ 'is-invalid': errors.phone }"
+              placeholder="+229 01 90 00 00 00"
+              autocomplete="tel"
+              inputmode="tel"
+              :aria-invalid="!!errors.phone"
+              aria-describedby="phone-help"
+            >
           </div>
-          <small v-if="errors.phone" class="field-error">{{ errors.phone }}</small>
-          <small v-else class="field-hint">Avec l'indicatif du pays.</small>
+          <p v-if="errors.phone" id="phone-help" class="pub-field-error auth-field-error">{{ errors.phone }}</p>
+          <p v-else id="phone-help" class="auth-hint">Avec l'indicatif du pays.</p>
         </div>
 
-        <!-- Country -->
-        <div class="col-sm-6 col-lg-12 col-xxl-6">
-          <label for="country" class="form-label fw-semibold">Pays</label>
+        <!-- Pays -->
+        <div class="pub-field register-country">
+          <label for="country" class="pub-label">Pays</label>
           <SearchableSelect
             id="country"
             v-model="form.country"
@@ -145,69 +179,201 @@ const register = async () => {
             placeholder="Choisir votre pays"
             size="lg"
           />
-          <small v-if="errors.country" class="field-error">{{ errors.country }}</small>
+          <p v-if="errors.country" class="pub-field-error auth-field-error">{{ errors.country }}</p>
         </div>
 
-        <!-- Birthdate -->
-        <div class="col-sm-6 col-lg-12 col-xxl-6">
-          <label for="birthdate" class="form-label fw-semibold">Date de naissance <span class="text-muted fw-normal">(facultatif)</span></label>
-          <div class="input-group custom-input-group" :class="{ 'is-invalid': errors.birthdate }">
-            <span class="input-group-text"><i class="bi bi-calendar"></i></span>
-            <input type="date" class="form-control" id="birthdate" v-model="form.birthdate" :max="today">
+        <!-- Date de naissance -->
+        <div class="pub-field">
+          <label for="birthdate" class="pub-label">Date de naissance <span class="auth-optional">(facultatif)</span></label>
+          <input
+            id="birthdate"
+            v-model="form.birthdate"
+            type="date"
+            class="pub-input"
+            :class="{ 'is-invalid': errors.birthdate }"
+            :max="today"
+            :aria-invalid="!!errors.birthdate"
+            :aria-describedby="errors.birthdate ? 'birthdate-error' : undefined"
+          >
+          <p v-if="errors.birthdate" id="birthdate-error" class="pub-field-error auth-field-error">{{ errors.birthdate }}</p>
+        </div>
+
+        <!-- Mot de passe -->
+        <div class="pub-field">
+          <label for="password" class="pub-label">Mot de passe</label>
+          <div class="auth-control auth-control--eye">
+            <i class="bi bi-lock auth-control-icon" aria-hidden="true"></i>
+            <input
+              id="password"
+              v-model="form.password"
+              :type="showPassword ? 'text' : 'password'"
+              class="pub-input"
+              :class="{ 'is-invalid': errors.password }"
+              placeholder="8 caractères minimum"
+              autocomplete="new-password"
+              required
+              :aria-invalid="!!errors.password"
+              aria-describedby="password-help"
+            >
+            <button
+              type="button"
+              class="auth-eye"
+              aria-label="Afficher le mot de passe"
+              aria-controls="password"
+              :aria-pressed="showPassword"
+              @click="showPassword = !showPassword"
+            >
+              <i class="bi" :class="showPassword ? 'bi-eye-slash' : 'bi-eye'" aria-hidden="true"></i>
+            </button>
           </div>
-          <small v-if="errors.birthdate" class="field-error">{{ errors.birthdate }}</small>
+          <p v-if="errors.password" id="password-help" class="pub-field-error auth-field-error">{{ errors.password }}</p>
+          <p v-else id="password-help" class="auth-hint">Au moins {{ PASSWORD_MIN_LENGTH }} caractères.</p>
         </div>
 
-        <!-- Password -->
-        <div class="col-sm-6 col-lg-12 col-xxl-6">
-          <label for="password" class="form-label fw-semibold">Mot de passe</label>
-          <div class="input-group custom-input-group" :class="{ 'is-invalid': errors.password }">
-            <span class="input-group-text"><i class="bi bi-lock"></i></span>
-            <input type="password" class="form-control" id="password" v-model="form.password"
-              placeholder="8 caractères minimum" autocomplete="new-password" required>
+        <!-- Confirmation -->
+        <div class="pub-field">
+          <label for="confirm_password" class="pub-label">Confirmation</label>
+          <div class="auth-control auth-control--eye">
+            <i class="bi bi-shield-check auth-control-icon" aria-hidden="true"></i>
+            <input
+              id="confirm_password"
+              v-model="form.confirm_password"
+              :type="showConfirm ? 'text' : 'password'"
+              class="pub-input"
+              :class="{ 'is-invalid': errors.confirm_password }"
+              placeholder="Mot de passe à nouveau"
+              autocomplete="new-password"
+              required
+              :aria-invalid="!!errors.confirm_password"
+              :aria-describedby="errors.confirm_password ? 'confirm-error' : undefined"
+            >
+            <button
+              type="button"
+              class="auth-eye"
+              aria-label="Afficher la confirmation du mot de passe"
+              aria-controls="confirm_password"
+              :aria-pressed="showConfirm"
+              @click="showConfirm = !showConfirm"
+            >
+              <i class="bi" :class="showConfirm ? 'bi-eye-slash' : 'bi-eye'" aria-hidden="true"></i>
+            </button>
           </div>
-          <small v-if="errors.password" class="field-error">{{ errors.password }}</small>
-          <small v-else class="field-hint">Au moins {{ PASSWORD_MIN_LENGTH }} caractères.</small>
+          <p v-if="errors.confirm_password" id="confirm-error" class="pub-field-error auth-field-error">
+            {{ errors.confirm_password }}
+          </p>
         </div>
 
-        <!-- Confirm Password -->
-        <div class="col-sm-6 col-lg-12 col-xxl-6">
-          <label for="confirm_password" class="form-label fw-semibold">Confirmation</label>
-          <div class="input-group custom-input-group" :class="{ 'is-invalid': errors.confirm_password }">
-            <span class="input-group-text"><i class="bi bi-shield-check"></i></span>
-            <input type="password" class="form-control" id="confirm_password" v-model="form.confirm_password"
-              placeholder="Mot de passe à nouveau" autocomplete="new-password" required>
-          </div>
-          <small v-if="errors.confirm_password" class="field-error">{{ errors.confirm_password }}</small>
-        </div>
-
-        <!-- Terms -->
-        <div class="col-12 mt-3">
-          <div class="form-check custom-checkbox">
-            <input class="form-check-input" type="checkbox" id="terms" v-model="form.terms" required>
-            <label class="form-check-label text-muted small" for="terms">
-              J'accepte les <RouterLink to="/conditions-utilisation" target="_blank" class="auth-link text-decoration-none">conditions d'utilisation</RouterLink>
-              et la <RouterLink to="/confidentialite" target="_blank" class="auth-link text-decoration-none">politique de confidentialité</RouterLink>
+        <!-- Conditions -->
+        <div class="pub-field register-full">
+          <div class="auth-check">
+            <input
+              id="terms"
+              v-model="form.terms"
+              type="checkbox"
+              class="auth-checkbox"
+              :class="{ 'is-invalid': errors.terms }"
+              required
+              :aria-invalid="!!errors.terms"
+              :aria-describedby="errors.terms ? 'terms-error' : undefined"
+            >
+            <label for="terms">
+              J'accepte les <RouterLink to="/conditions-utilisation" target="_blank" class="auth-link">conditions d'utilisation</RouterLink>
+              et la <RouterLink to="/confidentialite" target="_blank" class="auth-link">politique de confidentialité</RouterLink>
             </label>
           </div>
-          <small v-if="errors.terms" class="field-error">{{ errors.terms }}</small>
-        </div>
-
-        <div class="col-12 mt-4">
-          <button type="submit" class="btn btn-primary btn-lg w-100 custom-btn" :disabled="loading">
-            <span v-if="loading" class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
-            <span v-if="loading">Inscription en cours…</span>
-            <span v-else>S'inscrire <i class="bi bi-arrow-right ms-1"></i></span>
-          </button>
+          <p v-if="errors.terms" id="terms-error" class="pub-field-error auth-field-error">{{ errors.terms }}</p>
         </div>
       </div>
+
+      <button type="submit" class="pub-btn pub-btn--gold pub-btn--block auth-submit" :disabled="loading">
+        <template v-if="loading">
+          <span class="spinner-border auth-spinner" aria-hidden="true"></span>
+          Inscription en cours…
+        </template>
+        <template v-else>S'inscrire <i class="bi bi-arrow-right" aria-hidden="true"></i></template>
+      </button>
     </form>
 
-    <div class="text-center mt-4">
-      <p class="text-muted mb-0">
-        Déjà un compte ?
-        <RouterLink to="/login" class="auth-link fw-bold text-decoration-none">Se connecter</RouterLink>
-      </p>
-    </div>
+    <p class="auth-foot">
+      Déjà un compte ?
+      <RouterLink to="/login" class="auth-link">Se connecter</RouterLink>
+    </p>
   </AuthShell>
 </template>
+
+<style scoped lang="scss">
+@use '../../styles/brand' as *;
+
+// Deux colonnes quand la carte est assez large, une seule sur téléphone.
+.register-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 20px 16px;
+}
+.register-full {
+  grid-column: 1 / -1;
+}
+
+// Sélecteur de pays (composant partagé) aux couleurs des champs .pub-input.
+// « .ss-root » en tête : plus précis que les styles du composant, quel que soit
+// l'ordre de chargement des feuilles.
+.register-country {
+  :deep(.ss-root) {
+    font-size: 16px;
+  }
+  :deep(.ss-root .ss-control) {
+    min-height: 48px;
+    padding: 12px 16px;
+    border: 1px solid $field;
+    border-radius: 14px;
+    background: #fff;
+    color: $ink;
+    font-size: 16px;
+  }
+  :deep(.ss-root .ss-control:focus),
+  :deep(.ss-root.ss-open .ss-control) {
+    border-color: $teal;
+    box-shadow: 0 0 0 4px rgba($teal, 0.16);
+  }
+  :deep(.ss-root.ss-invalid .ss-control) {
+    border-color: $brick;
+  }
+  :deep(.ss-root.ss-invalid .ss-control:focus),
+  :deep(.ss-root.ss-invalid.ss-open .ss-control) {
+    box-shadow: 0 0 0 4px rgba($brick, 0.16);
+  }
+  :deep(.ss-root .ss-placeholder) {
+    color: rgba($muted, 0.78);
+  }
+  :deep(.ss-root .ss-caret) {
+    font-size: 14px;
+    color: $ink;
+  }
+  :deep(.ss-root .ss-menu) {
+    border: 1px solid $line;
+    border-radius: 14px;
+    box-shadow: 0 24px 48px -24px rgba($night, 0.45);
+  }
+  :deep(.ss-root .ss-search) {
+    padding: 10px 14px;
+    border-bottom-color: $line;
+    color: $muted;
+  }
+  :deep(.ss-root .ss-search-input) {
+    font-size: 16px;
+    color: $ink;
+  }
+  :deep(.ss-root .ss-option) {
+    padding: 10px 12px;
+    border-radius: 10px;
+    color: $ink;
+  }
+  :deep(.ss-root .ss-option.ss-active) {
+    background: $teal-soft;
+    color: $teal-ink;
+  }
+  :deep(.ss-root .ss-check) {
+    color: $teal;
+  }
+}
+</style>

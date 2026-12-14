@@ -21,6 +21,8 @@ const isInvitation = computed(() => route.query.invitation === '1')
 const token = ref('')
 const password = ref('')
 const confirmPassword = ref('')
+const showPassword = ref(false)
+const showConfirm = ref(false)
 const message = ref('')
 const customError = ref('')
 const loading = computed(() => authStore.loading)
@@ -65,74 +67,111 @@ const handleSubmit = async () => {
 
 <template>
   <AuthShell
-    :headline="isInvitation ? 'Bienvenue !' : 'Nouveau mot de passe'"
+    :headline="isInvitation ? 'Bienvenue !' : 'Une dernière étape'"
     :text="isInvitation
       ? 'Votre compte a été créé par l’équipe. Choisissez votre mot de passe pour y accéder.'
       : 'Choisissez un nouveau mot de passe pour retrouver l’accès à votre espace.'"
+    :title="isInvitation ? 'Choisissez votre mot de passe' : 'Nouveau mot de passe'"
+    :subtitle="`Au moins ${PASSWORD_MIN_LENGTH} caractères.`"
+    :points="[
+      'Un mot de passe que vous n’utilisez nulle part ailleurs',
+      'Plus il est long, plus il est sûr',
+      'Vos cours et certificats vous attendent',
+    ]"
   >
-    <div class="mb-4">
-      <h2 class="fw-bold mb-2 text-dark-blue">{{ isInvitation ? 'Choisissez votre mot de passe' : 'Nouveau mot de passe' }}</h2>
-      <p class="text-muted mb-0">Au moins {{ PASSWORD_MIN_LENGTH }} caractères.</p>
+    <div v-if="storeError || customError" class="pub-alert pub-alert--error auth-alert" role="alert">
+      <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+      <span>
+        <span class="auth-alert-text">{{ storeError || customError }}</span>
+        <span v-if="storeError" class="reset-alert-action">
+          <RouterLink to="/forgot-password" class="auth-link">Demander un nouveau lien</RouterLink>
+        </span>
+      </span>
     </div>
 
-    <div v-if="storeError || customError" class="alert alert-danger custom-alert" role="alert">
-      <i class="bi bi-exclamation-triangle-fill me-2"></i>{{ storeError || customError }}
-      <div v-if="storeError" class="mt-2">
-        <RouterLink to="/forgot-password" class="auth-link fw-semibold">Demander un nouveau lien</RouterLink>
+    <template v-if="message">
+      <div class="pub-alert pub-alert--success auth-alert" role="status">
+        <i class="bi bi-check-circle-fill" aria-hidden="true"></i>
+        <span class="auth-alert-text">{{ message }}</span>
       </div>
-    </div>
+      <RouterLink to="/login" class="pub-btn pub-btn--gold pub-btn--block">
+        Se connecter <i class="bi bi-arrow-right" aria-hidden="true"></i>
+      </RouterLink>
+    </template>
 
-    <div v-if="message" class="alert alert-success custom-alert" role="status">
-      <i class="bi bi-check-circle-fill me-2"></i>{{ message }}
-      <div class="mt-3 d-grid">
-        <RouterLink to="/login" class="btn btn-primary custom-btn">Se connecter</RouterLink>
-      </div>
-    </div>
-
-    <form v-else @submit.prevent="handleSubmit">
-      <div class="mb-3">
-        <label for="password" class="form-label fw-semibold">Mot de passe</label>
-        <div class="input-group custom-input-group">
-          <span class="input-group-text"><i class="bi bi-lock"></i></span>
+    <form v-else class="auth-form" @submit.prevent="handleSubmit">
+      <div class="pub-field">
+        <label for="password" class="pub-label">Mot de passe</label>
+        <div class="auth-control auth-control--eye">
+          <i class="bi bi-lock auth-control-icon" aria-hidden="true"></i>
           <input
-            type="password"
-            class="form-control"
             id="password"
             v-model="password"
+            :type="showPassword ? 'text' : 'password'"
+            class="pub-input"
             placeholder="8 caractères minimum"
             autocomplete="new-password"
             required
           />
+          <button
+            type="button"
+            class="auth-eye"
+            aria-label="Afficher le mot de passe"
+            aria-controls="password"
+            :aria-pressed="showPassword"
+            @click="showPassword = !showPassword"
+          >
+            <i class="bi" :class="showPassword ? 'bi-eye-slash' : 'bi-eye'" aria-hidden="true"></i>
+          </button>
         </div>
       </div>
 
-      <div class="mb-4">
-        <label for="confirmPassword" class="form-label fw-semibold">Confirmation</label>
-        <div class="input-group custom-input-group">
-          <span class="input-group-text"><i class="bi bi-shield-check"></i></span>
+      <div class="pub-field">
+        <label for="confirmPassword" class="pub-label">Confirmation</label>
+        <div class="auth-control auth-control--eye">
+          <i class="bi bi-shield-check auth-control-icon" aria-hidden="true"></i>
           <input
-            type="password"
-            class="form-control"
             id="confirmPassword"
             v-model="confirmPassword"
+            :type="showConfirm ? 'text' : 'password'"
+            class="pub-input"
             placeholder="Mot de passe à nouveau"
             autocomplete="new-password"
             required
           />
+          <button
+            type="button"
+            class="auth-eye"
+            aria-label="Afficher la confirmation du mot de passe"
+            aria-controls="confirmPassword"
+            :aria-pressed="showConfirm"
+            @click="showConfirm = !showConfirm"
+          >
+            <i class="bi" :class="showConfirm ? 'bi-eye-slash' : 'bi-eye'" aria-hidden="true"></i>
+          </button>
         </div>
       </div>
 
-      <div class="d-grid mb-4">
-        <button type="submit" class="btn btn-primary btn-lg custom-btn" :disabled="loading">
-          <span v-if="loading" class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
-          <span v-if="loading">Enregistrement…</span>
-          <span v-else>Enregistrer le mot de passe</span>
-        </button>
-      </div>
+      <button type="submit" class="pub-btn pub-btn--gold pub-btn--block auth-submit" :disabled="loading">
+        <template v-if="loading">
+          <span class="spinner-border auth-spinner" aria-hidden="true"></span>
+          Enregistrement…
+        </template>
+        <template v-else>Enregistrer le mot de passe</template>
+      </button>
     </form>
 
-    <div v-if="!message" class="text-center">
-      <RouterLink to="/login" class="auth-link fw-bold text-decoration-none">Retour à la connexion</RouterLink>
-    </div>
+    <p v-if="!message" class="auth-foot">
+      <RouterLink to="/login" class="auth-link">Retour à la connexion</RouterLink>
+    </p>
   </AuthShell>
 </template>
+
+<style scoped lang="scss">
+@use '../../styles/brand' as *;
+
+.reset-alert-action {
+  display: block;
+  margin-top: 8px;
+}
+</style>

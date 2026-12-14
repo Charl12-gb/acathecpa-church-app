@@ -84,7 +84,6 @@ $cream: #fff8ee;
 $gold: #f4c542;
 
 .site-footer {
-  margin-top: 3rem;
   padding: 72px 0 32px;
   background: #071a15;
   color: rgba($cream, 0.75);

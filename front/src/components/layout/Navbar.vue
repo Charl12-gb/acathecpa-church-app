@@ -11,8 +11,6 @@ const authStore = useAuthStore()
 const isAuthenticated = computed(() => authStore.isAuthenticated)
 const currentUser = computed(() => authStore.user)
 const mobileOpen = ref(false)
-// Sur la page d'accueil, le menu prend la couleur du bandeau d'ouverture.
-const isHome = computed(() => route.path === '/')
 
 watch(() => route.path, () => { mobileOpen.value = false })
 
@@ -41,7 +39,8 @@ export default {
 </script>
 
 <template>
-  <nav class="site-navbar" :class="{ 'site-navbar--dark': isHome }">
+  <!-- Menu sombre : il prolonge le bandeau d'en-tête des pages publiques. -->
+  <nav class="site-navbar site-navbar--dark">
     <div class="container">
       <div class="navbar-inner">
         <!-- Brand -->
@@ -418,7 +417,7 @@ export default {
   &:hover { background: #fce4e4; }
 }
 
-/* ═══════ PAGE D'ACCUEIL : MENU SOMBRE ═══════ */
+/* ═══════ MENU SOMBRE (charte des pages publiques) ═══════ */
 .site-navbar--dark {
   background: #0b231d;
   border-bottom-color: rgba(255, 248, 238, 0.08);

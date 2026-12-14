@@ -3,18 +3,27 @@ import { ref, computed, onMounted } from 'vue';
 import { getAllCourses, getMyEnrolledCourses, enrollInCourse } from '../../../services/api/course';
 import { getCategories } from '../../../services/api/category';
 import { getApiErrorMessage } from '../../../services/api/errors';
+import { resolveMediaUrl } from '../../../services/api/upload';
 import { imageOrPlaceholder, fallbackImage } from '../../../services/ui/media';
 import type { Course } from '../../../types/api';
 import { CourseStatus } from '../../../types/api';
 import SearchableSelect from '../../../components/ui/SearchableSelect.vue';
 import PaymentModal, { type PaymentTarget } from '../../../components/payment/PaymentModal.vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '../../../stores/auth';
+import { vReveal } from '../../../directives/reveal';
 
 const ALL = 'Tous';
 
+const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
+
+// Même règle que App.vue : un visiteur voit la page dans le site public, un
+// utilisateur connecté dans son tableau de bord (bandeau arrondi, sans marges en plus).
+const inDashboard = computed(
+  () => route.meta.layout === 'dashboard' || (route.meta.layout === 'auto' && authStore.isAuthenticated),
+);
 
 const courses = ref<Course[]>([]);
 const activeCategoryNames = ref<Set<string> | null>(null);
@@ -84,6 +93,13 @@ onMounted(() => {
 const isFree = (course: Course) => !!course.is_free || !course.price || course.price <= 0;
 const formatPrice = (price: number) => Math.round(price).toLocaleString('fr-FR');
 const levelLabel = (level?: string | null) => (level ? LEVEL_LABELS[level] ?? level : '');
+const priceText = (course: Course) => (isFree(course) ? 'Gratuit' : `${formatPrice(course.price as number)} XOF`);
+const courseImage = (course: Course) => imageOrPlaceholder(resolveMediaUrl(course.image_url), 'course');
+const onImageError = fallbackImage('course');
+const hasActiveFilters = computed(() => {
+  const f = filters.value;
+  return f.category !== ALL || !!f.search.trim() || f.level !== 'all' || f.priceRange !== 'all';
+});
 
 const filteredCourses = computed(() => {
   const search = filters.value.search.trim().toLowerCase();
@@ -168,208 +184,257 @@ const confirmEnroll = async () => {
 </script>
 
 <template>
-  <div class="browse-courses-page">
-    <!-- Toolbar : Search + Filters unified -->
-    <div class="toolbar">
-      <div class="toolbar-top">
-        <div class="search-wrapper">
-          <i class="bi bi-search"></i>
-          <input
-            type="text"
-            v-model="filters.search"
-            placeholder="Rechercher un cours…"
-          >
-          <button v-if="filters.search" class="clear-btn" @click="filters.search = ''">
-            <i class="bi bi-x-lg"></i>
-          </button>
-        </div>
-        <div class="toolbar-selects">
-          <SearchableSelect
-            v-model="filters.level"
-            class="toolbar-select"
-            :searchable="false"
-            :options="[
-              { value: 'all', label: 'Tous niveaux' },
-              { value: 'beginner', label: 'Débutant' },
-              { value: 'intermediate', label: 'Intermédiaire' },
-              { value: 'advanced', label: 'Avancé' },
-            ]"
-          />
-          <SearchableSelect
-            v-model="filters.priceRange"
-            class="toolbar-select"
-            :searchable="false"
-            :options="[
-              { value: 'all', label: 'Tous prix' },
-              { value: 'free', label: 'Gratuit' },
-              { value: 'under-5000', label: '< 5 000 XOF' },
-              { value: '5000-20000', label: '5 000 – 20 000 XOF' },
-              { value: 'over-20000', label: '> 20 000 XOF' },
-            ]"
-          />
-        </div>
-      </div>
+  <div class="catalog" :class="inDashboard ? 'catalog--dash' : 'pub-page'">
+    <!-- ═════ Bandeau ═════ -->
+    <section class="pub-hero catalog-hero" :class="{ 'pub-hero--compact': inDashboard }">
+      <div class="pub-wrap">
+        <nav v-if="!inDashboard" class="pub-crumbs pub-rise" aria-label="Fil d'Ariane">
+          <RouterLink to="/">Accueil</RouterLink>
+          <i class="bi bi-chevron-right" aria-hidden="true"></i>
+          <span aria-current="page">Formations</span>
+        </nav>
+        <div class="pub-eyebrow pub-rise"><span class="pub-eyebrow-dot"></span>Catalogue</div>
+        <component :is="inDashboard ? 'h2' : 'h1'" class="pub-title catalog-title pub-rise" style="animation-delay: 0.08s">
+          <template v-if="inDashboard">Trouvez votre prochaine formation</template>
+          <template v-else>Toutes nos formations</template>
+        </component>
+        <p class="pub-lead pub-rise" style="animation-delay: 0.16s">
+          Théologie, missiologie, leadership… Des parcours en ligne ancrés dans le contexte africain, gratuits ou
+          payants, avec un certificat vérifiable à la clé.
+        </p>
 
-      <div class="toolbar-bottom">
-        <div class="category-pills">
+        <div class="catalog-search pub-rise" role="search" style="animation-delay: 0.24s">
+          <label for="catalog-search-input" class="visually-hidden">Rechercher une formation</label>
+          <div class="pub-search">
+            <i class="bi bi-search" aria-hidden="true"></i>
+            <input
+              id="catalog-search-input"
+              v-model="filters.search"
+              type="search"
+              class="pub-input"
+              placeholder="Rechercher une formation…"
+              autocomplete="off"
+            >
+            <button
+              v-if="filters.search"
+              type="button"
+              class="catalog-search-clear"
+              aria-label="Effacer la recherche"
+              @click="filters.search = ''"
+            >
+              <i class="bi bi-x-lg" aria-hidden="true"></i>
+            </button>
+          </div>
+        </div>
+
+        <ul class="catalog-facts pub-rise" style="animation-delay: 0.32s">
+          <li v-if="!isLoading && courses.length">
+            <i class="bi bi-journal-bookmark" aria-hidden="true"></i>
+            {{ courses.length }} formation{{ courses.length > 1 ? 's' : '' }}
+          </li>
+          <li><i class="bi bi-phone" aria-hidden="true"></i>Mobile Money ou carte</li>
+          <li><i class="bi bi-patch-check" aria-hidden="true"></i>Certificat vérifiable</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ═════ Filtres et résultats ═════ -->
+    <section class="catalog-body">
+      <div class="pub-wrap">
+        <h2 v-if="!inDashboard" class="visually-hidden">Formations disponibles</h2>
+
+        <div v-if="categories.length > 1" class="pub-chips pub-chips--scroll catalog-chips" role="group" aria-label="Filtrer par catégorie">
           <button
-            v-for="cat in categories" :key="cat"
-            class="pill"
+            v-for="cat in categories"
+            :key="cat"
+            type="button"
+            class="pub-chip"
             :class="{ active: filters.category === cat }"
+            :aria-pressed="filters.category === cat"
             @click="filters.category = cat"
           >
-            {{ cat }}
+            {{ cat === ALL ? 'Toutes' : cat }}
           </button>
         </div>
-        <span class="result-count">
-          <strong>{{ filteredCourses.length }}</strong> cours trouvé{{ filteredCourses.length > 1 ? 's' : '' }}
-        </span>
-      </div>
-    </div>
 
-    <!-- Loading -->
-    <div v-if="isLoading" class="loading-state">
-      <div class="spinner"></div>
-      <p>Chargement des cours…</p>
-    </div>
-
-    <!-- Error -->
-    <div v-else-if="error" class="error-banner">
-      <i class="bi bi-exclamation-triangle-fill"></i>
-      <span>{{ error }}</span>
-      <button @click="fetchAllPublishedCourses">Réessayer</button>
-    </div>
-
-    <!-- Course Grid -->
-    <div v-else-if="filteredCourses.length > 0" class="course-list">
-      <article v-for="course in filteredCourses" :key="course.id" class="course-card">
-        <!-- Thumbnail -->
-        <RouterLink :to="`/course/${course.id}`" class="card-thumb">
-          <img
-            :src="imageOrPlaceholder(course.image_url, 'course')"
-            :alt="course.title"
-            loading="lazy"
-            @error="fallbackImage('course')($event)"
-          >
-          <span class="thumb-price" :class="{ free: course.is_free }">
-            <template v-if="isFree(course)">Gratuit</template>
-            <template v-else>{{ formatPrice(course.price as number) }}&nbsp;XOF</template>
-          </span>
-        </RouterLink>
-
-        <!-- Info -->
-        <div class="card-body">
-          <div class="card-header-row">
-            <span v-if="course.category" class="cat-badge">{{ course.category }}</span>
-            <span v-if="course.level" class="level-badge">{{ levelLabel(course.level) }}</span>
-            <span v-if="course.objectives && course.objectives.length" class="obj-count">
-              <i class="bi bi-bullseye"></i> {{ course.objectives.length }} objectif{{ course.objectives.length > 1 ? 's' : '' }}
-            </span>
+        <div class="catalog-bar">
+          <p class="catalog-count" aria-live="polite">
+            <template v-if="!isLoading">
+              <strong>{{ filteredCourses.length }}</strong>
+              formation{{ filteredCourses.length > 1 ? 's' : '' }} trouvée{{ filteredCourses.length > 1 ? 's' : '' }}
+            </template>
+          </p>
+          <div class="catalog-selects">
+            <button v-if="hasActiveFilters" type="button" class="catalog-reset" @click="filters = defaultFilters()">
+              <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> Réinitialiser
+            </button>
+            <SearchableSelect
+              v-model="filters.level"
+              class="catalog-select"
+              size="lg"
+              :searchable="false"
+              :options="[
+                { value: 'all', label: 'Tous niveaux' },
+                { value: 'beginner', label: 'Débutant' },
+                { value: 'intermediate', label: 'Intermédiaire' },
+                { value: 'advanced', label: 'Avancé' },
+              ]"
+            />
+            <SearchableSelect
+              v-model="filters.priceRange"
+              class="catalog-select"
+              size="lg"
+              :searchable="false"
+              :options="[
+                { value: 'all', label: 'Tous prix' },
+                { value: 'free', label: 'Gratuit' },
+                { value: 'under-5000', label: '< 5 000 XOF' },
+                { value: '5000-20000', label: '5 000 – 20 000 XOF' },
+                { value: 'over-20000', label: '> 20 000 XOF' },
+              ]"
+            />
           </div>
+        </div>
 
-          <RouterLink :to="`/course/${course.id}`" class="card-title">{{ course.title }}</RouterLink>
-          <p class="card-desc">{{ course.short_description || course.description?.substring(0, 130) + '…' }}</p>
-
-          <div class="card-meta">
-            <span class="meta-instructor">
-              <span class="instructor-avatar"><i class="bi bi-person-fill"></i></span>
-              {{ course.instructor.name }}
-            </span>
-            <div v-if="course.objectives && course.objectives.length" class="meta-tags">
-              <span class="tag" v-for="obj in course.objectives.slice(0, 2)" :key="obj">{{ obj }}</span>
-              <span class="tag-more" v-if="course.objectives.length > 2">+{{ course.objectives.length - 2 }}</span>
+        <!-- Chargement : cartes fantômes -->
+        <div v-if="isLoading" class="catalog-grid" role="status">
+          <span class="visually-hidden">Chargement des formations…</span>
+          <div v-for="n in 3" :key="n" class="pub-card catalog-skeleton" aria-hidden="true">
+            <div class="catalog-skeleton-media"></div>
+            <div class="catalog-skeleton-body">
+              <span class="catalog-skeleton-line catalog-skeleton-line--short"></span>
+              <span class="catalog-skeleton-line"></span>
+              <span class="catalog-skeleton-line catalog-skeleton-line--mid"></span>
             </div>
           </div>
         </div>
 
-        <!-- Actions -->
-        <div class="card-side">
-          <div class="side-price">
-            <span v-if="isFree(course)" class="price free">Gratuit</span>
-            <span v-else class="price">{{ formatPrice(course.price as number) }}<small> XOF</small></span>
-          </div>
-          <button
-            class="btn-enroll"
-            @click="openEnrollModal(course)"
-            :disabled="enrollingCourseId === course.id"
-          >
-            <span v-if="enrollingCourseId === course.id" class="spinner-border spinner-border-sm" role="status"></span>
-            <template v-else>
-              <i class="bi bi-plus-circle"></i>
-              {{ !authStore.isAuthenticated ? 'Se connecter' : isFree(course) ? "S'inscrire" : 'Payer' }}
-            </template>
-          </button>
-          <RouterLink :to="`/course/${course.id}`" class="btn-view">
-            Voir détails <i class="bi bi-arrow-right"></i>
-          </RouterLink>
+        <!-- Erreur -->
+        <div v-else-if="error" class="pub-alert pub-alert--error catalog-error" role="alert">
+          <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+          <span>{{ error }}</span>
+          <button type="button" class="pub-btn pub-btn--sm pub-btn--outline" @click="fetchAllPublishedCourses">Réessayer</button>
         </div>
-      </article>
-    </div>
 
-    <!-- Empty State -->
-    <div v-else class="empty-state">
-      <div class="empty-illustration">
-        <i class="bi bi-binoculars"></i>
+        <!-- Cartes des formations -->
+        <div v-else-if="filteredCourses.length > 0" class="catalog-grid">
+          <div
+            v-for="(course, index) in filteredCourses"
+            :key="course.id"
+            v-reveal
+            class="catalog-item"
+            :style="{ transitionDelay: `${(index % 3) * 90}ms` }"
+          >
+            <article class="pub-card pub-lift catalog-card">
+              <div class="pub-card-media">
+                <img v-if="course.image_url" :src="courseImage(course)" alt="" loading="lazy" @error="onImageError">
+                <span v-else class="catalog-card-noimg" aria-hidden="true"><i class="bi bi-journal-bookmark"></i></span>
+              </div>
+              <div class="catalog-card-body">
+                <div class="catalog-card-top">
+                  <span v-if="course.category" class="pub-badge">{{ course.category }}</span>
+                  <span class="catalog-card-price" :class="{ 'catalog-card-price--free': isFree(course) }">{{ priceText(course) }}</span>
+                </div>
+                <h3 class="catalog-card-title">
+                  <RouterLink :to="`/course/${course.id}`" class="catalog-card-link">{{ course.title }}</RouterLink>
+                </h3>
+                <p v-if="course.instructor?.name" class="catalog-card-author">Par {{ course.instructor.name }}</p>
+                <p v-if="course.short_description || course.description" class="catalog-card-desc">
+                  {{ course.short_description || course.description }}
+                </p>
+                <div class="catalog-card-spacer"></div>
+                <div class="catalog-card-foot">
+                  <p class="catalog-card-meta">
+                    <template v-if="course.level">
+                      <i class="bi bi-bar-chart" aria-hidden="true"></i>{{ levelLabel(course.level) }}
+                      <span class="catalog-card-dot" aria-hidden="true">·</span>
+                    </template>
+                    <i class="bi bi-award" aria-hidden="true"></i>Certificat à la clé
+                  </p>
+                  <div class="catalog-card-actions">
+                    <button
+                      type="button"
+                      class="pub-btn pub-btn--sm catalog-card-cta"
+                      :class="isFree(course) ? 'pub-btn--teal' : 'pub-btn--ink'"
+                      :disabled="enrollingCourseId === course.id"
+                      @click="openEnrollModal(course)"
+                    >
+                      <span v-if="enrollingCourseId === course.id" class="spinner-border spinner-border-sm" role="status"></span>
+                      <template v-else>
+                        {{ authStore.isAuthenticated && !isFree(course) ? 'Payer' : "S'inscrire" }}
+                      </template>
+                    </button>
+                    <span class="catalog-card-more" aria-hidden="true">Voir le détail <i class="bi bi-arrow-right"></i></span>
+                  </div>
+                </div>
+              </div>
+            </article>
+          </div>
+        </div>
+
+        <!-- Aucun résultat -->
+        <div v-else class="pub-empty catalog-empty">
+          <i class="bi bi-binoculars" aria-hidden="true"></i>
+          <h3 class="catalog-empty-title">Aucune formation trouvée</h3>
+          <p>Aucun résultat ne correspond à vos critères. Essayez d'autres filtres.</p>
+          <button type="button" class="pub-btn pub-btn--outline" @click="filters = defaultFilters()">
+            <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> Réinitialiser les filtres
+          </button>
+        </div>
       </div>
-      <h3>Aucun cours trouvé</h3>
-      <p>Aucun résultat ne correspond à vos critères. Essayez d'autres filtres.</p>
-      <button
-        class="btn-reset"
-        @click="filters = defaultFilters()"
-      >
-        <i class="bi bi-arrow-counterclockwise me-1"></i> Réinitialiser les filtres
-      </button>
-    </div>
+    </section>
 
     <!-- ═══ Inscription à un cours gratuit ═══ -->
     <Teleport to="body">
       <div v-if="showEnrollModal && selectedCourse" class="enroll-modal-backdrop" @click.self="closeEnrollModal">
-        <div class="enroll-modal" role="dialog" aria-modal="true">
-          <button class="enroll-modal-close" aria-label="Fermer" @click="closeEnrollModal"><i class="bi bi-x-lg"></i></button>
+        <div class="enroll-modal" role="dialog" aria-modal="true" aria-labelledby="enroll-modal-title">
+          <button type="button" class="enroll-modal-close" aria-label="Fermer" @click="closeEnrollModal">
+            <i class="bi bi-x-lg" aria-hidden="true"></i>
+          </button>
 
           <div v-if="enrollSuccess" class="enroll-modal-body enroll-success-state">
-            <div class="success-icon"><i class="bi bi-check-circle-fill"></i></div>
-            <h3>Inscription réussie !</h3>
+            <div class="success-icon"><i class="bi bi-check-lg" aria-hidden="true"></i></div>
+            <h2 id="enroll-modal-title" class="enroll-modal-title">Inscription réussie !</h2>
             <p>Vous êtes maintenant inscrit à <strong>{{ selectedCourse.title }}</strong>.</p>
-            <button class="enroll-modal-btn primary" @click="goToCourse">
-              <i class="bi bi-arrow-right"></i> Accéder au cours
+            <button type="button" class="pub-btn pub-btn--gold" @click="goToCourse">
+              Accéder au cours <i class="bi bi-arrow-right" aria-hidden="true"></i>
             </button>
           </div>
 
           <template v-else>
             <div class="enroll-modal-header">
-              <div class="enroll-modal-icon free"><i class="bi bi-bookmark-check-fill"></i></div>
-              <h3>Confirmer l'inscription</h3>
+              <div class="enroll-modal-icon"><i class="bi bi-bookmark-check-fill" aria-hidden="true"></i></div>
+              <h2 id="enroll-modal-title" class="enroll-modal-title">Confirmer l'inscription</h2>
               <p class="enroll-modal-subtitle">{{ selectedCourse.title }}</p>
             </div>
 
             <div class="enroll-modal-body">
-              <div class="enroll-modal-details">
+              <dl class="enroll-modal-details">
                 <div class="enroll-detail-row">
-                  <span class="detail-label"><i class="bi bi-person"></i> Formateur</span>
-                  <span class="detail-value">{{ selectedCourse.instructor.name }}</span>
+                  <dt class="detail-label"><i class="bi bi-person" aria-hidden="true"></i> Formateur</dt>
+                  <dd class="detail-value">{{ selectedCourse.instructor.name }}</dd>
                 </div>
                 <div v-if="selectedCourse.sections" class="enroll-detail-row">
-                  <span class="detail-label"><i class="bi bi-collection"></i> Contenu</span>
-                  <span class="detail-value">{{ selectedCourse.sections.length }} section{{ selectedCourse.sections.length > 1 ? 's' : '' }}</span>
+                  <dt class="detail-label"><i class="bi bi-collection" aria-hidden="true"></i> Contenu</dt>
+                  <dd class="detail-value">{{ selectedCourse.sections.length }} section{{ selectedCourse.sections.length > 1 ? 's' : '' }}</dd>
                 </div>
-                <div class="enroll-detail-row highlight">
-                  <span class="detail-label"><i class="bi bi-tag-fill"></i> Prix</span>
-                  <span class="detail-value price">Gratuit</span>
+                <div class="enroll-detail-row">
+                  <dt class="detail-label"><i class="bi bi-tag" aria-hidden="true"></i> Prix</dt>
+                  <dd class="detail-value detail-value--price">Gratuit</dd>
                 </div>
-              </div>
+              </dl>
 
-              <div v-if="enrollError" class="enroll-error">
-                <i class="bi bi-exclamation-triangle-fill"></i> {{ enrollError }}
+              <div v-if="enrollError" class="pub-alert pub-alert--error enroll-error" role="alert">
+                <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i> {{ enrollError }}
               </div>
 
               <div class="enroll-modal-actions">
-                <button class="enroll-modal-btn secondary" @click="closeEnrollModal" :disabled="enrollingCourseId !== null">
+                <button type="button" class="pub-btn pub-btn--outline" :disabled="enrollingCourseId !== null" @click="closeEnrollModal">
                   Annuler
                 </button>
-                <button class="enroll-modal-btn primary" @click="confirmEnroll" :disabled="enrollingCourseId !== null">
-                  <span v-if="enrollingCourseId !== null" class="spinner-border spinner-border-sm"></span>
-                  <template v-else><i class="bi bi-check-lg"></i> Confirmer l'inscription</template>
+                <button type="button" class="pub-btn pub-btn--gold" :disabled="enrollingCourseId !== null" @click="confirmEnroll">
+                  <span v-if="enrollingCourseId !== null" class="spinner-border spinner-border-sm" role="status"></span>
+                  <template v-else><i class="bi bi-check-lg" aria-hidden="true"></i> Confirmer</template>
                 </button>
               </div>
             </div>
@@ -390,798 +455,624 @@ const confirmEnroll = async () => {
 </template>
 
 <style scoped lang="scss">
-@use "sass:color";
+@use '../../../styles/brand' as *;
 
-// ─── Palette ────────────────────────────────────
-$primary:     #2453a7;
-$primary-dark:#1a3f8a;
-$primary-soft:#eaf2ff;
-$dark:        #1a2332;
-$gray:        #6b7280;
-$gray-light:  #f4f7fb;
-$border:      #dfe8f6;
-$radius:      14px;
-
-.browse-courses-page {
-  max-width: 1140px;
-  margin: 0 auto;
+/* ═════ Bandeau ═════ */
+.catalog-title {
+  max-width: 760px;
 }
-
-// ─── Toolbar ─────────────────────────────────────
-.toolbar {
-  background: #fff;
-  border: 1px solid $border;
-  border-radius: $radius;
-  padding: 1rem 1.2rem;
-  margin-bottom: 1.5rem;
-  box-shadow: 0 2px 10px rgba(16, 24, 40, 0.04);
-}
-
-.toolbar-top {
-  display: flex;
-  gap: 0.75rem;
-  align-items: stretch;
-  margin-bottom: 0.85rem;
-}
-
-.search-wrapper {
-  flex: 1;
-  position: relative;
-  display: flex;
-  align-items: center;
-
-  > i {
-    position: absolute;
-    left: 0.85rem;
-    color: $gray;
-    font-size: 0.9rem;
-    pointer-events: none;
+.catalog-search {
+  margin-top: 32px;
+  max-width: 560px;
+  .pub-search {
+    max-width: none;
   }
-
-  input {
-    width: 100%;
-    border: 1.5px solid $border;
-    border-radius: 10px;
-    padding: 0.55rem 2.4rem 0.55rem 2.4rem;
-    font-size: 0.88rem;
-    color: $dark;
-    background: $gray-light;
-    outline: none;
-    transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
-
-    &::placeholder { color: #9ca3af; }
-
-    &:focus {
-      border-color: $primary;
-      background: #fff;
-      box-shadow: 0 0 0 3px rgba($primary, 0.08);
-    }
-  }
-
-  .clear-btn {
-    position: absolute;
-    right: 0.65rem;
-    background: none;
-    border: none;
-    color: $gray;
-    cursor: pointer;
-    padding: 0.15rem;
-    line-height: 1;
-    font-size: 0.8rem;
-    transition: color 0.15s;
-    &:hover { color: $dark; }
-  }
-}
-
-.toolbar-selects {
-  display: flex;
-  gap: 0.5rem;
-}
-.toolbar-select {
-  min-width: 160px;
-}
-
-.select-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-
-  > i {
-    position: absolute;
-    left: 0.65rem;
-    color: $primary;
-    font-size: 0.78rem;
-    pointer-events: none;
-  }
-
-  select {
-    border: 1.5px solid $border;
-    border-radius: 10px;
-    padding: 0.55rem 1.8rem 0.55rem 2rem;
-    font-size: 0.82rem;
-    color: $dark;
-    background: $gray-light;
-    appearance: auto;
-    outline: none;
-    cursor: pointer;
-    transition: border-color 0.2s;
-
-    &:focus {
-      border-color: $primary;
+  .pub-input {
+    padding-right: 52px;
+    box-shadow: 0 18px 40px -24px rgba($deep, 0.9);
+    &::-webkit-search-cancel-button {
+      appearance: none;
     }
   }
 }
-
-.toolbar-bottom {
+.catalog-search-clear {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: $sand;
+  color: $ink;
+  font-size: 14px;
+  cursor: pointer;
+  &:hover {
+    background: $line;
+  }
+  &:focus-visible {
+    outline: 3px solid $teal;
+    outline-offset: 2px;
+  }
+}
+.catalog-facts {
   display: flex;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+  color: rgba($cream, 0.78);
+  li {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  i {
+    color: $gold;
+  }
+}
+
+/* ═════ Filtres ═════ */
+.catalog-body {
+  padding: 48px 0 96px;
+}
+.catalog-chips {
+  margin-bottom: 20px;
+}
+.catalog-bar {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid color.adjust($border, $lightness: 3%);
+  gap: 16px;
+  padding-bottom: 24px;
+  margin-bottom: 32px;
+  border-bottom: 1px solid $line;
 }
-
-// ─── Category pills ─────────────────────────────
-.category-pills {
-  display: flex;
-  gap: 0.4rem;
-  flex-wrap: wrap;
-}
-
-.pill {
-  background: transparent;
-  border: 1.5px solid $border;
-  border-radius: 999px;
-  padding: 0.28rem 0.85rem;
-  font-size: 0.78rem;
-  font-weight: 500;
-  color: $gray;
-  cursor: pointer;
-  transition: all 0.2s;
-
-  &:hover {
-    border-color: $primary;
-    color: $primary;
-    background: $primary-soft;
-  }
-
-  &.active {
-    background: $primary;
-    border-color: $primary;
-    color: #fff;
-    font-weight: 600;
-  }
-}
-
-.result-count {
-  font-size: 0.78rem;
-  color: $gray;
-  white-space: nowrap;
-
+.catalog-count {
+  margin: 0;
+  font-size: 16px;
+  color: $muted;
   strong {
-    color: $primary;
-    font-weight: 700;
+    font-family: $display;
+    font-size: 22px;
+    font-weight: 800;
+    color: $ink;
   }
 }
-
-// ─── Loading ────────────────────────────────────
-.loading-state {
-  text-align: center;
-  padding: 4rem 1rem;
-
-  .spinner {
-    width: 40px;
-    height: 40px;
-    border: 3px solid $border;
-    border-top-color: $primary;
-    border-radius: 50%;
-    animation: spin 0.75s linear infinite;
-    margin: 0 auto 1rem;
-  }
-
-  p {
-    color: $gray;
-    font-size: 0.9rem;
-  }
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-// ─── Error banner ───────────────────────────────
-.error-banner {
+.catalog-selects {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.9rem 1.2rem;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  border-radius: 12px;
-  color: #dc2626;
-  font-size: 0.88rem;
-
-  button {
-    margin-left: auto;
-    background: none;
-    border: 1px solid #dc2626;
-    color: #dc2626;
-    border-radius: 8px;
-    padding: 0.3rem 0.8rem;
-    font-size: 0.8rem;
-    cursor: pointer;
-    &:hover { background: #dc2626; color: #fff; }
+  gap: 10px;
+}
+.catalog-select {
+  width: 200px;
+  font-size: 15px;
+  :deep(.ss-control) {
+    min-height: 48px;
+    padding: 10px 18px;
+    border-color: $field;
+    border-radius: 999px;
+    color: $ink;
+    font-weight: 600;
+    &:hover {
+      border-color: $ink;
+    }
+    &:focus,
+    &:focus-visible {
+      border-color: $teal;
+      box-shadow: 0 0 0 4px rgba($teal, 0.16);
+    }
+  }
+  :deep(.ss-caret) {
+    color: $ink;
+  }
+  :deep(.ss-menu) {
+    border-color: $line;
+    border-radius: 16px;
+    box-shadow: 0 24px 48px -24px rgba($night, 0.4);
+  }
+  :deep(.ss-option) {
+    color: $ink;
+  }
+  :deep(.ss-option.ss-active) {
+    background: $teal-soft;
+    color: $teal-ink;
+  }
+  :deep(.ss-check) {
+    color: $teal;
   }
 }
-
-// ─── Course List ────────────────────────────────
-.course-list {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
+.catalog-select.ss-open :deep(.ss-control) {
+  border-color: $teal;
+  box-shadow: 0 0 0 4px rgba($teal, 0.16);
 }
-
-// ─── Course Card (horizontal) ───────────────────
-.course-card {
-  display: flex;
-  background: #fff;
-  border: 1px solid $border;
-  border-radius: $radius;
-  overflow: hidden;
-  transition: box-shadow 0.25s ease, border-color 0.25s ease;
-
+.catalog-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: $brick;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
   &:hover {
-    border-color: color.adjust($primary, $lightness: 28%);
-    box-shadow: 0 8px 30px rgba($primary, 0.1);
+    background: $brick-soft;
+  }
+  &:focus-visible {
+    outline: 3px solid $teal;
+    outline-offset: 2px;
   }
 }
 
-// ── Thumbnail ───────────────────────────────────
-.card-thumb {
-  position: relative;
-  flex-shrink: 0;
-  width: 260px;
-  height: 200px;
-  overflow: hidden;
-  display: block;
-
-  img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    transition: transform 0.4s ease;
-  }
-
-  .course-card:hover & img {
-    transform: scale(1.06);
-  }
+/* ═════ Cartes ═════ */
+.catalog-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 28px;
 }
-
-.thumb-price {
-  position: absolute;
-  top: 0.6rem;
-  left: 0.6rem;
-  background: rgba(#fff, 0.95);
-  color: $primary-dark;
-  border-radius: 8px;
-  padding: 0.2rem 0.6rem;
-  font-size: 0.72rem;
-  font-weight: 700;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
-
-  &.free {
-    background: #10b981;
-    color: #fff;
-  }
+.catalog-item {
+  display: flex;
+  min-width: 0;
 }
-
-// ── Body (center) ───────────────────────────────
-.card-body {
+.catalog-card {
   flex: 1;
-  padding: 1rem 1.2rem;
   display: flex;
   flex-direction: column;
   min-width: 0;
-}
-
-.card-header-row {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  margin-bottom: 0.4rem;
-}
-
-.level-badge {
-  font-size: 0.7rem;
-  font-weight: 600;
-  color: #6b7280;
-  background: #f4f7fb;
-  border-radius: 6px;
-  padding: 0.15rem 0.5rem;
-}
-
-.cat-badge {
-  background: $primary-soft;
-  color: $primary;
-  border-radius: 6px;
-  padding: 0.15rem 0.55rem;
-  font-size: 0.68rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.obj-count {
-  font-size: 0.72rem;
-  color: $gray;
-  i { color: $primary; margin-right: 0.2rem; }
-}
-
-.card-title {
-  font-size: 1.05rem;
-  font-weight: 700;
-  color: $dark;
-  line-height: 1.35;
-  margin-bottom: 0.3rem;
-  text-decoration: none;
-  display: -webkit-box;
-  -webkit-line-clamp: 1;
-  -webkit-box-orient: vertical;
   overflow: hidden;
-  transition: color 0.15s;
-
-  &:hover { color: $primary; }
+  &:focus-within {
+    box-shadow: 0 0 0 3px $teal;
+  }
 }
-
-.card-desc {
-  font-size: 0.82rem;
-  color: $gray;
-  line-height: 1.55;
-  margin-bottom: 0.6rem;
+.catalog-card-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 24px;
+}
+.catalog-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.catalog-card-price {
+  margin-left: auto;
+  font-size: 15px;
+  font-weight: 700;
+  color: $brick;
+  white-space: nowrap;
+}
+.catalog-card-price--free {
+  color: $teal;
+}
+.catalog-card-title {
+  margin: 16px 0 0;
+  font-family: $display;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-
-.card-meta {
-  margin-top: auto;
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-}
-
-.meta-instructor {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: 0.82rem;
-  font-weight: 500;
-  color: $dark;
-}
-
-.instructor-avatar {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  background: $primary-soft;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  i { color: $primary; font-size: 0.75rem; }
-}
-
-.meta-tags {
-  display: flex;
-  align-items: center;
-  gap: 0.3rem;
-  margin-left: auto;
-}
-
-.tag {
-  background: $gray-light;
-  color: $gray;
-  border: 1px solid $border;
-  border-radius: 999px;
-  padding: 0.12rem 0.55rem;
-  font-size: 0.68rem;
-  font-weight: 500;
-  white-space: nowrap;
-  max-width: 120px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.tag-more {
-  font-size: 0.68rem;
-  color: $gray;
-  font-weight: 600;
-}
-
-// ── Side panel (right) ──────────────────────────
-.card-side {
-  flex-shrink: 0;
-  width: 150px;
-  padding: 1rem 0.9rem;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.55rem;
-  border-left: 1px solid $border;
-  background: $gray-light;
-}
-
-.side-price {
-  text-align: center;
-}
-
-.price {
-  font-size: 1.15rem;
-  font-weight: 800;
-  color: $dark;
-
-  small {
-    font-size: 0.65rem;
-    font-weight: 500;
-    color: $gray;
-  }
-
-  &.free {
-    color: #10b981;
-    font-size: 0.95rem;
-  }
-}
-
-.btn-enroll {
-  width: 100%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.35rem;
-  padding: 0.5rem 0.6rem;
-  background: $primary;
-  color: #fff;
-  border: none;
-  border-radius: 10px;
-  font-size: 0.78rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.2s, transform 0.15s;
-
-  &:hover:not(:disabled) {
-    background: $primary-dark;
-    transform: translateY(-1px);
-  }
-
-  &:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
-  }
-}
-
-.btn-view {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.3rem;
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: $primary;
+// Le lien du titre couvre toute la carte ; le bouton reste au-dessus.
+.catalog-card-link {
+  color: $ink;
   text-decoration: none;
-  transition: gap 0.2s;
-
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+  }
   &:hover {
-    gap: 0.5rem;
-    text-decoration: underline;
+    color: $ink;
+  }
+  &:focus-visible {
+    outline: none;
   }
 }
-
-// ─── Empty state ────────────────────────────────
-.empty-state {
-  text-align: center;
-  padding: 4.5rem 2rem;
+.catalog-card:hover .catalog-card-link {
+  color: $teal-ink;
 }
-
-.empty-illustration {
-  width: 90px;
-  height: 90px;
-  border-radius: 50%;
-  background: $primary-soft;
+.catalog-card-author {
+  margin: 8px 0 0;
+  font-size: 15px;
+  color: $muted;
+}
+.catalog-card-desc {
+  margin: 12px 0 0;
+  font-size: 15px;
+  line-height: 1.6;
+  color: $muted;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.catalog-card-spacer {
+  flex: 1;
+  min-height: 20px;
+}
+.catalog-card-foot {
+  padding-top: 18px;
+  border-top: 1px solid $sand;
+}
+.catalog-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin: 0;
+  font-size: 14px;
+  color: $muted;
+  i {
+    color: $teal;
+  }
+}
+.catalog-card-dot {
+  margin: 0 4px;
+}
+.catalog-card-actions {
   display: flex;
   align-items: center;
-  justify-content: center;
-  margin: 0 auto 1.5rem;
-
-  i {
-    font-size: 2.2rem;
-    color: $primary;
-  }
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
 }
-
-.empty-state h3 {
-  font-size: 1.15rem;
-  font-weight: 700;
-  color: $dark;
-  margin-bottom: 0.4rem;
+.catalog-card-cta {
+  position: relative;
+  z-index: 2;
+  min-width: 112px;
 }
-
-.empty-state p {
-  color: $gray;
-  font-size: 0.88rem;
-  max-width: 340px;
-  margin: 0 auto 1.3rem;
-}
-
-.btn-reset {
-  background: $primary;
-  color: #fff;
-  border: none;
-  border-radius: 10px;
-  padding: 0.55rem 1.3rem;
-  font-size: 0.85rem;
+.catalog-card-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
   font-weight: 600;
-  cursor: pointer;
-  transition: background 0.2s;
-
-  &:hover { background: $primary-dark; }
-}
-
-// ─── Responsive ─────────────────────────────────
-@media (max-width: 767.98px) {
-  .toolbar-top {
-    flex-direction: column;
-  }
-
-  .toolbar-selects {
-    flex-direction: column;
-    width: 100%;
-
-    .select-wrap {
-      width: 100%;
-      select { width: 100%; }
-    }
-  }
-
-  .toolbar-bottom {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.5rem;
-  }
-
-  // Cards become vertical on mobile
-  .course-card {
-    flex-direction: column;
-  }
-
-  .card-thumb {
-    width: 100%;
-    height: 210px;
-  }
-
-  .card-side {
-    width: 100%;
-    border-left: none;
-    border-top: 1px solid $border;
-    flex-direction: row;
-    padding: 0.75rem 1rem;
-    justify-content: space-between;
-  }
-
-  .side-price {
-    text-align: left;
-  }
-
-  .meta-tags {
-    margin-left: 0;
+  color: $brick;
+  i {
+    transition: transform 0.25s ease;
   }
 }
+.catalog-card:hover .catalog-card-more i {
+  transform: translateX(4px);
+}
+// Formation sans image : tuile aux couleurs de la charte.
+.catalog-card-noimg {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 80% 10%, rgba($gold, 0.22), rgba($gold, 0) 45%),
+    radial-gradient(circle at 15% 100%, rgba($teal, 0.55), rgba($teal, 0) 60%), $night;
+  color: $gold;
+  font-size: 52px;
+}
 
-@media (max-width: 400px) {
-  .category-pills {
-    gap: 0.3rem;
+/* Cartes fantômes pendant le chargement */
+.catalog-skeleton {
+  overflow: hidden;
+}
+.catalog-skeleton-media {
+  aspect-ratio: 16 / 10;
+  background: $sand;
+}
+.catalog-skeleton-body {
+  display: grid;
+  gap: 12px;
+  padding: 24px;
+}
+.catalog-skeleton-line {
+  display: block;
+  height: 14px;
+  border-radius: 999px;
+  background: $sand;
+}
+.catalog-skeleton-line--short {
+  width: 40%;
+}
+.catalog-skeleton-line--mid {
+  width: 70%;
+}
+.catalog-skeleton-media,
+.catalog-skeleton-line {
+  background-image: linear-gradient(90deg, rgba(#fff, 0) 0%, rgba(#fff, 0.65) 50%, rgba(#fff, 0) 100%);
+  background-size: 200% 100%;
+  background-repeat: no-repeat;
+  animation: catalog-shimmer 1.4s ease-in-out infinite;
+}
+@keyframes catalog-shimmer {
+  from {
+    background-position: 150% 0;
   }
-
-  .pill {
-    padding: 0.25rem 0.65rem;
-    font-size: 0.72rem;
+  to {
+    background-position: -50% 0;
   }
 }
 
-// ═══════════════════════════════════════════════
-// ENROLLMENT MODAL
-// ═══════════════════════════════════════════════
+.catalog-error {
+  align-items: center;
+  flex-wrap: wrap;
+  span {
+    flex: 1;
+    min-width: 180px;
+  }
+}
+.catalog-empty {
+  border: 1px dashed $field;
+  border-radius: 24px;
+  background: #fff;
+  p {
+    max-width: 380px;
+    margin: 8px auto 24px;
+  }
+}
+.catalog-empty-title {
+  margin: 0;
+  font-family: $display;
+  font-size: 24px;
+  font-weight: 700;
+  color: $ink;
+}
+
+/* ═════ Dans le tableau de bord ═════ */
+.catalog--dash {
+  color: $ink;
+  .catalog-hero {
+    border-radius: 24px;
+    padding: 40px 0 44px;
+  }
+  .pub-wrap {
+    max-width: none;
+    padding: 0;
+  }
+  .catalog-hero > .pub-wrap {
+    padding: 0 40px;
+  }
+  .catalog-title {
+    font-size: clamp(28px, 3.2vw, 44px);
+  }
+  .pub-lead {
+    font-size: 17px;
+  }
+  .catalog-body {
+    padding: 32px 0 16px;
+  }
+}
+
+/* ═════ Fenêtre d'inscription (cours gratuit) ═════ */
 .enroll-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.55);
-  z-index: 9999;
+  z-index: 1080;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 1rem;
-  animation: modalFadeIn 0.2s ease;
+  padding: 16px;
+  background: rgba($night, 0.62);
+  backdrop-filter: blur(4px);
+  animation: enroll-fade 0.2s ease;
 }
-
-@keyframes modalFadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
 .enroll-modal {
   position: relative;
   width: 100%;
-  max-width: 440px;
-  background: #fff;
-  border-radius: 16px;
-  overflow: hidden;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
-  animation: modalSlideUp 0.25s ease;
+  max-width: 460px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  border-radius: 24px;
+  background: $cream;
+  color: $ink;
+  box-shadow: 0 40px 80px -32px rgba($deep, 0.7);
+  animation: enroll-rise 0.3s $ease;
 }
-
-@keyframes modalSlideUp {
-  from { transform: translateY(20px); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
-}
-
 .enroll-modal-close {
   position: absolute;
-  top: 0.75rem;
-  right: 0.75rem;
-  background: none;
-  border: none;
-  color: $gray;
-  font-size: 1rem;
-  cursor: pointer;
+  top: 14px;
+  right: 14px;
   z-index: 1;
-  width: 32px;
-  height: 32px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
   border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.15s;
-  &:hover { background: $gray-light; color: $dark; }
-}
-
-.enroll-modal-header {
-  padding: 1.5rem 1.5rem 0.75rem;
-  text-align: center;
-
-  h3 {
-    font-size: 1.15rem;
-    font-weight: 700;
-    color: $dark;
-    margin: 0 0 0.25rem;
-  }
-}
-
-.enroll-modal-subtitle {
-  font-size: 0.85rem;
-  color: $gray;
-  margin: 0;
-}
-
-.enroll-modal-icon {
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  background: $primary-soft;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 0.75rem;
-
-  i { font-size: 1.4rem; color: $primary; }
-
-  &.free {
-    background: rgba(#10b981, 0.1);
-    i { color: #10b981; }
-  }
-}
-
-.enroll-modal-body {
-  padding: 0.75rem 1.5rem 1.5rem;
-}
-
-.enroll-modal-details {
-  background: $gray-light;
-  border: 1px solid $border;
-  border-radius: 12px;
-  padding: 0.15rem 0;
-  margin-bottom: 1rem;
-}
-
-.enroll-detail-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 0.6rem 1rem;
-  font-size: 0.85rem;
-
-  &:not(:last-child) { border-bottom: 1px solid $border; }
-  &.highlight { background: rgba($primary, 0.03); }
-}
-
-.detail-label {
-  color: $gray;
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  i { color: $primary; font-size: 0.85rem; }
-}
-
-.detail-value {
-  font-weight: 600;
-  color: $dark;
-  &.price { font-size: 1.05rem; font-weight: 800; color: $primary; }
-}
-
-.enroll-error {
-  padding: 0.6rem 0.85rem;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  border-radius: 10px;
-  color: #dc2626;
-  font-size: 0.82rem;
-  margin-bottom: 1rem;
-  i { margin-right: 0.3rem; }
-}
-
-.enroll-modal-actions {
-  display: flex;
-  gap: 0.6rem;
-}
-
-.enroll-modal-btn {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.4rem;
-  padding: 0.65rem;
-  border-radius: 10px;
-  font-size: 0.85rem;
-  font-weight: 600;
+  background: $sand;
+  color: $ink;
   cursor: pointer;
-  border: none;
-  transition: all 0.2s;
-
-  &.primary {
-    background: $primary;
-    color: #fff;
-    &:hover:not(:disabled) { background: $primary-dark; }
+  &:hover {
+    background: $line;
   }
-
-  &.secondary {
-    background: $gray-light;
-    color: $gray;
-    border: 1px solid $border;
-    &:hover:not(:disabled) { color: $dark; border-color: color.adjust($border, $lightness: -8%); }
+  &:focus-visible {
+    outline: 3px solid $teal;
+    outline-offset: 2px;
   }
-
-  &:disabled { opacity: 0.6; cursor: not-allowed; }
 }
-
-.enroll-success-state {
+.enroll-modal-header {
+  padding: 36px 28px 8px;
   text-align: center;
-  padding: 2rem 1.5rem !important;
-
-  h3 { font-size: 1.15rem; font-weight: 700; color: $dark; margin: 0 0 0.4rem; }
-  p { font-size: 0.88rem; color: $gray; margin: 0 0 1.2rem; }
-  .enroll-modal-btn { max-width: 250px; margin: 0 auto; }
 }
-
+.enroll-modal-icon,
 .success-icon {
+  display: inline-grid;
+  place-items: center;
   width: 64px;
   height: 64px;
+  margin-bottom: 16px;
   border-radius: 50%;
-  background: rgba(#10b981, 0.1);
+  background: $teal-soft;
+  color: $teal;
+  font-size: 26px;
+}
+.success-icon {
+  background: $teal;
+  color: #fff;
+  font-size: 32px;
+}
+.enroll-modal-title {
+  margin: 0;
+  font-family: $display;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: $ink;
+}
+.enroll-modal-subtitle {
+  margin: 6px 0 0;
+  color: $muted;
+}
+.enroll-modal-body {
+  padding: 20px 28px 28px;
+}
+.enroll-modal-details {
+  margin: 0 0 20px;
+  border: 1px solid $line;
+  border-radius: 16px;
+  background: #fff;
+}
+.enroll-detail-row {
   display: flex;
   align-items: center;
-  justify-content: center;
-  margin: 0 auto 1rem;
-  i { font-size: 2rem; color: #10b981; }
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  font-size: 15px;
+  &:not(:last-child) {
+    border-bottom: 1px solid $sand;
+  }
+}
+.detail-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+  color: $muted;
+  i {
+    color: $teal;
+  }
+}
+.detail-value {
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+}
+.detail-value--price {
+  font-family: $display;
+  font-size: 18px;
+  font-weight: 800;
+  color: $teal;
+}
+.enroll-error {
+  margin-bottom: 16px;
+}
+.enroll-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  .pub-btn {
+    flex: 1 1 140px;
+  }
+}
+.enroll-success-state {
+  padding: 40px 28px 32px;
+  text-align: center;
+  p {
+    margin: 10px 0 24px;
+    color: $muted;
+  }
+}
+@keyframes enroll-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes enroll-rise {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+}
+
+/* ═════ Téléphone ═════ */
+@media (max-width: 767.98px) {
+  .catalog-bar {
+    align-items: stretch;
+  }
+  .catalog-selects {
+    width: 100%;
+  }
+  .catalog-select {
+    flex: 1 1 140px;
+    width: auto;
+  }
+  .catalog-reset {
+    order: 3;
+  }
+}
+@media (max-width: 575.98px) {
+  .catalog-body {
+    padding: 32px 0 64px;
+  }
+  .catalog-grid {
+    gap: 20px;
+  }
+  .catalog-card-body {
+    padding: 20px;
+  }
+  .catalog-facts {
+    font-size: 14px;
+    gap: 8px 18px;
+  }
+  .catalog--dash {
+    .catalog-hero {
+      padding: 28px 0 32px;
+    }
+    .catalog-hero > .pub-wrap {
+      padding: 0 22px;
+    }
+    .catalog-body {
+      padding-top: 24px;
+    }
+    .pub-chips--scroll {
+      margin-right: 0;
+      padding-right: 0;
+    }
+  }
+  .enroll-modal-header {
+    padding: 32px 20px 4px;
+  }
+  .enroll-modal-body {
+    padding: 16px 20px 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .catalog-skeleton-media,
+  .catalog-skeleton-line,
+  .enroll-modal,
+  .enroll-modal-backdrop {
+    animation: none !important;
+  }
+  .catalog-item,
+  .catalog-card-more i {
+    transition: none !important;
+  }
 }
 </style>

@@ -34,6 +34,7 @@ const form = ref({
   identifier: '',
   password: '',
 })
+const showPassword = ref(false)
 
 const loginWithIdentifier = async () => {
   await authStore.login(form.value.identifier.trim(), form.value.password, route.query.redirect)
@@ -44,33 +45,37 @@ const loginWithIdentifier = async () => {
   <AuthShell
     headline="Élevez vos compétences"
     text="Accédez à vos formations en théologie et en missiologie, suivez votre progression et obtenez vos certificats."
+    title="Connexion"
+    subtitle="Ravi de vous revoir ! Connectez-vous à votre espace."
+    :points="[
+      'Reprenez vos cours là où vous les avez laissés',
+      'Suivez votre progression leçon après leçon',
+      'Retrouvez vos certificats vérifiables',
+    ]"
   >
-    <div class="mb-4">
-      <h2 class="fw-bold mb-2 text-dark-blue">Connexion</h2>
-      <p class="text-muted mb-0">Ravi de vous revoir ! Connectez-vous à votre espace.</p>
+    <div v-if="justRegistered && !error" class="pub-alert pub-alert--success auth-alert" role="status">
+      <i class="bi bi-envelope-check-fill" aria-hidden="true"></i>
+      <span>
+        <strong>Compte créé !</strong> Vérifiez votre boîte email : un lien de confirmation vient de vous être envoyé.
+        Vous pouvez déjà vous connecter ci-dessous.
+      </span>
     </div>
 
-    <div v-if="justRegistered && !error" class="alert alert-success custom-alert" role="status">
-      <i class="bi bi-envelope-check-fill me-2"></i>
-      <strong>Compte créé !</strong> Vérifiez votre boîte email : un lien de confirmation vient de vous être envoyé.
-      Vous pouvez déjà vous connecter ci-dessous.
+    <div v-if="error" class="pub-alert pub-alert--error auth-alert anim-shake" role="alert">
+      <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+      <span class="auth-alert-text">{{ error }}</span>
     </div>
 
-    <div v-if="error" class="alert alert-danger custom-alert anim-shake" role="alert">
-      <i class="bi bi-exclamation-triangle-fill me-2"></i>
-      {{ error }}
-    </div>
-
-    <form @submit.prevent="loginWithIdentifier" novalidate>
-      <div class="mb-3">
-        <label for="identifier" class="form-label fw-semibold">Email ou téléphone</label>
-        <div class="input-group custom-input-group">
-          <span class="input-group-text"><i class="bi bi-person"></i></span>
+    <form class="auth-form" novalidate @submit.prevent="loginWithIdentifier">
+      <div class="pub-field">
+        <label for="identifier" class="pub-label">Email ou téléphone</label>
+        <div class="auth-control">
+          <i class="bi bi-person auth-control-icon" aria-hidden="true"></i>
           <input
-            type="text"
-            class="form-control"
             id="identifier"
             v-model="form.identifier"
+            type="text"
+            class="pub-input"
             placeholder="vous@exemple.com ou +229…"
             autocomplete="username"
             required
@@ -78,46 +83,54 @@ const loginWithIdentifier = async () => {
         </div>
       </div>
 
-      <div class="mb-4">
-        <div class="d-flex justify-content-between align-items-center mb-1 gap-2 flex-wrap">
-          <label for="password" class="form-label fw-semibold mb-0">Mot de passe</label>
-          <RouterLink to="/forgot-password" class="auth-link small text-decoration-none">Mot de passe oublié ?</RouterLink>
+      <div class="pub-field">
+        <div class="auth-label-row">
+          <label for="password" class="pub-label">Mot de passe</label>
+          <RouterLink to="/forgot-password" class="auth-link auth-link--sm">Mot de passe oublié ?</RouterLink>
         </div>
-        <div class="input-group custom-input-group">
-          <span class="input-group-text"><i class="bi bi-lock"></i></span>
+        <div class="auth-control auth-control--eye">
+          <i class="bi bi-lock auth-control-icon" aria-hidden="true"></i>
           <input
-            type="password"
-            class="form-control"
             id="password"
             v-model="form.password"
+            :type="showPassword ? 'text' : 'password'"
+            class="pub-input"
             placeholder="Votre mot de passe"
             autocomplete="current-password"
             required
           >
+          <button
+            type="button"
+            class="auth-eye"
+            aria-label="Afficher le mot de passe"
+            aria-controls="password"
+            :aria-pressed="showPassword"
+            @click="showPassword = !showPassword"
+          >
+            <i class="bi" :class="showPassword ? 'bi-eye-slash' : 'bi-eye'" aria-hidden="true"></i>
+          </button>
         </div>
       </div>
 
-      <div class="d-grid mb-4">
-        <button
-          type="submit"
-          class="btn btn-primary btn-lg custom-btn"
-          :disabled="loading || !form.identifier.trim() || !form.password"
-        >
-          <span v-if="loading" class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
-          <span v-if="loading">Connexion en cours…</span>
-          <span v-else>Se connecter <i class="bi bi-arrow-right ms-1"></i></span>
-        </button>
-      </div>
+      <button
+        type="submit"
+        class="pub-btn pub-btn--gold pub-btn--block auth-submit"
+        :disabled="loading || !form.identifier.trim() || !form.password"
+      >
+        <template v-if="loading">
+          <span class="spinner-border auth-spinner" aria-hidden="true"></span>
+          Connexion en cours…
+        </template>
+        <template v-else>Se connecter <i class="bi bi-arrow-right" aria-hidden="true"></i></template>
+      </button>
     </form>
 
-    <div class="text-center">
-      <p class="text-muted mb-0">
-        Nouveau sur la plateforme ?
-        <RouterLink
-          :to="{ path: '/register', query: route.query.redirect ? { redirect: route.query.redirect } : {} }"
-          class="auth-link fw-bold text-decoration-none"
-        >Créer un compte</RouterLink>
-      </p>
-    </div>
+    <p class="auth-foot">
+      Nouveau sur la plateforme ?
+      <RouterLink
+        :to="{ path: '/register', query: route.query.redirect ? { redirect: route.query.redirect } : {} }"
+        class="auth-link"
+      >Créer un compte</RouterLink>
+    </p>
   </AuthShell>
 </template>
