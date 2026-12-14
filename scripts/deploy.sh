@@ -15,11 +15,13 @@
 #   3. envoi de l'API dans un dossier d'attente du serveur, installation des
 #      dépendances et vérification avec le .env de production : en cas
 #      d'erreur, le code en ligne n'est pas touché ;
-#   4. sauvegarde de la base, installation de la nouvelle API, migrations,
-#      redémarrage ;
-#   5. envoi du site, puis vérification que le site et l'API répondent.
+#   4. sauvegarde de la base, installation de la nouvelle API, ajout au .env des
+#      nouvelles variables de backend/.env.example (le nom seul, sans valeur),
+#      migrations, redémarrage ;
+#   5. envoi du site, vérification que le site et l'API répondent, puis rappel
+#      des variables ajoutées dont il faut compléter la valeur.
 #
-# Jamais touchés : le .env et les médias de l'API, .well-known.
+# Jamais touchés : les valeurs du .env, les médias de l'API, .well-known.
 # Retour en arrière : --version remet le code d'une version précédente ; la base
 # n'est pas remise en arrière (sauvegarde avant chaque déploiement dans ~/archives).
 #
@@ -131,6 +133,8 @@ fi
 step "Préparation de la version $SHORT"
 WT="$WORK/src"
 g worktree add --quiet --detach "$WT" "$COMMIT"
+# Variables attendues par l'API (noms seuls), séparées par des virgules.
+ENV_KEYS="$(grep -oE '^[A-Z_][A-Z0-9_]*=' "$WT/backend/.env.example" 2>/dev/null | tr -d '=' | paste -sd, - || true)"
 if [ -d "$ROOT/front/node_modules" ] && cmp -s "$ROOT/front/package-lock.json" "$WT/front/package-lock.json"; then
   ln -s "$ROOT/front/node_modules" "$WT/front/node_modules"
   ok "dépendances du site : celles du projet (même package-lock.json)"
@@ -172,9 +176,9 @@ ok "API envoyée (hors ligne)"
 
 if [ "$ESSAI" = 1 ]; then MODE="essai"; step "Vérification de l'API sur le serveur (essai)"
 else MODE="deploie"; step "Installation de l'API sur le serveur"; fi
-remote bash -s -- "$MODE" "$COMMIT" "$API_DIR" "$STAGING" "$VENV" "$API_DOCROOT" "$REMOTE_HOME" <<'SERVEUR' || die "déploiement de l'API interrompu (voir ci-dessus)"
+remote bash -s -- "$MODE" "$COMMIT" "$API_DIR" "$STAGING" "$VENV" "$API_DOCROOT" "$REMOTE_HOME" "${ENV_KEYS:-,}" <<'SERVEUR' || die "déploiement de l'API interrompu (voir ci-dessus)"
 set -euo pipefail
-MODE=$1; COMMIT=$2; API_DIR=$3; STAGING=$4; VENV=$5; API_DOCROOT=$6; HOME_DIR=$7
+MODE=$1; COMMIT=$2; API_DIR=$3; STAGING=$4; VENV=$5; API_DOCROOT=$6; HOME_DIR=$7; ENV_KEYS=$8
 PY="$VENV/bin/python"; PIP="$VENV/bin/pip"
 export PYTHONDONTWRITEBYTECODE=1
 say()  { printf '  %s\n' "$*"; }
@@ -230,12 +234,25 @@ else
   say "aucune migration à appliquer"
 fi
 
+# Variables de backend/.env.example absentes du .env en ligne
+MISSING=()
+IFS=',' read -r -a WANTED <<<"$ENV_KEYS"
+for k in "${WANTED[@]}"; do
+  [ -n "$k" ] || continue
+  grep -qE "^[[:space:]]*(export[[:space:]]+)?$k=" "$API_DIR/.env" || MISSING+=("$k")
+done
+
 if [ "$MODE" = essai ]; then
   # Les caches Python (__pycache__) sont recréés tout seuls : on ne les montre pas.
   CHANGES="$(rsync -rlc --delete -n -i "${KEEP[@]}" "$STAGING/" "$API_DIR/" </dev/null | grep -vE '^(\.|cd)|__pycache__' || true)"
   NEWF="$(printf '%s\n' "$CHANGES" | grep -c '^>f+' || true)"
   MODF="$(printf '%s\n' "$CHANGES" | grep -c '^>f[^+]' || true)"
   DELF="$(printf '%s\n' "$CHANGES" | grep -cE '^\*deleting +.*[^/]$' || true)"
+  if [ ${#MISSING[@]} -gt 0 ]; then
+    say "variables à ajouter au .env en ligne, sans valeur (${#MISSING[@]}) : ${MISSING[*]}"
+  else
+    say "aucune variable à ajouter au .env en ligne"
+  fi
   say "fichiers de l'API : $NEWF nouveaux (+), $MODF modifiés (~), $DELF supprimés (-)"
   printf '%s\n' "$CHANGES" | grep -vE '/$' | sed -E 's/^>f\+[^ ]* +/      + /; s/^>f[^ ]* +/      ~ /; s/^\*deleting +/      - /' | head -80
   exit 0
@@ -270,6 +287,22 @@ say "✓ base sauvegardée : $DUMP"
 rsync -rlc --delete "${KEEP[@]}" "$STAGING/" "$API_DIR/" </dev/null
 chmod 755 "$API_DIR"
 say "✓ code installé"
+
+# Nouvelles variables : ajoutées au .env avec le nom seul. Vides, les valeurs par
+# défaut de l'API s'appliquent jusqu'à ce qu'elles soient complétées.
+: >"$HOME_DIR/.deploy/cles-ajoutees"
+if [ ${#MISSING[@]} -gt 0 ]; then
+  mkdir -p "$HOME_DIR/backups-env" && chmod 700 "$HOME_DIR/backups-env"
+  ENV_SAVE="$HOME_DIR/backups-env/backend.env.$(date +%Y%m%d-%H%M%S)"
+  cp -p "$API_DIR/.env" "$ENV_SAVE" && chmod 600 "$ENV_SAVE"
+  {
+    printf '\n# Ajoutées par le déploiement du %s (version %s) : valeurs à compléter.\n' "$(date '+%d/%m/%Y')" "${COMMIT:0:7}"
+    printf '# Explications dans backend/.env.example. Vides, les valeurs par défaut restent en vigueur.\n'
+    for k in "${MISSING[@]}"; do printf '%s=\n' "$k"; done
+  } >>"$API_DIR/.env"
+  printf '%s\n' "${MISSING[@]}" >"$HOME_DIR/.deploy/cles-ajoutees"
+  say "✓ .env : ${#MISSING[@]} variable(s) ajoutée(s) sans valeur (sauvegarde : $ENV_SAVE)"
+fi
 cd "$API_DIR"
 OUT="$("$PY" manage.py migrate --noinput </dev/null 2>&1)" || fail "MIGRATIONS EN ÉCHEC : le nouveau code est en place mais la base n'est pas à jour.
 $OUT
@@ -320,5 +353,15 @@ if cmp -s "$WORK/index-en-ligne.html" "$DIST/index.html"; then ok "site : $SITE_
 else warn "site : $SITE_URL répond, mais pas encore avec la nouvelle page (cache ?)"; fi
 
 step "Version $SHORT en ligne."
-[ -n "$ONLINE" ] && [ "$ONLINE" != "$COMMIT" ] && echo "  En cas de souci : ./scripts/deploy.sh --version $(g rev-parse --short "$ONLINE" 2>/dev/null || echo "$ONLINE")"
+if [ -n "$ONLINE" ] && [ "$ONLINE" != "$COMMIT" ]; then
+  echo "  En cas de souci : ./scripts/deploy.sh --version $(g rev-parse --short "$ONLINE" 2>/dev/null || echo "$ONLINE")"
+fi
+
+ADDED="$(remote "cat '$REMOTE_HOME/.deploy/cles-ajoutees' 2>/dev/null" || true)"
+if [ -n "$ADDED" ]; then
+  printf '\n%s! À ne pas oublier :%s ces variables ont été ajoutées sans valeur au .env en ligne\n' "$Y$B" "$N"
+  printf '  (%s/.env). Complète celles dont tu as besoin (explications dans backend/.env.example) :\n' "$API_DIR"
+  printf '%s\n' "$ADDED" | sed 's/^/    - /'
+  echo "  Puis redémarre l'API : cPanel → Setup Python App → acathecpa-api → Restart."
+fi
 exit 0

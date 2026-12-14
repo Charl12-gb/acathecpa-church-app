@@ -120,6 +120,12 @@ restent sur le Mac. Le script lance les tests du site et de l'API (Docker doit �
 le site, sauvegarde la base, installe l'API, applique les migrations, puis vérifie que le site et
 l'API répondent. Détail des étapes : `./scripts/deploy.sh --help`.
 
+Nouvelle variable d'environnement : l'ajouter dans [backend/.env.example](backend/.env.example).
+Au déploiement suivant, le script l'ajoute au `.env` en ligne avec son nom seul, sans valeur, et
+rappelle à la fin les variables à compléter (puis redémarrer l'API : cPanel → Setup Python App →
+acathecpa-api → Restart). Tant qu'une variable est vide, l'API applique sa valeur par défaut, sauf
+`DJANGO_SECRET_KEY` (refusée si vide) et `DJANGO_DEBUG` (vide = désactivé).
+
 Prérequis :
 
 - `scripts/deploy.conf`, copié depuis [scripts/deploy.conf.example](scripts/deploy.conf.example)
@@ -134,7 +140,7 @@ Sur le serveur :
 |---|---|
 | Site (Vue) | `~/public_html` |
 | API (Django) | `~/acathecpa-api`, hors du dossier web (appli Python cPanel « acathecpa-api ») |
-| Réglages de l'API | `~/acathecpa-api/.env`, jamais remplacé par le déploiement |
+| Réglages de l'API | `~/acathecpa-api/.env` : le déploiement n'y ajoute que les noms des nouvelles variables |
 | Fichiers envoyés | `~/acathecpa-api/media`, servis via le lien `~/public_html/backend/media` |
 | Sauvegardes de la base | `~/archives/db-avant-deploiement-*.sql.gz` (les 10 dernières) |
 | Historique des déploiements | `~/.deploy/historique.log` |

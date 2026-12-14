@@ -11,25 +11,39 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
 
+def env(name: str, default: str = "") -> str:
+    """Environment variable; an empty value counts as unset (the default applies).
+
+    The deployment script adds each new variable to the production .env with an
+    empty value, to be filled in later: until then the application keeps working
+    with the default.
+    """
+    value = os.getenv(name)
+    return default if value is None or not value.strip() else value
+
+
 def env_bool(name: str, default: bool = False) -> bool:
-    return os.getenv(name, str(default)).lower() in {"1", "true", "yes", "on"}
+    return env(name, str(default)).lower() in {"1", "true", "yes", "on"}
 
 
 def env_list(name: str, default: str = "") -> list[str]:
-    raw = os.getenv(name, default)
+    raw = env(name, default)
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
 # --------------------------------------------------------------------------- #
 # Core
 # --------------------------------------------------------------------------- #
+# These two stay strict on purpose: an empty DJANGO_SECRET_KEY is refused by
+# Django instead of silently becoming the development key, and an empty
+# DJANGO_DEBUG means False, never debug mode by accident.
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "insecure-dev-secret-change-me")
-DEBUG = env_bool("DJANGO_DEBUG", True)
+DEBUG = os.getenv("DJANGO_DEBUG", "True").lower() in {"1", "true", "yes", "on"}
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
 
-PROJECT_NAME = os.getenv("PROJECT_NAME", "ACATHECPA")
-PROJECT_VERSION = os.getenv("PROJECT_VERSION", "1.0.0")
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
+PROJECT_NAME = env("PROJECT_NAME", "ACATHECPA")
+PROJECT_VERSION = env("PROJECT_VERSION", "1.0.0")
+FRONTEND_URL = env("FRONTEND_URL", "http://localhost:5173")
 
 API_V1_PREFIX = "api/v1"
 
@@ -107,11 +121,11 @@ DATABASES = {
         # Custom wrapper around `django.db.backends.mysql` that skips the
         # MariaDB >= 10.5 version check (XAMPP ships 10.4.x).
         "ENGINE": "config.db_backends.mysql_no_version_check",
-        "NAME": os.getenv("DB_NAME", "acathecpa"),
-        "USER": os.getenv("DB_USER", "root"),
-        "PASSWORD": os.getenv("DB_PASSWORD", ""),
-        "HOST": os.getenv("DB_HOST", "127.0.0.1"),
-        "PORT": os.getenv("DB_PORT", "3306"),
+        "NAME": env("DB_NAME", "acathecpa"),
+        "USER": env("DB_USER", "root"),
+        "PASSWORD": env("DB_PASSWORD", ""),
+        "HOST": env("DB_HOST", "127.0.0.1"),
+        "PORT": env("DB_PORT", "3306"),
         "OPTIONS": {
             "charset": "utf8mb4",
             "init_command": "SET sql_mode='STRICT_TRANS_TABLES'",
@@ -155,10 +169,10 @@ REST_FRAMEWORK = {
 
 SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(
-        minutes=int(os.getenv("ACCESS_TOKEN_LIFETIME_MINUTES", 30))
+        minutes=int(env("ACCESS_TOKEN_LIFETIME_MINUTES", "30"))
     ),
     "REFRESH_TOKEN_LIFETIME": timedelta(
-        days=int(os.getenv("REFRESH_TOKEN_LIFETIME_DAYS", 7))
+        days=int(env("REFRESH_TOKEN_LIFETIME_DAYS", "7"))
     ),
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": False,
@@ -199,35 +213,35 @@ EMAIL_BACKEND = (
     if EMAIL_ENABLED
     else "django.core.mail.backends.console.EmailBackend"
 )
-EMAIL_HOST = os.getenv("EMAIL_HOST", "")
-EMAIL_PORT = int(os.getenv("EMAIL_PORT", 587))
-EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
-EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+EMAIL_HOST = env("EMAIL_HOST", "")
+EMAIL_PORT = int(env("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = env("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", "")
 EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", True)
 EMAIL_USE_SSL = env_bool("EMAIL_USE_SSL", False)
-DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "no-reply@acathecpa.local")
-EMAIL_FROM_NAME = os.getenv("EMAIL_FROM_NAME", PROJECT_NAME)
-CONTACT_EMAIL = os.getenv("CONTACT_EMAIL", DEFAULT_FROM_EMAIL)
+DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", "no-reply@acathecpa.local")
+EMAIL_FROM_NAME = env("EMAIL_FROM_NAME", PROJECT_NAME)
+CONTACT_EMAIL = env("CONTACT_EMAIL", DEFAULT_FROM_EMAIL)
 
 
 # --------------------------------------------------------------------------- #
 # Password reset token
 # --------------------------------------------------------------------------- #
 PASSWORD_RESET_TOKEN_LIFETIME_MINUTES = int(
-    os.getenv("PASSWORD_RESET_TOKEN_LIFETIME_MINUTES", 15)
+    env("PASSWORD_RESET_TOKEN_LIFETIME_MINUTES", "15")
 )
 
 
 # --------------------------------------------------------------------------- #
 # Jitsi / JaaS (live sessions)
 # --------------------------------------------------------------------------- #
-JITSI_APP_ID = os.getenv("JITSI_APP_ID", "")
-JITSI_JWT = os.getenv("JITSI_JWT", "")
-JITSI_DOMAIN = os.getenv("JITSI_DOMAIN", "8x8.vc")
+JITSI_APP_ID = env("JITSI_APP_ID", "")
+JITSI_JWT = env("JITSI_JWT", "")
+JITSI_DOMAIN = env("JITSI_DOMAIN", "8x8.vc")
 # Per-user tokens (recommended): API key id "vpaas-magic-cookie-…/xxxxxx" and its
 # RSA private key (PEM text with \n, or a path to the .pk file).
-JITSI_KID = os.getenv("JITSI_KID", "")
-JITSI_PRIVATE_KEY = os.getenv("JITSI_PRIVATE_KEY", "")
+JITSI_KID = env("JITSI_KID", "")
+JITSI_PRIVATE_KEY = env("JITSI_PRIVATE_KEY", "")
 
 
 # --------------------------------------------------------------------------- #
@@ -237,21 +251,21 @@ JITSI_PRIVATE_KEY = os.getenv("JITSI_PRIVATE_KEY", "")
 #   marked as paid after the server has checked it with FeexPay's API.
 # "simulation": the student confirms the payment himself (no money moves). Only
 #   possible in development (DJANGO_DEBUG=True): refused in production.
-PAYMENT_PROVIDER = os.getenv("PAYMENT_PROVIDER", "feexpay").strip().lower()
+PAYMENT_PROVIDER = env("PAYMENT_PROVIDER", "feexpay").strip().lower()
 PAYMENT_SIMULATION_ALLOWED = DEBUG and PAYMENT_PROVIDER == "simulation"
 
 # FeexPay (https://docs.feexpay.me). Sandbox: https://sandbox-api.feexpay.me with
 # a "test_key_…" key from https://sandbox-app.feexpay.me ; production:
 # https://api-v2.feexpay.me with the "fp_…" key, after KYC.
-FEEXPAY_BASE_URL = os.getenv("FEEXPAY_BASE_URL", "https://sandbox-api.feexpay.me").rstrip("/")
-FEEXPAY_API_KEY = os.getenv("FEEXPAY_API_KEY", "")
-FEEXPAY_SHOP_ID = os.getenv("FEEXPAY_SHOP_ID", "")
+FEEXPAY_BASE_URL = env("FEEXPAY_BASE_URL", "https://sandbox-api.feexpay.me").rstrip("/")
+FEEXPAY_API_KEY = env("FEEXPAY_API_KEY", "")
+FEEXPAY_SHOP_ID = env("FEEXPAY_SHOP_ID", "")
 # Webhook (menu "Webhook" of the FeexPay dashboard → <API>/api/v1/payments/webhook/feexpay).
 # HMAC secret "fxp_whsec_…" or, failing that, the Bearer value configured there.
 # Even without them a webhook cannot mark a payment as paid: the server always
 # re-checks the transaction with FeexPay's API.
-FEEXPAY_WEBHOOK_SECRET = os.getenv("FEEXPAY_WEBHOOK_SECRET", "")
-FEEXPAY_WEBHOOK_TOKEN = os.getenv("FEEXPAY_WEBHOOK_TOKEN", "")
+FEEXPAY_WEBHOOK_SECRET = env("FEEXPAY_WEBHOOK_SECRET", "")
+FEEXPAY_WEBHOOK_TOKEN = env("FEEXPAY_WEBHOOK_TOKEN", "")
 FEEXPAY_SANDBOX = "sandbox" in FEEXPAY_BASE_URL
 # Mobile Money networks offered to customers (FeexPay channel codes).
 FEEXPAY_CHANNELS = env_list(
@@ -259,7 +273,7 @@ FEEXPAY_CHANNELS = env_list(
     "mtn,moov,celtiis_bj,togocom_tg,moov_tg,mtn_ci,moov_ci,orange_ci,wave_ci",
 )
 FEEXPAY_CARD_ENABLED = env_bool("FEEXPAY_CARD_ENABLED", True)
-FEEXPAY_TIMEOUT_SECONDS = int(os.getenv("FEEXPAY_TIMEOUT_SECONDS", 30))
+FEEXPAY_TIMEOUT_SECONDS = int(env("FEEXPAY_TIMEOUT_SECONDS", "30"))
 
 
 # --------------------------------------------------------------------------- #
