@@ -1,0 +1,105 @@
+# Environnement de développement ACATHECPA (remplace XAMPP).
+#   docker compose up -d --build
+#   Front        http://localhost:5173
+#   API          http://localhost:8000   (Swagger : /api/docs/)
+#   phpMyAdmin   http://localhost:8081
+#   E-mails      http://localhost:8025   (Mailpit capture tous les envois)
+# Les ports ne sont ouverts que sur la machine (127.0.0.1).
+name: acathecpa
+
+services:
+  db:
+    image: mariadb:11.4
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: root
+      MARIADB_DATABASE: acathecpa
+      MARIADB_USER: acathecpa
+      MARIADB_PASSWORD: acathecpa
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    volumes:
+      - db_data:/var/lib/mysql
+    ports:
+      - "127.0.0.1:3307:3306"   # 3307 pour ne pas gêner le MySQL de XAMPP
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    # Ces valeurs priment sur backend/.env (qui reste lu pour le reste : clés Jitsi, etc.).
+    environment:
+      DJANGO_DEBUG: "True"
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,backend
+      DB_NAME: acathecpa
+      DB_USER: acathecpa
+      DB_PASSWORD: acathecpa
+      DB_HOST: db
+      DB_PORT: "3306"
+      FRONTEND_URL: http://localhost:5173
+      CORS_ALLOWED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+      EMAIL_ENABLED: "True"
+      EMAIL_HOST: mailpit
+      EMAIL_PORT: "1025"
+      EMAIL_HOST_USER: ""
+      EMAIL_HOST_PASSWORD: ""
+      EMAIL_USE_TLS: "False"
+      EMAIL_USE_SSL: "False"
+      # Paiement : FeexPay en mode sandbox. Les clés se mettent dans le fichier .env
+      # à la racine du projet (voir .env.example). PAYMENT_PROVIDER=simulation
+      # permet de tester sans FeexPay (développement uniquement).
+      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-feexpay}
+      FEEXPAY_BASE_URL: ${FEEXPAY_BASE_URL:-https://sandbox-api.feexpay.me}
+      FEEXPAY_API_KEY: ${FEEXPAY_API_KEY:-}
+      FEEXPAY_SHOP_ID: ${FEEXPAY_SHOP_ID:-}
+      FEEXPAY_WEBHOOK_SECRET: ${FEEXPAY_WEBHOOK_SECRET:-}
+      FEEXPAY_WEBHOOK_TOKEN: ${FEEXPAY_WEBHOOK_TOKEN:-}
+    volumes:
+      - ./backend:/app
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  front:
+    build: ./front
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      VITE_API_URL: http://localhost:8000
+    volumes:
+      - ./front:/app
+      - /app/node_modules
+    ports:
+      - "127.0.0.1:5173:5173"
+
+  phpmyadmin:
+    image: phpmyadmin:5
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PMA_HOST: db
+      PMA_USER: root
+      PMA_PASSWORD: root
+      UPLOAD_LIMIT: 256M
+    ports:
+      - "127.0.0.1:8081:80"
+
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8025:8025"
+
+volumes:
+  db_data:
