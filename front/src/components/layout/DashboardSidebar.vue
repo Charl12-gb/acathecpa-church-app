@@ -11,7 +11,6 @@ const authStore = useAuthStore()
 const canAccessStudent = computed(() => authStore.hasMinRole(UserRole.STUDENT))
 const canAccessProfessor = computed(() => authStore.hasMinRole(UserRole.PROFESSOR))
 const canAccessAdmin = computed(() => authStore.hasMinRole(UserRole.ADMIN))
-const canAccessSuperAdmin = computed(() => authStore.hasRole(UserRole.SUPER_ADMIN))
 
 const collapsed = ref(false)
 const mobileMenuOpen = inject<Ref<boolean>>('mobileMenuOpen', ref(false))
@@ -51,7 +50,7 @@ const isActiveGroup = (paths: string[]) => paths.some(p => route.path.startsWith
           <i class="bi bi-person-fill"></i>
           <span v-if="!collapsed">Mon profil</span>
         </RouterLink>
-        <RouterLink to="/my-content" class="nav-item" :class="{ active: isActive('/my-content') || isActive('/content/editor') }">
+        <RouterLink v-if="canAccessProfessor" to="/my-content" class="nav-item" :class="{ active: isActive('/my-content') || route.path.startsWith('/content/editor') }">
           <i class="bi bi-file-earmark-text-fill"></i>
           <span v-if="!collapsed">Mes contenus</span>
         </RouterLink>
@@ -94,6 +93,10 @@ const isActiveGroup = (paths: string[]) => paths.some(p => route.path.startsWith
       <!-- Administration -->
       <div v-if="canAccessAdmin" class="nav-section">
         <span v-if="!collapsed" class="nav-section-title">Administration</span>
+        <RouterLink to="/all-courses" class="nav-item" :class="{ active: isActive('/all-courses') }">
+          <i class="bi bi-journals"></i>
+          <span v-if="!collapsed">Tous les cours</span>
+        </RouterLink>
         <RouterLink to="/manage-users" class="nav-item" :class="{ active: isActiveGroup(['/manage-users', '/user-form']) }">
           <i class="bi bi-people-fill"></i>
           <span v-if="!collapsed">Utilisateurs</span>
@@ -114,11 +117,6 @@ const isActiveGroup = (paths: string[]) => paths.some(p => route.path.startsWith
           <i class="bi bi-tags-fill"></i>
           <span v-if="!collapsed">Catégories</span>
         </RouterLink>
-      </div>
-
-      <!-- Super admin -->
-      <div v-if="canAccessSuperAdmin" class="nav-section">
-        <span v-if="!collapsed" class="nav-section-title">Super admin</span>
         <RouterLink to="/roles-permissions" class="nav-item" :class="{ active: isActive('/roles-permissions') }">
           <i class="bi bi-shield-lock-fill"></i>
           <span v-if="!collapsed">Rôles et permissions</span>

@@ -27,3 +27,18 @@ courses_router.register("categories", CategoryViewSet, basename="category")
 urlpatterns = [
     path("courses/", include(nested_router.urls)),
 ] + courses_router.urls
+
+# --- Administration: moderation of every course (admins and super admins) ---
+from django.urls import re_path  # noqa: E402
+
+from .views_admin import (  # noqa: E402
+    AdminCourseDetailView,
+    AdminCourseListView,
+    AdminCourseOptionsView,
+)
+
+urlpatterns += [
+    re_path(r"^admin/courses/?$", AdminCourseListView.as_view(), name="admin-courses"),
+    re_path(r"^admin/courses/options/?$", AdminCourseOptionsView.as_view(), name="admin-courses-options"),
+    re_path(r"^admin/courses/(?P<pk>\d+)/?$", AdminCourseDetailView.as_view(), name="admin-course-detail"),
+]

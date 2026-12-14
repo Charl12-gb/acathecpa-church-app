@@ -27,9 +27,13 @@ SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "insecure-dev-secret-change-me")
 DEBUG = env_bool("DJANGO_DEBUG", True)
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
 
-PROJECT_NAME = os.getenv("PROJECT_NAME", "My Django Application")
+PROJECT_NAME = os.getenv("PROJECT_NAME", "ACATHECPA")
 PROJECT_VERSION = os.getenv("PROJECT_VERSION", "1.0.0")
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
+
+# Signataire affiché sur les certificats (nom et fonction).
+CERTIFICATE_SIGNATORY_NAME = os.getenv("CERTIFICATE_SIGNATORY_NAME", "").strip()
+CERTIFICATE_SIGNATORY_TITLE = os.getenv("CERTIFICATE_SIGNATORY_TITLE", "Directeur académique").strip()
 
 API_V1_PREFIX = "api/v1"
 
@@ -233,10 +237,33 @@ JITSI_PRIVATE_KEY = os.getenv("JITSI_PRIVATE_KEY", "")
 # --------------------------------------------------------------------------- #
 # Payments
 # --------------------------------------------------------------------------- #
-# "simulation": the student confirms the payment from the checkout modal (no
-# money moves). Any other value disables that endpoint: a real provider must
-# then confirm payments through its own webhook.
-PAYMENT_PROVIDER = os.getenv("PAYMENT_PROVIDER", "simulation")
+# "feexpay" (default): Mobile Money / card through FeexPay; a payment is only
+#   marked as paid after the server has checked it with FeexPay's API.
+# "simulation": the student confirms the payment himself (no money moves). Only
+#   possible in development (DJANGO_DEBUG=True): refused in production.
+PAYMENT_PROVIDER = os.getenv("PAYMENT_PROVIDER", "feexpay").strip().lower()
+PAYMENT_SIMULATION_ALLOWED = DEBUG and PAYMENT_PROVIDER == "simulation"
+
+# FeexPay (https://docs.feexpay.me). Sandbox: https://sandbox-api.feexpay.me with
+# a "test_key_…" key from https://sandbox-app.feexpay.me ; production:
+# https://api-v2.feexpay.me with the "fp_…" key, after KYC.
+FEEXPAY_BASE_URL = os.getenv("FEEXPAY_BASE_URL", "https://sandbox-api.feexpay.me").rstrip("/")
+FEEXPAY_API_KEY = os.getenv("FEEXPAY_API_KEY", "")
+FEEXPAY_SHOP_ID = os.getenv("FEEXPAY_SHOP_ID", "")
+# Webhook (menu "Webhook" of the FeexPay dashboard → <API>/api/v1/payments/webhook/feexpay).
+# HMAC secret "fxp_whsec_…" or, failing that, the Bearer value configured there.
+# Even without them a webhook cannot mark a payment as paid: the server always
+# re-checks the transaction with FeexPay's API.
+FEEXPAY_WEBHOOK_SECRET = os.getenv("FEEXPAY_WEBHOOK_SECRET", "")
+FEEXPAY_WEBHOOK_TOKEN = os.getenv("FEEXPAY_WEBHOOK_TOKEN", "")
+FEEXPAY_SANDBOX = "sandbox" in FEEXPAY_BASE_URL
+# Mobile Money networks offered to customers (FeexPay channel codes).
+FEEXPAY_CHANNELS = env_list(
+    "FEEXPAY_CHANNELS",
+    "mtn,moov,celtiis_bj,togocom_tg,moov_tg,mtn_ci,moov_ci,orange_ci,wave_ci",
+)
+FEEXPAY_CARD_ENABLED = env_bool("FEEXPAY_CARD_ENABLED", True)
+FEEXPAY_TIMEOUT_SECONDS = int(os.getenv("FEEXPAY_TIMEOUT_SECONDS", 30))
 
 
 # --------------------------------------------------------------------------- #

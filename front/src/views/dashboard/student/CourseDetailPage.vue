@@ -14,16 +14,13 @@
 
     <template v-else-if="course">
       <!-- ═══ Hero Banner ═══ -->
-      <section class="hero">
-        <img
-          :src="course.image_url || 'https://placehold.co/1200x400/1a2332/ffffff?text=Cours'"
-          alt=""
-          class="hero-bg"
-        >
+      <section class="hero" :class="{ 'no-image': !heroImage }">
+        <img v-if="heroImage" :src="heroImage" alt="" class="hero-bg" @error="heroBroken = true">
         <div class="hero-overlay"></div>
         <div class="hero-content">
           <nav class="hero-breadcrumb">
-            <RouterLink to="/my-courses">Mes cours</RouterLink>
+            <RouterLink v-if="isEnrolled" to="/my-courses">Mes cours</RouterLink>
+            <RouterLink v-else to="/browse-courses">Catalogue</RouterLink>
             <i class="bi bi-chevron-right"></i>
             <span>{{ course.title }}</span>
           </nav>
@@ -32,7 +29,7 @@
             <div class="hero-main">
               <div class="hero-price" :class="{ free: course.is_free }">
                 <template v-if="course.is_free">Gratuit</template>
-                <template v-else-if="course.price != null">{{ course.price }} XOF</template>
+                <template v-else-if="course.price != null">{{ priceLabel }}</template>
                 <template v-else>—</template>
               </div>
               <h1>{{ course.title }}</h1>
@@ -44,11 +41,15 @@
                 </span>
                 <span class="meta-item">
                   <i class="bi bi-collection"></i>
-                  {{ course.sections.length }} section{{ course.sections.length > 1 ? 's' : '' }}
+                  {{ plural(course.sections.length, 'section') }}
                 </span>
                 <span class="meta-item">
                   <i class="bi bi-journal-text"></i>
-                  {{ totalLessonsCount }} leçon{{ totalLessonsCount > 1 ? 's' : '' }}
+                  {{ plural(totalLessonsCount, 'leçon') }}
+                </span>
+                <span v-if="totalQuizCount" class="meta-item">
+                  <i class="bi bi-patch-question"></i>
+                  {{ totalQuizCount }} quiz
                 </span>
               </div>
             </div>
@@ -57,7 +58,7 @@
       </section>
 
       <!-- ═══ Progress Strip ═══ -->
-      <div class="progress-strip">
+      <div v-if="isEnrolled" class="progress-strip">
         <div class="progress-strip-inner">
           <div class="progress-strip-info">
             <span class="progress-strip-label">Progression</span>
@@ -67,7 +68,7 @@
             <div class="progress-strip-fill" :class="progressBarClass" :style="{ width: effectiveProgress + '%' }"></div>
           </div>
           <div class="progress-strip-details">
-            <span>{{ completedLessonsTotal }} / {{ totalLessonsCount }} leçons complétées</span>
+            <span>{{ completedLessonsTotal }} / {{ plural(totalLessonsCount, 'leçon') }} terminée{{ completedLessonsTotal > 1 ? 's' : '' }}</span>
             <strong :class="progressTextClass">{{ effectiveProgress }}%</strong>
           </div>
         </div>
@@ -115,7 +116,7 @@
           <div class="sections-block">
             <h3 class="sections-title">
               <i class="bi bi-book"></i> Contenu du cours
-              <span class="sections-count">{{ course.sections.length }} sections · {{ totalLessonsCount }} leçons</span>
+              <span class="sections-count">{{ contentSummary }}</span>
             </h3>
 
             <div class="section-accordion">
@@ -136,12 +137,15 @@
                     <span class="section-name">{{ section.title }}</span>
                   </div>
                   <div class="section-header-right">
-                    <div class="section-mini-bar">
-                      <div :class="getSectionBarClass(section)" :style="{ width: getSectionProgress(section) + '%' }"></div>
-                    </div>
-                    <span class="section-counter" :class="getSectionCountClass(section)">
-                      {{ getCompletedLessonsCount(section) }}/{{ section.lessons.length }}
-                    </span>
+                    <template v-if="isEnrolled">
+                      <div class="section-mini-bar">
+                        <div :class="getSectionBarClass(section)" :style="{ width: getSectionProgress(section) + '%' }"></div>
+                      </div>
+                      <span class="section-counter" :class="getSectionCountClass(section)">
+                        {{ sectionDone(section) }}/{{ sectionTotal(section) }}
+                      </span>
+                    </template>
+                    <span v-else class="section-counter text-muted">{{ sectionSummary(section) }}</span>
                     <i class="bi bi-chevron-down section-chevron" :class="{ rotated: sectionIndex === activeSection }"></i>
                   </div>
                 </button>
@@ -160,10 +164,11 @@
                       <span class="lesson-title">{{ lesson.title }}</span>
                       <span v-if="lesson.duration" class="lesson-duration"><i class="bi bi-clock"></i> {{ lesson.duration }}</span>
                     </div>
-                    <router-link :to="`/lesson/${course.id}/${lesson.id}`" class="lesson-action">
+                    <router-link v-if="isEnrolled" :to="`/lesson/${course.id}/${lesson.id}`" class="lesson-action">
                       {{ lesson.is_completed ? 'Revoir' : 'Commencer' }}
                       <i class="bi bi-arrow-right"></i>
                     </router-link>
+                    <span v-else class="lesson-locked" title="Réservé aux inscrits"><i class="bi bi-lock"></i></span>
                   </div>
                   <div v-if="section.test?.id" class="lesson-row" :class="{ completed: isQuizPassed(section.test.id) }">
                     <div class="lesson-icon">
@@ -171,14 +176,18 @@
                     </div>
                     <div class="lesson-info">
                       <span class="lesson-title">Quiz : {{ section.test.title }}</span>
-                      <span v-if="section.test.question_count ?? section.test.questions?.length" class="lesson-duration">
-                        {{ section.test.question_count ?? section.test.questions?.length }} question(s)
+                      <span v-if="questionCount(section)" class="lesson-duration">
+                        {{ plural(questionCount(section), 'question') }}
                       </span>
                     </div>
                     <router-link v-if="isEnrolled" :to="`/lesson/${course.id}/section/${section.id}/quiz`" class="lesson-action">
                       {{ isQuizPassed(section.test.id) ? 'Revoir' : 'Passer le quiz' }}
                       <i class="bi bi-arrow-right"></i>
                     </router-link>
+                    <span v-else class="lesson-locked" title="Réservé aux inscrits"><i class="bi bi-lock"></i></span>
+                  </div>
+                  <div v-if="!section.lessons.length && !section.test?.id" class="lesson-row empty">
+                    <span class="text-muted small">Cette section ne contient pas encore de leçon.</span>
                   </div>
                 </div>
               </div>
@@ -189,7 +198,27 @@
         <!-- ── Right Sidebar ── -->
         <aside class="sidebar-col">
           <!-- Progress Card -->
-          <div class="sidebar-card progress-card">
+          <div v-if="!isEnrolled" class="sidebar-card enroll-card">
+            <div class="enroll-card-price" :class="{ free: isFreeCourse }">
+              {{ isFreeCourse ? 'Gratuit' : priceLabel }}
+            </div>
+            <ul class="enroll-card-list">
+              <li><i class="bi bi-collection"></i> {{ plural(course.sections.length, 'section') }}</li>
+              <li><i class="bi bi-journal-text"></i> {{ plural(totalLessonsCount, 'leçon') }}</li>
+              <li v-if="totalQuizCount"><i class="bi bi-patch-question"></i> {{ totalQuizCount }} quiz</li>
+              <li><i class="bi bi-award"></i> Certificat à la fin du cours</li>
+            </ul>
+            <button class="btn-continue enroll" @click="openEnrollModal">
+              <i class="bi bi-box-arrow-in-right"></i>
+              <template v-if="!authStore.isAuthenticated">Se connecter pour s'inscrire</template>
+              <template v-else>{{ isFreeCourse ? "S'inscrire à la formation" : "Payer et s'inscrire" }}</template>
+            </button>
+            <p v-if="!authStore.isAuthenticated" class="enroll-card-hint">
+              Pas encore de compte ? <RouterLink :to="{ name: 'register', query: { redirect: route.fullPath } }">Créer un compte</RouterLink>
+            </p>
+          </div>
+
+          <div v-else class="sidebar-card progress-card">
             <h4>Votre progression</h4>
             <div class="progress-ring-wrap">
               <div class="progress-ring" :class="progressCircleClass" :style="{ '--progress': effectiveProgress }">
@@ -206,26 +235,16 @@
                 :key="'summary-' + section.id"
                 class="summary-row"
               >
-                <i class="bi" :class="isSectionComplete(section) ? 'bi-check-circle-fill text-success' : (getCompletedLessonsCount(section) > 0 ? 'bi-circle-half text-warning' : 'bi-circle text-muted')"></i>
+                <i class="bi" :class="isSectionComplete(section) ? 'bi-check-circle-fill text-success' : (sectionDone(section) > 0 ? 'bi-circle-half text-warning' : 'bi-circle text-muted')"></i>
                 <span class="summary-name">S{{ idx + 1 }}: {{ section.title }}</span>
-                <span class="summary-badge" :class="isSectionComplete(section) ? 'done' : (getCompletedLessonsCount(section) > 0 ? 'wip' : '')">
-                  {{ getCompletedLessonsCount(section) }}/{{ section.lessons.length }}
+                <span class="summary-badge" :class="isSectionComplete(section) ? 'done' : (sectionDone(section) > 0 ? 'wip' : '')">
+                  {{ sectionDone(section) }}/{{ sectionTotal(section) }}
                 </span>
               </div>
             </div>
 
             <div class="sidebar-actions">
-              <template v-if="!isEnrolled">
-                <button class="btn-continue enroll" @click="openEnrollModal">
-                  <i class="bi bi-box-arrow-in-right"></i>
-                  <template v-if="!authStore.isAuthenticated">Se connecter pour s'inscrire</template>
-                  <template v-else>{{ course.is_free || !course.price ? "S'inscrire à la formation" : 'Payer et s\'inscrire' }}</template>
-                </button>
-                <div v-if="course.price && !course.is_free" class="enroll-price-hint">
-                  <i class="bi bi-tag-fill"></i> {{ course.price }} XOF
-                </div>
-              </template>
-              <template v-else>
+              <template v-if="isEnrolled">
                 <button v-if="effectiveProgress < 100" class="btn-continue" @click="continueLastLesson">
                   <i class="bi bi-play-fill"></i> Continuer le cours
                 </button>
@@ -262,29 +281,25 @@
         </aside>
       </div>
 
-      <!-- ═══ Enrollment Modal ═══ -->
+      <!-- ═══ Inscription à un cours gratuit ═══ -->
       <Teleport to="body">
         <div v-if="showEnrollModal" class="enroll-modal-backdrop" @click.self="closeEnrollModal">
-          <div class="enroll-modal">
-            <button class="enroll-modal-close" @click="closeEnrollModal"><i class="bi bi-x-lg"></i></button>
+          <div class="enroll-modal" role="dialog" aria-modal="true">
+            <button class="enroll-modal-close" aria-label="Fermer" @click="closeEnrollModal"><i class="bi bi-x-lg"></i></button>
 
-            <!-- Success state -->
             <div v-if="enrollSuccess" class="enroll-modal-body enroll-success-state">
               <div class="success-icon"><i class="bi bi-check-circle-fill"></i></div>
               <h3>Inscription réussie !</h3>
               <p>Vous êtes maintenant inscrit à <strong>{{ course.title }}</strong>.</p>
-              <button class="enroll-modal-btn primary" @click="closeEnrollModal">
+              <button class="enroll-modal-btn primary" @click="startCourse">
                 <i class="bi bi-play-fill"></i> Commencer le cours
               </button>
             </div>
 
-            <!-- Confirm state -->
             <template v-else>
               <div class="enroll-modal-header">
-                <div class="enroll-modal-icon" :class="{ free: course.is_free || !course.price }">
-                  <i :class="course.is_free || !course.price ? 'bi bi-bookmark-check-fill' : 'bi bi-credit-card-fill'"></i>
-                </div>
-                <h3>{{ course.is_free || !course.price ? 'Confirmer l\'inscription' : 'Paiement & inscription' }}</h3>
+                <div class="enroll-modal-icon free"><i class="bi bi-bookmark-check-fill"></i></div>
+                <h3>Confirmer l'inscription</h3>
                 <p class="enroll-modal-subtitle">{{ course.title }}</p>
               </div>
 
@@ -296,14 +311,11 @@
                   </div>
                   <div class="enroll-detail-row">
                     <span class="detail-label"><i class="bi bi-collection"></i> Contenu</span>
-                    <span class="detail-value">{{ course.sections.length }} sections · {{ totalLessonsCount }} leçons</span>
+                    <span class="detail-value">{{ contentSummary }}</span>
                   </div>
                   <div class="enroll-detail-row highlight">
                     <span class="detail-label"><i class="bi bi-tag-fill"></i> Prix</span>
-                    <span class="detail-value price">
-                      <template v-if="course.is_free || !course.price">Gratuit</template>
-                      <template v-else>{{ course.price }} XOF</template>
-                    </span>
+                    <span class="detail-value price">Gratuit</span>
                   </div>
                 </div>
 
@@ -317,10 +329,7 @@
                   </button>
                   <button class="enroll-modal-btn primary" @click="confirmEnroll" :disabled="enrolling">
                     <span v-if="enrolling" class="spinner-border spinner-border-sm"></span>
-                    <template v-else>
-                      <i :class="course.is_free || !course.price ? 'bi bi-check-lg' : 'bi bi-lock-fill'"></i>
-                      {{ course.is_free || !course.price ? "Confirmer l'inscription" : 'Payer ' + course.price + ' XOF' }}
-                    </template>
+                    <template v-else><i class="bi bi-check-lg"></i> Confirmer l'inscription</template>
                   </button>
                 </div>
               </div>
@@ -328,6 +337,15 @@
           </div>
         </div>
       </Teleport>
+
+      <!-- ═══ Paiement d'un cours payant ═══ -->
+      <PaymentModal
+        :open="showPaymentModal"
+        :target="paymentTarget"
+        @close="closePaymentModal"
+        @paid="onPaid"
+        @continue="startCourse"
+      />
     </template>
   </div>
 </template>
@@ -337,7 +355,8 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../../../stores/auth'
 import { getCourseById, getMyCertificateForCourse, getMyCourseEnrollmentProgress, triggerStudentCertificateCheck, enrollInCourse } from '../../../services/api/course';
-import { initiatePayment, confirmPayment } from '../../../services/api/payment';
+import PaymentModal, { type PaymentTarget } from '../../../components/payment/PaymentModal.vue';
+import { getApiErrorMessage } from '../../../services/api/errors';
 import type { Course, CourseSection, EnrollmentProgress } from '../../../types/api';
 import type { CertificateDisplay } from '../../../types/api';
 
@@ -366,9 +385,31 @@ const isEnrolled = ref(false);
 const isQuizPassed = (testId: number) =>
   !!currentEnrollmentProgress.value?.test_attempts?.some(a => a.test_id === testId && a.passed);
 const showEnrollModal = ref(false);
+const showPaymentModal = ref(false);
 const enrolling = ref(false);
 const enrollError = ref<string | null>(null);
 const enrollSuccess = ref(false);
+
+const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`;
+
+// Image du bandeau : celle du cours, sinon un fond uni (pas d'image « Cours » sous le titre).
+const heroBroken = ref(false);
+const heroImage = computed(() => (heroBroken.value ? '' : course.value?.image_url || ''));
+
+const isFreeCourse = computed(() => !!course.value && (course.value.is_free || !course.value.price || course.value.price <= 0));
+const priceLabel = computed(() =>
+  course.value?.price != null ? `${Math.round(course.value.price).toLocaleString('fr-FR')} XOF` : '');
+
+const paymentTarget = computed<PaymentTarget | null>(() =>
+  course.value
+    ? {
+        kind: 'course',
+        id: course.value.id,
+        title: course.value.title,
+        price: course.value.price ?? 0,
+        author: course.value.instructor?.name,
+      }
+    : null);
 
 // Computed progress helpers
 const effectiveProgress = computed(() => {
@@ -379,6 +420,28 @@ const totalLessonsCount = computed(() => {
     if (!course.value) return 0;
     return course.value.sections.reduce((acc, s) => acc + s.lessons.length, 0);
 });
+
+const totalQuizCount = computed(() => course.value?.sections.filter(s => s.test?.id).length ?? 0);
+
+const contentSummary = computed(() => {
+    if (!course.value) return '';
+    const parts = [plural(course.value.sections.length, 'section'), plural(totalLessonsCount.value, 'leçon')];
+    if (totalQuizCount.value) parts.push(`${totalQuizCount.value} quiz`);
+    return parts.join(' · ');
+});
+
+// Une section compte ses leçons et, s'il y en a un, son quiz.
+const sectionTotal = (section: CourseSection) => section.lessons.length + (section.test?.id ? 1 : 0);
+const sectionDone = (section: CourseSection) =>
+    getCompletedLessonsCount(section) + (section.test?.id && isQuizPassed(section.test.id) ? 1 : 0);
+const sectionSummary = (section: CourseSection) => {
+    const parts: string[] = [];
+    if (section.lessons.length) parts.push(plural(section.lessons.length, 'leçon'));
+    if (section.test?.id) parts.push('quiz');
+    return parts.join(' + ') || 'vide';
+};
+const questionCount = (section: CourseSection) =>
+    section.test?.question_count ?? section.test?.questions?.length ?? 0;
 
 const completedLessonsTotal = computed(() => {
     if (!course.value) return 0;
@@ -429,29 +492,30 @@ const progressCircleClass = computed(() => {
 
 // Section helpers
 const isSectionComplete = (section: CourseSection) => {
-    return section.lessons.length > 0 && getCompletedLessonsCount(section) === section.lessons.length;
+    return sectionTotal(section) > 0 && sectionDone(section) === sectionTotal(section);
 };
 
 const getSectionProgress = (section: CourseSection) => {
-    if (section.lessons.length === 0) return 0;
-    return Math.round((getCompletedLessonsCount(section) / section.lessons.length) * 100);
+    if (sectionTotal(section) === 0) return 0;
+    return Math.round((sectionDone(section) / sectionTotal(section)) * 100);
 };
 
 const getSectionDotClass = (section: CourseSection) => {
+    if (!isEnrolled.value) return 'dot-muted';
     if (isSectionComplete(section)) return 'dot-success';
-    if (getCompletedLessonsCount(section) > 0) return 'dot-warning';
+    if (sectionDone(section) > 0) return 'dot-warning';
     return 'dot-muted';
 };
 
 const getSectionBarClass = (section: CourseSection) => {
     if (isSectionComplete(section)) return 'bg-success';
-    if (getCompletedLessonsCount(section) > 0) return 'bg-warning';
+    if (sectionDone(section) > 0) return 'bg-warning';
     return 'bg-secondary';
 };
 
 const getSectionCountClass = (section: CourseSection) => {
     if (isSectionComplete(section)) return 'text-success fw-semibold';
-    if (getCompletedLessonsCount(section) > 0) return 'text-warning fw-semibold';
+    if (sectionDone(section) > 0) return 'text-warning fw-semibold';
     return 'text-muted';
 };
 
@@ -459,6 +523,7 @@ const getSectionCountClass = (section: CourseSection) => {
 const loadCourseDetailsAndProgress = async () => {
     loading.value = true
     error.value = ''
+    heroBroken.value = false;
     certificate.value = null;
     currentEnrollmentProgress.value = null;
     certificateEligibilityChecked.value = false; // Reset on load
@@ -467,7 +532,7 @@ const loadCourseDetailsAndProgress = async () => {
     try {
         const courseIdParam = parseInt(route.params.id as string);
         if (isNaN(courseIdParam)) {
-            error.value = "Invalid course ID.";
+            error.value = "Cours introuvable.";
             loading.value = false;
             return;
         }
@@ -477,8 +542,10 @@ const loadCourseDetailsAndProgress = async () => {
         course.value = fetchedCourse;
 
         if (course.value && course.value.id) {
-            // Fetch student-specific enrollment progress
-            try {
+            // Fetch student-specific enrollment progress (a visitor has none)
+            if (!authStore.isAuthenticated) {
+                isEnrolled.value = false;
+            } else try {
                 currentEnrollmentProgress.value = await getMyCourseEnrollmentProgress(course.value.id);
                 isEnrolled.value = true;
                 if (currentEnrollmentProgress.value) {
@@ -519,10 +586,10 @@ const loadCourseDetailsAndProgress = async () => {
             }
             activeSection.value = findNextIncompleteSection(); // This should now use updated is_completed
         } else {
-            error.value = 'Course data is not available or course ID is missing.';
+            error.value = 'Cours introuvable.';
         }
     } catch (err: any) {
-        error.value = err.message || 'Failed to load course details or progress';
+        error.value = getApiErrorMessage(err, 'Impossible de charger ce cours.');
     } finally {
         loading.value = false
     }
@@ -594,7 +661,7 @@ const handleGetCertificate = async () => {
       }
     } catch (err: any) {
       console.error('Error checking/issuing certificate:', err);
-      certificateError.value = err.response?.data?.detail || err.message || "Erreur lors de la vérification du certificat.";
+      certificateError.value = getApiErrorMessage(err, "Erreur lors de la vérification du certificat.");
       certificateEligibilityChecked.value = true;
     } finally {
       isCertificateLoading.value = false;
@@ -636,15 +703,46 @@ const openEnrollModal = () => {
   }
   enrollError.value = null;
   enrollSuccess.value = false;
-  showEnrollModal.value = true;
+  if (isFreeCourse.value) showEnrollModal.value = true;
+  else showPaymentModal.value = true;
 };
 
 const closeEnrollModal = () => {
   showEnrollModal.value = false;
-  if (enrollSuccess.value) {
-    // Reload page data after successful enrollment
+  if (enrollSuccess.value) loadCourseDetailsAndProgress();
+};
+
+// Le serveur inscrit l'étudiant dès que FeexPay a confirmé le paiement.
+const paid = ref(false);
+const onPaid = () => {
+  paid.value = true;
+  isEnrolled.value = true;
+};
+const closePaymentModal = () => {
+  showPaymentModal.value = false;
+  if (paid.value) {
+    paid.value = false;
     loadCourseDetailsAndProgress();
   }
+};
+
+/** Première leçon du cours (ou premier quiz si le cours commence par un quiz). */
+const startCourse = () => {
+  showEnrollModal.value = false;
+  showPaymentModal.value = false;
+  const c = course.value;
+  if (!c) return;
+  for (const section of c.sections) {
+    if (section.lessons.length) {
+      router.push(`/lesson/${c.id}/${section.lessons[0].id}`);
+      return;
+    }
+    if (section.test?.id) {
+      router.push(`/lesson/${c.id}/section/${section.id}/quiz`);
+      return;
+    }
+  }
+  loadCourseDetailsAndProgress();
 };
 
 const confirmEnroll = async () => {
@@ -652,21 +750,11 @@ const confirmEnroll = async () => {
   enrolling.value = true;
   enrollError.value = null;
   try {
-    if (course.value.is_free || !course.value.price || course.value.price <= 0) {
-      await enrollInCourse(course.value.id);
-    } else {
-      const payment = await initiatePayment({
-        course_id: course.value.id,
-        amount: course.value.price,
-        currency: 'XOF',
-      });
-      await confirmPayment(payment.id);
-      await enrollInCourse(course.value.id);
-    }
+    await enrollInCourse(course.value.id);
     enrollSuccess.value = true;
     isEnrolled.value = true;
-  } catch (err: any) {
-    enrollError.value = err.response?.data?.detail || err.message || "Erreur lors de l'inscription.";
+  } catch (err) {
+    enrollError.value = getApiErrorMessage(err, "Erreur lors de l'inscription.");
   } finally {
     enrolling.value = false;
   }
@@ -740,6 +828,10 @@ $warning:      #f59e0b;
   min-height: 260px;
   display: flex;
   align-items: flex-end;
+}
+
+.hero.no-image {
+  background: linear-gradient(135deg, $primary-dark 0%, $dark 100%);
 }
 
 .hero-bg {
@@ -1171,6 +1263,17 @@ $warning:      #f59e0b;
   i { margin-right: 0.2rem; }
 }
 
+.lesson-locked {
+  flex-shrink: 0;
+  color: $gray;
+  font-size: 0.85rem;
+  padding: 0.3rem 0.5rem;
+}
+
+.lesson-row.empty {
+  justify-content: center;
+}
+
 .lesson-action {
   flex-shrink: 0;
   display: inline-flex;
@@ -1338,11 +1441,34 @@ $warning:      #f59e0b;
   &.enroll { background: #10b981; &:hover { background: color.adjust(#10b981, $lightness: -8%); } }
 }
 
-.enroll-price-hint {
-  text-align: center;
-  font-size: 0.78rem;
-  color: $gray;
-  i { color: $primary; margin-right: 0.2rem; }
+.enroll-card {
+  border-top: 3px solid #10b981;
+
+  .enroll-card-price {
+    font-size: 1.6rem;
+    font-weight: 800;
+    color: $dark;
+    margin-bottom: 0.8rem;
+    &.free { color: #10b981; }
+  }
+
+  .enroll-card-list {
+    list-style: none;
+    padding: 0;
+    margin: 0 0 1rem;
+    display: grid;
+    gap: 0.45rem;
+    font-size: 0.85rem;
+    color: $gray;
+    i { color: $primary; margin-right: 0.4rem; }
+  }
+
+  .enroll-card-hint {
+    margin: 0.75rem 0 0;
+    text-align: center;
+    font-size: 0.78rem;
+    color: $gray;
+  }
 }
 
 .btn-certificate {

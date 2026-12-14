@@ -13,6 +13,49 @@ import {
   EducationEntry,
   ExperienceEntry,
 } from '../../../types/api/professorTypes';
+import { getApiErrorMessage, getApiFieldErrors } from '../../../services/api/errors';
+import { notifySuccess } from '../../../services/ui/feedback';
+import axios from 'axios';
+
+/** Expected site of each social link (same rule as the server). */
+const SOCIAL_DOMAINS: Record<string, { domains: string[]; label: string }> = {
+  linkedin: { domains: ['linkedin.com'], label: 'LinkedIn' },
+  twitter: { domains: ['twitter.com', 'x.com'], label: 'Twitter / X' },
+  github: { domains: ['github.com'], label: 'GitHub' },
+  orcid: { domains: ['orcid.org'], label: 'ORCID' },
+};
+
+/** Error message for one social link, or '' when it is empty or valid. */
+const socialLinkError = (key: string, value?: string | null): string => {
+  const text = (value || '').trim();
+  if (!text) return '';
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return 'Lien invalide : saisissez une adresse complète commençant par https://.';
+  }
+  if (!['http:', 'https:'].includes(url.protocol) || !url.hostname.includes('.')) {
+    return 'Lien invalide : saisissez une adresse complète commençant par https://.';
+  }
+  const host = url.hostname.toLowerCase();
+  const rule = SOCIAL_DOMAINS[key];
+  if (rule && !rule.domains.some(d => host === d || host.endsWith(`.${d}`))) {
+    return `Ce lien doit être une adresse ${rule.label} (${rule.domains[0]}).`;
+  }
+  if (key === 'google_scholar' && !host.includes('scholar.google.')) {
+    return 'Ce lien doit être une adresse Google Scholar (scholar.google.com).';
+  }
+  return '';
+};
+
+const FIELD_LABELS: Record<string, string> = {
+  social_links: 'Réseaux sociaux',
+  bio: 'Biographie',
+  education: 'Formation',
+  experience: 'Expérience',
+  skills: 'Compétences',
+};
 
 const route = useRoute();
 const router = useRouter();
@@ -42,16 +85,17 @@ const professorData = ref<Partial<Professor> & { password?: string }>({
   professor_profile: null 
 });
 
-const defaultProfessorProfileData: ProfessorProfile = {
-  id: 0, 
-  user_id: 0,
+// A fresh object each time (lists and links must not be shared between forms).
+const emptyProfile = (userId = 0): ProfessorProfile => ({
+  id: 0,
+  user_id: userId,
   specialization: '',
   bio: '',
   education: [],
   experience: [],
   skills: [],
   social_links: { linkedin: '', twitter: '', github: '', website: '', orcid: '', google_scholar: '' }
-};
+});
 
 const localProfessorId = ref<number | null>(null);
 const isEditMode = computed(() => !!localProfessorId.value);
@@ -66,16 +110,15 @@ watch(currentProfessor, (newVal) => {
       password: '', 
     };
     if (!professorData.value.professor_profile) {
-      professorData.value.professor_profile = {
-        ...defaultProfessorProfileData,
-        user_id: newVal.id || 0 
-      };
+      professorData.value.professor_profile = emptyProfile(newVal.id || 0);
+    } else if (!professorData.value.professor_profile.social_links) {
+      professorData.value.professor_profile.social_links = {};
     }
   } else if (!isEditMode.value) {
     professorData.value = {
       id: undefined, name: '', email: '', password: '', phone: '',
       is_active: true, role: UserRole.PROFESSOR,
-      professor_profile: { ...defaultProfessorProfileData, user_id: 0 }
+      professor_profile: emptyProfile()
     };
   }
 }, { deep: true, immediate: true });
@@ -93,7 +136,7 @@ onMounted(() => {
     professorData.value = { 
       id: undefined, name: '', email: '', password: '', phone: '',
       is_active: true, role: UserRole.PROFESSOR,
-      professor_profile: { ...defaultProfessorProfileData, user_id: 0 }
+      professor_profile: emptyProfile()
     };
   }
 });
@@ -112,29 +155,58 @@ const setSkillFromEvent = (index: number, event: Event) => {
   professorData.value.professor_profile.skills[index] = target.value;
 };
 
+const validate = (): boolean => {
+  const data = professorData.value;
+  if (!data.name?.trim()) localErrors.value.name = 'Le nom du professeur est requis.';
+  if (!data.email?.trim()) localErrors.value.email = 'L’adresse email est requise.';
+  if (!isEditMode.value && !data.password) {
+    localErrors.value.password = 'Le mot de passe est requis pour un nouveau professeur.';
+  } else if (!isEditMode.value && (data.password?.length ?? 0) < 8) {
+    localErrors.value.password = 'Le mot de passe doit contenir au moins 8 caractères.';
+  }
+  if (!data.professor_profile?.specialization) {
+    localErrors.value.specialization = 'La spécialisation est requise.';
+  }
+  const links = (data.professor_profile?.social_links || {}) as Record<string, string | null | undefined>;
+  for (const [key, value] of Object.entries(links)) {
+    const message = socialLinkError(key, value);
+    if (message) localErrors.value[`social_${key}`] = message;
+  }
+  return Object.keys(localErrors.value).length === 0;
+};
+
+/** Server errors: under each field when possible, plus a readable summary. */
+const showServerErrors = (error: unknown) => {
+  const fields = getApiFieldErrors(error);
+  for (const [field, message] of Object.entries(fields)) {
+    if (field !== 'social_links') localErrors.value[field] = message;
+  }
+  // Social links come back per network: { social_links: { linkedin: ["…"] } }.
+  if (axios.isAxiosError(error)) {
+    const social = (error.response?.data as any)?.social_links;
+    if (social && typeof social === 'object' && !Array.isArray(social)) {
+      for (const [key, messages] of Object.entries(social)) {
+        localErrors.value[`social_${key}`] = ([] as string[]).concat(messages as any).join(' ');
+      }
+    }
+  }
+  localErrors.value.general = getApiErrorMessage(error, 'Le professeur n’a pas pu être enregistré.', FIELD_LABELS);
+};
+
 const saveProfessor = async () => {
-  saving.value = true;
   localErrors.value = {};
   if (professorStore.errorItem) professorStore.errorItem = null;
 
-  if (!professorData.value.email) localErrors.value.email = 'Email requis.';
-  if (!isEditMode.value && !professorData.value.password) {
-    localErrors.value.password = 'Mot de passe requis pour le nouveau professeur.';
-  }
-  if (!professorData.value.professor_profile?.specialization) {
-    localErrors.value.specialization = 'Spécialisation requise.';
-  }
-
-  if (Object.keys(localErrors.value).length > 0) {
-    saving.value = false;
+  if (!validate()) {
+    localErrors.value.general = 'Corrigez les champs indiqués.';
     return;
   }
+  saving.value = true;
 
   try {
     if (isEditMode.value && localProfessorId.value) {
       if (!professorData.value.professor_profile) {
         localErrors.value.general = "Données de profil manquantes pour la mise à jour.";
-        saving.value = false;
         return;
       }
       const profileUpdatePayload: any = {
@@ -147,22 +219,21 @@ const saveProfessor = async () => {
       };
       // Account fields (name, email, phone…) live on the user, not the profile.
       await updateUser(localProfessorId.value, {
-        name: professorData.value.name,
+        name: professorData.value.name?.trim(),
         email: professorData.value.email,
         phone: professorData.value.phone || null,
         country: professorData.value.country || null,
         birthdate: professorData.value.birthdate || null,
       } as any);
       await updateProfile(localProfessorId.value, profileUpdatePayload);
-
+      notifySuccess('Profil du professeur enregistré.');
     } else {
-      if (!professorData.value.professor_profile) { 
+      if (!professorData.value.professor_profile) {
         localErrors.value.general = "Structure de profil manquante.";
-        saving.value = false;
         return;
       }
       const createPayload: any = {
-        name: professorData.value.name,
+        name: professorData.value.name?.trim(),
         email: professorData.value.email,
         password: professorData.value.password,
         phone: professorData.value.phone,
@@ -178,44 +249,35 @@ const saveProfessor = async () => {
         social_links: professorData.value.professor_profile.social_links,
       };
       await actionCreateProfessorUserAndProfile(createPayload);
+      notifySuccess('Professeur créé. Il a reçu un email pour choisir son mot de passe.');
     }
     router.push({ name: 'manage-professors' }); // Navigate after successful save
-
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error saving professor from component:', error);
-    if (error.response && error.response.data && error.response.data.detail) {
-        if (typeof error.response.data.detail === 'string') {
-             localErrors.value.general = error.response.data.detail;
-        } else if (Array.isArray(error.response.data.detail)) { // FastAPI validation errors
-            error.response.data.detail.forEach((err: any) => {
-                if (err.loc && err.loc.length > 1) {
-                    localErrors.value[err.loc[1]] = err.msg;
-                } else {
-                    localErrors.value.general = err.msg;
-                }
-            });
-        } else {
-             localErrors.value.general = "Une erreur est survenue lors de l'enregistrement.";
-        }
-    } else if (error.response?.data && typeof error.response.data === 'object') {
-        // DRF field errors: { email: ["…"], phone: ["…"] }
-        for (const [field, messages] of Object.entries(error.response.data)) {
-            localErrors.value[field] = ([] as string[]).concat(messages as any).join(' ');
-        }
-        localErrors.value.general = Object.values(localErrors.value).join(' ');
-    } else if (error.message) {
-        localErrors.value.general = error.message;
-    } else {
-        localErrors.value.general = "Une erreur inconnue est survenue.";
-    }
-    // Keep errorItem from store in sync if it's set by the store action
-    if (professorStore.errorItem && !localErrors.value.general) {
-        localErrors.value.general = typeof professorStore.errorItem === 'string' ? professorStore.errorItem : JSON.stringify(professorStore.errorItem);
-    }
+    showServerErrors(error);
   } finally {
     saving.value = false;
   }
 };
+
+const SOCIAL_FIELDS = [
+  { key: 'linkedin', label: 'LinkedIn', icon: 'bi bi-linkedin', placeholder: 'https://www.linkedin.com/in/nom' },
+  { key: 'twitter', label: 'Twitter / X', icon: 'bi bi-twitter-x', placeholder: 'https://x.com/nom' },
+  { key: 'github', label: 'GitHub', icon: 'bi bi-github', placeholder: 'https://github.com/nom' },
+  { key: 'website', label: 'Site web (personnel, église, ministère)', icon: 'bi bi-globe', placeholder: 'https://exemple.org' },
+  { key: 'orcid', label: 'ORCID', icon: 'bi bi-person-badge', placeholder: 'https://orcid.org/xxxx-xxxx-xxxx-xxxx' },
+  { key: 'google_scholar', label: 'Google Scholar', icon: 'bi bi-mortarboard-fill', placeholder: 'https://scholar.google.com/…' },
+];
+
+/** The profile's social links, edited field by field. */
+const socialLinks = computed(() =>
+  (professorData.value.professor_profile?.social_links ?? {}) as Record<string, string | null | undefined>);
+
+/** The list, plus the professor's current specialization if it is an older one. */
+const specializationOptions = computed(() => {
+  const current = professorData.value.professor_profile?.specialization;
+  return current && !specializations.includes(current) ? [current, ...specializations] : specializations;
+});
 
 const getError = (field: string): string | undefined => localErrors.value[field];
 const clearError = (field: string) => { if (localErrors.value[field]) { localErrors.value[field] = ''; }};
@@ -242,7 +304,7 @@ const hasSocialLinks = computed(() => {
     <!-- Header Section (Title, Subtitle, Buttons) -->
     <div class="row mb-4">
       <div class="col-12">
-        <div class="d-flex justify-content-between align-items-center">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
           <div>
             <h1 class="mb-1">{{ pageTitle }}</h1>
             <p class="text-muted mb-0">{{ pageSubtitle }}</p>
@@ -251,7 +313,7 @@ const hasSocialLinks = computed(() => {
             <button class="btn btn-primary" @click="saveProfessor" :disabled="isLoadingItem || saving">
               <span v-if="saving" class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
               <i v-else class="bi bi-check-circle me-2"></i>
-              {{ saving ? 'Enregistrement...' : (isEditMode ? 'Mettre à jour Profil' : 'Créer Professeur') }}
+              {{ saving ? 'Enregistrement…' : (isEditMode ? 'Enregistrer le profil' : 'Créer le professeur') }}
             </button>
           </div>
         </div>
@@ -260,16 +322,16 @@ const hasSocialLinks = computed(() => {
 
     <!-- Loading Indicator -->
     <div v-if="isLoadingItem && isEditMode" class="text-center py-5"> <!-- Show loading only for edit mode fetch -->
-      <div class="spinner-border text-primary" role="status"><span class="visually-hidden">Loading...</span></div>
+      <div class="spinner-border text-primary" role="status"><span class="visually-hidden">Chargement…</span></div>
       <p class="mt-2">Chargement des données du professeur...</p>
     </div>
 
     <!-- Error Display -->
-    <div v-if="localErrors.general" class="alert alert-danger mt-3 small">
+    <div v-if="localErrors.general" class="alert alert-danger mt-3 small error-summary" role="alert">
         {{ localErrors.general }}
     </div>
-    <div v-if="errorItem && !localErrors.general" class="alert alert-danger">
-        Erreur Store: {{ typeof errorItem === 'object' ? JSON.stringify(errorItem) : errorItem }}
+    <div v-if="errorItem && !localErrors.general && isEditMode && !currentProfessor" class="alert alert-danger">
+        {{ getApiErrorMessage(errorItem, 'Impossible de charger ce professeur.') }}
     </div>
 
     <!-- Form Area -->
@@ -278,38 +340,38 @@ const hasSocialLinks = computed(() => {
         <form @submit.prevent="saveProfessor">
           <!-- User Information Card -->
           <div class="card border-0 shadow-sm mb-4">
-            <div class="card-header bg-white py-3"><h5 class="mb-0">Informations Utilisateur</h5></div>
+            <div class="card-header bg-white py-3"><h5 class="mb-0">Informations du compte</h5></div>
             <div class="card-body">
               <div class="row g-3">
                 <div class="col-md-6">
-                  <label class="form-label">Nom complet</label>
-                  <input type="text" class="form-control" v-model="professorData.name"
-                         placeholder="Nom du professeur"
-                         :class="{'is-invalid': getError('name')}" @input="clearError('name')"
-                         :readonly="isEditMode"> <!-- Readonly if editing existing user -->
+                  <label class="form-label" for="prof-name">Nom complet <span class="text-danger">*</span></label>
+                  <input id="prof-name" type="text" class="form-control" v-model="professorData.name"
+                         placeholder="Ex : Pasteur Jean Kouadio" required
+                         :class="{'is-invalid': getError('name')}" @input="clearError('name')">
                   <div v-if="getError('name')" class="invalid-feedback">{{ getError('name') }}</div>
                 </div>
                 <div class="col-md-6">
-                  <label class="form-label">Email <span v-if="!isEditMode" class="text-danger">*</span></label>
-                  <input type="email" class="form-control" v-model="professorData.email"
-                         placeholder="Email du professeur"
-                         :class="{'is-invalid': getError('email')}" @input="clearError('email')"
-                         :readonly="isEditMode"> <!-- Readonly if editing existing user -->
+                  <label class="form-label" for="prof-email">Email <span class="text-danger">*</span></label>
+                  <input id="prof-email" type="email" class="form-control" v-model="professorData.email"
+                         placeholder="Email du professeur" required
+                         :class="{'is-invalid': getError('email')}" @input="clearError('email')">
                   <div v-if="getError('email')" class="invalid-feedback">{{ getError('email') }}</div>
                 </div>
                 <!-- Password Field - Only for new user creation -->
                 <div class="col-md-6" v-if="!isEditMode">
-                  <label class="form-label">Mot de passe <span class="text-danger">*</span></label>
-                  <input type="password" class="form-control" v-model="professorData.password"
-                         placeholder="Mot de passe"
+                  <label class="form-label" for="prof-password">Mot de passe provisoire <span class="text-danger">*</span></label>
+                  <input id="prof-password" type="password" class="form-control" v-model="professorData.password"
+                         placeholder="Au moins 8 caractères" autocomplete="new-password"
                          :class="{'is-invalid': getError('password')}" @input="clearError('password')">
                   <div v-if="getError('password')" class="invalid-feedback">{{ getError('password') }}</div>
+                  <div class="form-text">Le professeur reçoit un email pour choisir son propre mot de passe.</div>
                 </div>
                 <div class="col-md-6">
-                  <label class="form-label">Téléphone</label>
-                  <input type="tel" class="form-control" v-model="professorData.phone"
+                  <label class="form-label" for="prof-phone">Téléphone</label>
+                  <input id="prof-phone" type="tel" class="form-control" v-model="professorData.phone"
                          placeholder="Téléphone du professeur"
-                         :readonly="isEditMode"> <!-- Readonly if editing existing user -->
+                         :class="{'is-invalid': getError('phone')}" @input="clearError('phone')">
+                  <div v-if="getError('phone')" class="invalid-feedback">{{ getError('phone') }}</div>
                 </div>
                  <div class="col-md-6" v-if="isEditMode"> <!-- Status only relevant/editable for existing users via user mgmt -->
                     <label class="form-label">Statut</label>
@@ -325,22 +387,21 @@ const hasSocialLinks = computed(() => {
                 </div>
               </div>
                <p v-if="isEditMode" class="mt-3 mb-0 small text-muted">
-                 Les informations utilisateur (nom, email, téléphone, statut) sont gérées via l'interface d'administration des utilisateurs si des modifications sont nécessaires.
-                 Le mot de passe n'est pas affiché ni modifiable ici pour un utilisateur existant.
+                 Le statut du compte et le mot de passe se gèrent depuis la page « Utilisateurs ».
                </p>
             </div>
           </div>
 
           <!-- Professor Profile Card (Specialization, Bio) -->
           <div class="card border-0 shadow-sm mb-4">
-            <div class="card-header bg-white py-3"><h5 class="mb-0">Profil du Professeur</h5></div>
+            <div class="card-header bg-white py-3"><h5 class="mb-0">Profil du professeur</h5></div>
             <div class="card-body">
               <div class="row g-3">
                 <div class="col-md-12">
                   <label class="form-label">Spécialisation <span class="text-danger">*</span></label>
                   <SearchableSelect
                     v-model="professorData.professor_profile.specialization"
-                    :options="specializations"
+                    :options="specializationOptions"
                     :invalid="!!getError('specialization')"
                     placeholder="Sélectionner une spécialisation"
                     @update:modelValue="clearError('specialization')"
@@ -366,10 +427,10 @@ const hasSocialLinks = computed(() => {
               <div v-for="(edu, index) in professorData.professor_profile.education" :key="index" class="mb-3 p-3 border rounded">
                 <div class="row g-2">
                   <div class="col-md-6"><label class="form-label-sm">Institution <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm" v-model="edu.institution" placeholder="Nom de l'institution"></div>
-                  <div class="col-md-6"><label class="form-label-sm">Diplôme <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm" v-model="edu.degree" placeholder="Ex: Master, PhD"></div>
-                  <div class="col-md-6"><label class="form-label-sm">Domaine d'études</label><input type="text" class="form-control form-control-sm" v-model="edu.field_of_study" placeholder="Ex: Informatique"></div>
-                  <div class="col-md-3"><label class="form-label-sm">Année de début</label><input type="number" class="form-control form-control-sm" v-model.number="edu.start_year" placeholder="YYYY"></div>
-                  <div class="col-md-3"><label class="form-label-sm">Année de fin</label><input type="number" class="form-control form-control-sm" v-model.number="edu.end_year" placeholder="YYYY"></div>
+                  <div class="col-md-6"><label class="form-label-sm">Diplôme <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm" v-model="edu.degree" placeholder="Ex : Licence, Master, Doctorat"></div>
+                  <div class="col-md-6"><label class="form-label-sm">Domaine d'études</label><input type="text" class="form-control form-control-sm" v-model="edu.field_of_study" placeholder="Ex : Théologie pastorale"></div>
+                  <div class="col-md-3"><label class="form-label-sm">Année de début</label><input type="number" class="form-control form-control-sm" v-model.number="edu.start_year" placeholder="AAAA"></div>
+                  <div class="col-md-3"><label class="form-label-sm">Année de fin</label><input type="number" class="form-control form-control-sm" v-model.number="edu.end_year" placeholder="AAAA"></div>
                   <div class="col-12"><label class="form-label-sm">Description</label><textarea class="form-control form-control-sm" v-model="edu.description" rows="2" placeholder="Description (optionnel)"></textarea></div>
                 </div>
                 <button class="btn btn-outline-danger btn-sm mt-2" type="button" @click="removeEducation(index)"><i class="bi bi-trash"></i> Supprimer</button>
@@ -387,10 +448,10 @@ const hasSocialLinks = computed(() => {
             <div class="card-body">
               <div v-for="(exp, index) in professorData.professor_profile.experience" :key="index" class="mb-3 p-3 border rounded">
                  <div class="row g-2">
-                  <div class="col-md-6"><label class="form-label-sm">Entreprise/Organisation <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm" v-model="exp.company" placeholder="Nom de l'entreprise"></div>
-                  <div class="col-md-6"><label class="form-label-sm">Rôle/Poste <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm" v-model="exp.role" placeholder="Ex: Développeur Senior"></div>
-                  <div class="col-md-6"><label class="form-label-sm">Date de début</label><input type="text" class="form-control form-control-sm" v-model="exp.start_date" placeholder="Ex: MM-AAAA ou Jan 2020"></div>
-                  <div class="col-md-6"><label class="form-label-sm">Date de fin</label><input type="text" class="form-control form-control-sm" v-model="exp.end_date" placeholder="Ex: MM-AAAA ou Présent"></div>
+                  <div class="col-md-6"><label class="form-label-sm">Église / organisation <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm" v-model="exp.company" placeholder="Ex : Église évangélique de Cocody"></div>
+                  <div class="col-md-6"><label class="form-label-sm">Fonction <span class="text-danger">*</span></label><input type="text" class="form-control form-control-sm" v-model="exp.role" placeholder="Ex : Pasteur principal"></div>
+                  <div class="col-md-6"><label class="form-label-sm">Date de début</label><input type="text" class="form-control form-control-sm" v-model="exp.start_date" placeholder="Ex : 01/2020"></div>
+                  <div class="col-md-6"><label class="form-label-sm">Date de fin</label><input type="text" class="form-control form-control-sm" v-model="exp.end_date" placeholder="Ex : 06/2024 ou aujourd’hui"></div>
                   <div class="col-12"><label class="form-label-sm">Description</label><textarea class="form-control form-control-sm" v-model="exp.description" rows="2" placeholder="Responsabilités, projets (optionnel)"></textarea></div>
                 </div>
                 <button class="btn btn-outline-danger btn-sm mt-2" type="button" @click="removeExperience(index)"><i class="bi bi-trash"></i> Supprimer</button>
@@ -408,7 +469,7 @@ const hasSocialLinks = computed(() => {
             <div class="card-body">
               <div v-for="(_, index) in professorData.professor_profile.skills" :key="index" class="mb-2">
                 <div class="input-group input-group-sm">
-                  <input type="text" class="form-control form-control-sm" :value="professorData.professor_profile.skills?.[index] || ''" @input="setSkillFromEvent(index, $event)" placeholder="Ex: JavaScript">
+                  <input type="text" class="form-control form-control-sm" :value="professorData.professor_profile.skills?.[index] || ''" @input="setSkillFromEvent(index, $event)" placeholder="Ex : Exégèse du Nouveau Testament">
                   <button class="btn btn-outline-danger" type="button" @click="removeSkill(index)"><i class="bi bi-trash"></i></button>
                 </div>
               </div>
@@ -421,12 +482,18 @@ const hasSocialLinks = computed(() => {
             <div class="card-header bg-white py-3"><h5 class="mb-0">Réseaux sociaux</h5></div>
             <div class="card-body">
               <div class="row g-3" v-if="professorData.professor_profile.social_links">
-                <div class="col-md-6"><label class="form-label">LinkedIn</label><div class="input-group"><span class="input-group-text"><i class="bi bi-linkedin"></i></span><input type="url" class="form-control" v-model="professorData.professor_profile.social_links.linkedin" placeholder="https://linkedin.com/in/username"></div></div>
-                <div class="col-md-6"><label class="form-label">Twitter / X</label><div class="input-group"><span class="input-group-text"><i class="bi bi-twitter-x"></i></span><input type="url" class="form-control" v-model="professorData.professor_profile.social_links.twitter" placeholder="https://x.com/username"></div></div>
-                <div class="col-md-6"><label class="form-label">GitHub</label><div class="input-group"><span class="input-group-text"><i class="bi bi-github"></i></span><input type="url" class="form-control" v-model="professorData.professor_profile.social_links.github" placeholder="https://github.com/username"></div></div>
-                <div class="col-md-6"><label class="form-label">Site web personnel/Labo</label><div class="input-group"><span class="input-group-text"><i class="bi bi-globe"></i></span><input type="url" class="form-control" v-model="professorData.professor_profile.social_links.website" placeholder="https://example.com"></div></div>
-                <div class="col-md-6"><label class="form-label">ORCID</label><div class="input-group"><span class="input-group-text"><i class="bi bi-person-badge"></i></span> <input type="url" class="form-control" v-model="professorData.professor_profile.social_links.orcid" placeholder="https://orcid.org/xxxx-xxxx-xxxx-xxxx"></div></div>
-                <div class="col-md-6"><label class="form-label">Google Scholar</label><div class="input-group"><span class="input-group-text"><i class="bi bi-mortarboard-fill"></i></span><input type="url" class="form-control" v-model="professorData.professor_profile.social_links.google_scholar" placeholder="Lien vers profil Google Scholar"></div></div>
+                <div v-for="field in SOCIAL_FIELDS" :key="field.key" class="col-md-6">
+                  <label class="form-label" :for="`social-${field.key}`">{{ field.label }}</label>
+                  <div class="input-group has-validation">
+                    <span class="input-group-text"><i :class="field.icon"></i></span>
+                    <input :id="`social-${field.key}`" type="url" class="form-control"
+                           v-model="socialLinks[field.key]"
+                           :placeholder="field.placeholder"
+                           :class="{ 'is-invalid': getError(`social_${field.key}`) }"
+                           @input="clearError(`social_${field.key}`)">
+                    <div v-if="getError(`social_${field.key}`)" class="invalid-feedback">{{ getError(`social_${field.key}`) }}</div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -437,7 +504,7 @@ const hasSocialLinks = computed(() => {
       <div class="col-lg-4">
         <div class="card border-0 shadow-sm sticky-top" style="top: 2rem;">
           <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
-            <h5 class="mb-0">Aperçu du Profil</h5>
+            <h5 class="mb-0">Aperçu du profil</h5>
             <i class="bi bi-person-video3 fs-5 text-primary"></i>
           </div>
           <div class="card-body" v-if="professorData.professor_profile">
@@ -453,7 +520,7 @@ const hasSocialLinks = computed(() => {
             <div class="mb-3"><small class="text-muted d-block mb-1"><i class="bi bi-telephone-fill me-2"></i>Téléphone</small><span class="text-body-secondary">{{ professorData.phone || 'Non défini' }}</span></div>
             <div v-if="professorData.professor_profile.bio" class="mb-3"><small class="text-muted d-block mb-1"><i class="bi bi-file-person-fill me-2"></i>Biographie</small><p class="text-body-secondary small" style="white-space: pre-wrap;">{{ professorData.professor_profile.bio }}</p></div>
             <div class="mb-3" v-if="professorData.professor_profile.skills && professorData.professor_profile.skills.filter(s => s && s.trim() !== '').length > 0">
-              <small class="text-muted d-block mb-1"><i class="bi bi-tools me-2"></i>Compétences Clés</small>
+              <small class="text-muted d-block mb-1"><i class="bi bi-tools me-2"></i>Compétences clés</small>
               <div class="d-flex flex-wrap gap-1 mt-1">
                   <span v-for="skill in professorData.professor_profile.skills.filter(s => s && s.trim() !== '').slice(0, 7)" :key="skill" class="badge bg-secondary bg-opacity-25 text-dark-emphasis">{{ skill }}</span>
                   <span v-if="professorData.professor_profile.skills.filter(s => s && s.trim() !== '').length > 7" class="badge bg-light text-muted">+{{ professorData.professor_profile.skills.filter(s => s && s.trim() !== '').length - 7 }}</span>
@@ -467,21 +534,21 @@ const hasSocialLinks = computed(() => {
                 </ul>
             </div>
             <div class="mb-3" v-if="professorData.professor_profile.experience && professorData.professor_profile.experience.length > 0">
-                <small class="text-muted d-block mb-1"><i class="bi bi-briefcase-fill me-2"></i>Expérience Professionnelle</small>
+                <small class="text-muted d-block mb-1"><i class="bi bi-briefcase-fill me-2"></i>Expérience</small>
                 <ul class="list-unstyled mt-1 small">
                     <li v-for="(exp, index) in professorData.professor_profile.experience.slice(0, 3)" :key="'exp-preview-' + index" class="mb-2 p-2 border-start border-2"><strong>{{ exp.role }}</strong><br><span class="text-body-secondary">{{ exp.company }}</span><br><small v-if="exp.start_date || exp.end_date" class="text-muted">{{ exp.start_date }}{{ exp.end_date && exp.start_date ? ' - ' : '' }}{{ exp.end_date }}</small></li>
                     <li v-if="professorData.professor_profile.experience.length > 3" class="text-muted mt-1"><small>+{{ professorData.professor_profile.experience.length - 3 }} autre(s)</small></li>
                 </ul>
             </div>
             <div class="mb-3" v-if="hasSocialLinks && professorData.professor_profile.social_links">
-                <small class="text-muted d-block mb-1"><i class="bi bi-share-fill me-2"></i>Réseaux Sociaux</small>
+                <small class="text-muted d-block mb-1"><i class="bi bi-share-fill me-2"></i>Réseaux sociaux</small>
                 <div class="mt-2 d-flex flex-wrap gap-2">
-                  <a v-if="professorData.professor_profile.social_links.linkedin" :href="professorData.professor_profile.social_links.linkedin" target="_blank" class="btn btn-sm btn-outline-primary" aria-label="LinkedIn"><i class="bi bi-linkedin"></i></a>
-                  <a v-if="professorData.professor_profile.social_links.twitter" :href="professorData.professor_profile.social_links.twitter" target="_blank" class="btn btn-sm btn-outline-info" aria-label="Twitter X"><i class="bi bi-twitter-x"></i></a>
-                  <a v-if="professorData.professor_profile.social_links.github" :href="professorData.professor_profile.social_links.github" target="_blank" class="btn btn-sm btn-outline-dark" aria-label="GitHub"><i class="bi bi-github"></i></a>
-                  <a v-if="professorData.professor_profile.social_links.website" :href="professorData.professor_profile.social_links.website" target="_blank" class="btn btn-sm btn-outline-secondary" aria-label="Site Web"><i class="bi bi-globe"></i></a>
-                  <a v-if="professorData.professor_profile.social_links.orcid" :href="professorData.professor_profile.social_links.orcid" target="_blank" class="btn btn-sm btn-outline-success" aria-label="ORCID"><i class="bi bi-person-badge"></i></a>
-                  <a v-if="professorData.professor_profile.social_links.google_scholar" :href="professorData.professor_profile.social_links.google_scholar" target="_blank" class="btn btn-sm btn-outline-danger" aria-label="Google Scholar"><i class="bi bi-mortarboard"></i></a>
+                  <a v-if="professorData.professor_profile.social_links.linkedin" :href="professorData.professor_profile.social_links.linkedin" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-primary" aria-label="LinkedIn"><i class="bi bi-linkedin"></i></a>
+                  <a v-if="professorData.professor_profile.social_links.twitter" :href="professorData.professor_profile.social_links.twitter" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-info" aria-label="Twitter X"><i class="bi bi-twitter-x"></i></a>
+                  <a v-if="professorData.professor_profile.social_links.github" :href="professorData.professor_profile.social_links.github" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-dark" aria-label="GitHub"><i class="bi bi-github"></i></a>
+                  <a v-if="professorData.professor_profile.social_links.website" :href="professorData.professor_profile.social_links.website" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary" aria-label="Site Web"><i class="bi bi-globe"></i></a>
+                  <a v-if="professorData.professor_profile.social_links.orcid" :href="professorData.professor_profile.social_links.orcid" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-success" aria-label="ORCID"><i class="bi bi-person-badge"></i></a>
+                  <a v-if="professorData.professor_profile.social_links.google_scholar" :href="professorData.professor_profile.social_links.google_scholar" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-danger" aria-label="Google Scholar"><i class="bi bi-mortarboard"></i></a>
                 </div>
             </div>
           </div>
@@ -507,6 +574,7 @@ const hasSocialLinks = computed(() => {
 .sticky-top { z-index: 1000; }
 .form-label-sm { font-size: 0.875em; margin-bottom: 0.25rem; }
 .invalid-feedback { display: block; }
+.error-summary { white-space: pre-line; }
 .form-control:read-only { background-color: #e9ecef; opacity: 0.8; cursor: not-allowed; }
 .border-start.border-2 { border-left-width: 2px !important; border-color: var(--bs-primary-border-subtle) !important; padding-left: 0.75rem !important; }
 </style>

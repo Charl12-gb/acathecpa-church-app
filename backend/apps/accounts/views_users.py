@@ -17,6 +17,14 @@ from . import hierarchy
 from .models import User
 from .serializers import UserSerializer, UserUpdateSerializer
 
+# Profile edited by an administrator (string kept here: the audit app lists
+# its labels, see apps/audit/models.AuditAction).
+AUDIT_USER_UPDATED = "user.updated"
+# Fields whose change is journaled (labels shown in the audit log).
+AUDITED_FIELDS = {
+    "name": "Nom", "email": "Email", "phone": "Téléphone", "country": "Pays", "birthdate": "Date de naissance",
+}
+
 
 class UserViewSet(viewsets.ModelViewSet):
     """
@@ -26,6 +34,9 @@ class UserViewSet(viewsets.ModelViewSet):
     destroy -> delete_any_user (cannot delete self)
     """
     queryset = User.objects.select_related("role", "professor_profile").all()
+    # Accounts are created through /auth/register (checks, invitation email):
+    # no POST here.
+    http_method_names = ["get", "put", "patch", "delete", "head", "options"]
 
     permission_map = {
         "list": "view_any_user",
@@ -82,15 +93,21 @@ class UserViewSet(viewsets.ModelViewSet):
                 {"detail": "C'est le dernier super administrateur actif : nommez-en un autre avant de changer ce compte."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        before = (hierarchy.role_name(target), target.is_active)
+        before = (hierarchy.role_name(target), target.is_active,
+                  {f: getattr(target, f) for f in AUDITED_FIELDS})
         response = super().update(request, *args, **kwargs)
         target.refresh_from_db()
         self._audit_changes(request, target, before)
         return response
 
     def _audit_changes(self, request, target, before):
-        old_role, was_active = before
+        old_role, was_active, old_values = before
         label = target.email
+        changed = [AUDITED_FIELDS[f] for f, old in old_values.items() if getattr(target, f) != old]
+        if changed:
+            # Only the names of the fields: no personal data in the journal.
+            record(request.user, AUDIT_USER_UPDATED, target_type="user", target_id=target.id,
+                   target_label=label, fields=changed)
         if hierarchy.role_name(target) != old_role:
             record(request.user, AuditAction.USER_ROLE_CHANGED, target_type="user", target_id=target.id,
                    target_label=label, old=old_role, new=hierarchy.role_name(target))

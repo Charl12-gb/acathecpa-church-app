@@ -1,9 +1,9 @@
-// API URL - Pointing to the FastAPI backend
-export const API_URL = 'http://localhost:8000/api/v1'
+// Constantes d'affichage du site public. L'adresse de l'API se règle dans
+// services/api/Env.ts (VITE_API_URL).
 
 // App constants
 export const APP_NAME = 'ACATHECPA'
-export const APP_DESCRIPTION = 'Centre de formation professionnelle'
+export const APP_DESCRIPTION = 'Académie de formation théologico-missionnaire'
 
 // Color System
 export const COLORS = {
@@ -16,17 +16,46 @@ export const COLORS = {
   neutral: '#ecf0f1'     // Light gray
 }
 
-// Organisation details shown in the footer and the legal pages.
-// Fill in the empty fields: an empty value is simply not displayed.
+export interface SocialLink {
+  label: string // ex. « Facebook »
+  icon: string  // classe Bootstrap Icons, ex. « bi-facebook »
+  url: string   // adresse complète, ex. « https://www.facebook.com/… »
+}
+
+// Coordonnées de l'organisation, affichées dans le pied de page, la page
+// Contact et les pages légales. Ne mettre que des informations réelles et
+// validées : un champ vide n'est simplement pas affiché (pas d'adresse = pas
+// de carte, pas de réseau = pas de bloc « Suivez-nous »).
 export const ORGANISATION = {
   name: 'ACATHECPA',
   legalName: '',          // raison sociale complète, ex. « Association ACATHECPA »
   registration: '',       // numéro d'immatriculation (RCCM, IFU…)
-  address: '',            // adresse postale
+  address: '',            // adresse postale ; sert aussi à la carte de la page Contact
   phone: '',              // ex. « +229 01 00 00 00 00 »
   email: 'info@acathecpa.com',
   privacyEmail: 'info@acathecpa.com', // adresse pour les demandes sur les données personnelles
+  openingHours: '',       // ex. « Lundi au vendredi, 9 h – 17 h »
+  faqUrl: '',             // page de questions fréquentes, si elle existe
   host: '',               // hébergeur du site : nom et adresse
-  socialLinks: [] as Array<{ label: string; icon: string; url: string }>, // ex. { label: 'Facebook', icon: 'bi-facebook', url: 'https://…' }
+  socialLinks: [] as SocialLink[],
   legalUpdatedAt: '18 octobre 2026',
 }
+
+// Partenaires affichés sur la page d'accueil : uniquement des partenaires
+// réels ayant donné leur accord. Liste vide = section masquée.
+export interface Partner {
+  name: string
+  logo?: string // chemin d'une image locale (ex. « /images/partenaires/xxx.png ») ou URL
+  url?: string
+}
+export const PARTNERS: Partner[] = []
+
+// Témoignages affichés sur la page d'accueil : uniquement des témoignages
+// réels, publiés avec l'accord de leur auteur. Liste vide = section masquée.
+export interface Testimonial {
+  name: string     // ex. « Marie-Laure Y. »
+  position: string // ex. « Étudiante en théologie »
+  content: string
+  avatar?: string  // photo (facultative) ; sinon les initiales sont affichées
+}
+export const TESTIMONIALS: Testimonial[] = []

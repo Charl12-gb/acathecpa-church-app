@@ -317,3 +317,38 @@ export const getCourseStudents = async (courseId: number): Promise<CourseStudent
   const response = await apiClient.get<CourseStudentRow[]>(`/courses/${courseId}/students`);
   return response.data;
 };
+
+// === Video links of lessons ===
+// Same rule as the API (apps/courses/serializers.py, video_url_error): a lesson
+// video is played in an <iframe>, so only absolute YouTube / Vimeo links or
+// videos uploaded on the platform are accepted.
+export const VIDEO_URL_HINT =
+  'Indiquez le lien complet d’une vidéo YouTube ou Vimeo (ex. https://www.youtube.com/watch?v=…).';
+
+const hostIn = (host: string, domains: string[]) => domains.some(d => host === d || host.endsWith(`.${d}`));
+
+/** Message d'erreur en français si `url` n'est pas un lien vidéo accepté, sinon null. */
+export const videoUrlError = (url: string | null | undefined): string | null => {
+  const value = (url || '').trim();
+  if (!value) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return VIDEO_URL_HINT;
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname) return VIDEO_URL_HINT;
+  const host = parsed.hostname.toLowerCase();
+  const segments = parsed.pathname.split('/').filter(Boolean);
+  if (hostIn(host, ['youtube.com', 'youtube-nocookie.com'])) {
+    if (parsed.pathname === '/watch' && parsed.searchParams.get('v')) return null;
+    if (segments.length >= 2 && ['embed', 'shorts', 'live', 'v'].includes(segments[0])) return null;
+    return `Ce lien YouTube ne mène pas à une vidéo. ${VIDEO_URL_HINT}`;
+  }
+  if (host === 'youtu.be') return segments.length ? null : `Ce lien YouTube ne mène pas à une vidéo. ${VIDEO_URL_HINT}`;
+  if (hostIn(host, ['vimeo.com'])) {
+    return segments.some(s => /^\d+$/.test(s)) ? null : `Ce lien Vimeo ne mène pas à une vidéo. ${VIDEO_URL_HINT}`;
+  }
+  if (parsed.pathname.startsWith('/media/uploads/')) return null; // vidéo téléversée (vérifiée par l'API)
+  return 'Seules les vidéos YouTube, Vimeo ou téléversées sur la plateforme sont acceptées.';
+};

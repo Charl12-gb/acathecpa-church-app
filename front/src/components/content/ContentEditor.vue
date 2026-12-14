@@ -120,7 +120,7 @@
     <!-- ── Status bar ── -->
     <div class="pro-statusbar">
       <span><i class="bi bi-fonts"></i> {{ wordCount }} mots</span>
-      <span><i class="bi bi-clock"></i> ~{{ readingTime }} min de lecture</span>
+      <span v-if="wordCount > 0"><i class="bi bi-clock"></i> ~{{ readingTime }} min de lecture</span>
       <span><i class="bi bi-paragraph"></i> {{ charCount }} caractères</span>
     </div>
   </div>
@@ -192,6 +192,7 @@ const wordCount = computed(() => {
   return text ? text.split(/\s+/).length : 0
 })
 const charCount = computed(() => plainText.value.length)
+// Shown only once there is text (no « 1 min de lecture » for an empty editor).
 const readingTime = computed(() => Math.max(1, Math.ceil(wordCount.value / 200)))
 
 // Watch for external changes to modelValue

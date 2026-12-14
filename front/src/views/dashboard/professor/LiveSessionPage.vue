@@ -17,7 +17,7 @@
           Quitter
         </button>
         <button
-          v-if="session?.host_id === currentUser?.id"
+          v-if="canManage"
           class="meeting-topbar-btn meeting-topbar-btn-end"
           @click="handleEndMeeting"
         >
@@ -106,7 +106,7 @@
                 </div>
                 <div class="form-group mb-3">
                   <label class="form-label-custom">Titre <span class="text-danger">*</span></label>
-                  <input type="text" class="form-input-custom" v-model="sessionForm.title" placeholder="Ex: Introduction au Marketing Digital" required>
+                  <input type="text" class="form-input-custom" v-model="sessionForm.title" placeholder="Ex : Lecture commentée de l'Évangile selon Jean" required>
                 </div>
                 <div class="form-group mb-3">
                   <label class="form-label-custom">Description</label>
@@ -114,16 +114,22 @@
                 </div>
                 <div class="row g-3" v-if="!sessionForm.isInstant">
                   <div class="col-md-4">
-                    <label class="form-label-custom">Date <span class="text-danger">*</span></label>
-                    <input type="date" class="form-input-custom" v-model="sessionForm.date" required>
+                    <label class="form-label-custom" for="session-date">Date <span class="text-danger">*</span></label>
+                    <input id="session-date" type="date" class="form-input-custom" :class="{ 'is-invalid': dateError }" v-model="sessionForm.date" :min="todayLocal" required>
                   </div>
                   <div class="col-md-4">
-                    <label class="form-label-custom">Heure <span class="text-danger">*</span></label>
-                    <input type="time" class="form-input-custom" v-model="sessionForm.time" required>
+                    <label class="form-label-custom" for="session-time">Heure <span class="text-danger">*</span></label>
+                    <input id="session-time" type="time" class="form-input-custom" :class="{ 'is-invalid': dateError }" v-model="sessionForm.time" required>
                   </div>
                   <div class="col-md-4">
                     <label class="form-label-custom">Durée (minutes)</label>
                     <input type="number" class="form-input-custom" v-model.number="sessionForm.duration_minutes" min="15" max="480" placeholder="60">
+                  </div>
+                  <div v-if="dateError" class="col-12">
+                    <div class="field-error-text" role="alert"><i class="bi bi-exclamation-circle me-1"></i>{{ dateError }}</div>
+                  </div>
+                  <div class="col-12">
+                    <small class="text-muted">Heure de votre appareil ({{ timeZoneLabel }}). Les étudiants voient l'heure de leur propre fuseau.</small>
                   </div>
                 </div>
                 <div v-else class="mb-3">
@@ -182,7 +188,8 @@
                 <h2>{{ session.title }}</h2>
                 <p class="text-muted" v-if="session.description">{{ session.description }}</p>
                 <div class="prejoin-meta">
-                  <span><i class="bi bi-clock me-1"></i>{{ formatDate(session.scheduled_for) }}</span>
+                  <span v-if="session.actual_started_at"><i class="bi bi-broadcast me-1"></i>En direct depuis {{ formatTime(session.actual_started_at) }}</span>
+                  <span v-else><i class="bi bi-clock me-1"></i>{{ formatDate(session.scheduled_for) }}</span>
                 </div>
                 <div v-if="videoStore.error" class="alert alert-danger mt-3 small">
                   {{ videoStore.error }}
@@ -190,15 +197,23 @@
                 <div class="alert alert-info mt-2 small">
                   La session sera intégrée directement dans cette page via Jitsi.
                 </div>
-                <button
-                  class="btn btn-primary-custom btn-lg mt-4"
-                  @click="handleJoinMeeting"
-                  :disabled="joiningMeeting"
-                >
-                  <span v-if="joiningMeeting" class="spinner-border spinner-border-sm me-2"></span>
-                  <i v-else class="bi bi-camera-video-fill me-2"></i>
-                  Rejoindre maintenant
-                </button>
+                <div class="d-flex flex-wrap gap-2 mt-4">
+                  <button
+                    class="btn btn-primary-custom btn-lg"
+                    @click="handleJoinMeeting"
+                    :disabled="joiningMeeting"
+                  >
+                    <span v-if="joiningMeeting" class="spinner-border spinner-border-sm me-2"></span>
+                    <i v-else class="bi bi-camera-video-fill me-2"></i>
+                    Rejoindre maintenant
+                  </button>
+                  <button v-if="canManage" class="btn btn-outline-custom" @click="copySessionLink">
+                    <i class="bi bi-link-45deg me-1"></i>Copier le lien étudiants
+                  </button>
+                  <button v-if="canManage" class="btn btn-outline-danger" @click="changeStatus('ended')" :disabled="actionLoading">
+                    <i class="bi bi-stop-circle me-1"></i>Terminer la session
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -225,7 +240,10 @@
                 </div>
                 <div class="detail-row">
                   <span class="detail-label">Date & Heure</span>
-                  <span class="detail-value">{{ formatDate(session.scheduled_for) }}</span>
+                  <span class="detail-value">
+                    {{ formatDate(session.scheduled_for) }}
+                    <span v-if="isOverdue" class="badge bg-warning-subtle text-warning-emphasis ms-1">Date dépassée</span>
+                  </span>
                 </div>
                 <div class="detail-row" v-if="session.duration_minutes">
                   <span class="detail-label">Durée prévue</span>
@@ -254,7 +272,7 @@
               <div class="action-card-header">Actions rapides</div>
               <div class="action-card-body">
                 <button v-if="session.status !== 'ended'" class="action-btn" @click="copySessionLink">
-                  <i class="bi bi-link-45deg"></i><span>Copier le lien</span>
+                  <i class="bi bi-link-45deg"></i><span>Copier le lien étudiants</span>
                 </button>
                 <button v-if="session.status === 'scheduled'" class="action-btn action-btn-success" @click="changeStatus('live')" :disabled="actionLoading">
                   <i class="bi bi-play-fill"></i><span>Démarrer la session</span>
@@ -367,7 +385,7 @@
           <div class="modal-body-custom">
             <div class="form-group mb-3">
               <label class="form-label-custom">Nouvelle date <span class="text-danger">*</span></label>
-              <input type="date" class="form-input-custom" v-model="rescheduleForm.date" required>
+              <input type="date" class="form-input-custom" v-model="rescheduleForm.date" :min="todayLocal" required>
             </div>
             <div class="form-group mb-3">
               <label class="form-label-custom">Nouvelle heure <span class="text-danger">*</span></label>
@@ -377,6 +395,7 @@
               <label class="form-label-custom">Durée (minutes) <span class="text-muted fw-normal">(optionnel)</span></label>
               <input type="number" class="form-input-custom" v-model.number="rescheduleForm.duration_minutes" min="15" max="480" placeholder="60">
             </div>
+            <div v-if="rescheduleError" class="field-error-text" role="alert"><i class="bi bi-exclamation-circle me-1"></i>{{ rescheduleError }}</div>
           </div>
           <div class="modal-footer-custom">
             <button class="btn btn-outline-custom" @click="closeRescheduleModal">Annuler</button>
@@ -404,11 +423,19 @@ import {
   deleteLiveSession as apiDelete,
   getLiveSessionAttendance,
   rescheduleLiveSession,
+  localDateTimeToIso,
+  isoToLocalDateTime,
+  defaultLocalDateTime,
+  isPastLocalDateTime,
+  PAST_DATE_MESSAGE,
 } from '../../../services/api/liveSession'
-import type { LiveSessionAttendanceSummary } from '../../../types/api/liveSessionTypes'
+import type { LiveSessionAttendanceSummary, LiveSessionCreatePayload, LiveSessionReschedulePayload } from '../../../types/api/liveSessionTypes'
 import { getInstructorCourses } from '../../../services/api/course'
 import type { LiveSession } from '../../../types/api/liveSessionTypes'
+import { UserRole } from '../../../types/api/userTypes'
 import SearchableSelect from '../../../components/ui/SearchableSelect.vue'
+import { confirmAction, notifyError, notifySuccess } from '../../../services/ui/feedback'
+import { getApiErrorMessage, getApiFieldErrors } from '../../../services/api/errors'
 
 const route = useRoute()
 const router = useRouter()
@@ -418,6 +445,9 @@ const videoStore = useVideoConferenceStore()
 const currentUser = computed(() => authStore.user)
 const isNewSession = computed(() => !route.params.id)
 const meetingEmbedUrl = computed(() => videoStore.activeMeetingUrl)
+// The host and the administrators run the session (end it, share it).
+const canManage = computed(() =>
+  !!session.value && (session.value.host_id === currentUser.value?.id || authStore.hasMinRole(UserRole.ADMIN)))
 
 // Management state
 const session = ref<LiveSession | null>(null)
@@ -428,6 +458,7 @@ const formLoading = ref(false)
 const actionLoading = ref(false)
 const isEditing = ref(false)
 const toastMessage = ref('')
+const dateError = ref('')
 
 const sessionForm = ref({
   course_id: null as number | null,
@@ -439,17 +470,19 @@ const sessionForm = ref({
   isInstant: false,
 })
 
-// Helper: default date/time = now + 15 minutes
-const getDefaultDateTime = () => {
-  const d = new Date(Date.now() + 15 * 60 * 1000)
-  const date = d.toISOString().split('T')[0]
-  const time = d.toTimeString().slice(0, 5)
-  return { date, time }
-}
+// The date fields hold the browser's local time (converted to UTC when sent).
+const todayLocal = computed(() => defaultLocalDateTime(0).date)
+const timeZoneLabel = Intl.DateTimeFormat().resolvedOptions().timeZone || 'heure locale'
 
-// Initialize form defaults for new session
+// A scheduled session whose time is over but that never started.
+const isOverdue = computed(() => {
+  if (!session.value || session.value.status !== 'scheduled') return false
+  return new Date(session.value.scheduled_for).getTime() < Date.now()
+})
+
+// Initialize form defaults for new session: now + 15 minutes
 const initFormDefaults = () => {
-  const def = getDefaultDateTime()
+  const def = defaultLocalDateTime(15)
   sessionForm.value.date = def.date
   sessionForm.value.time = def.time
 }
@@ -459,6 +492,7 @@ const inMeeting = ref(false)
 const sessionDuration = ref(0)
 const durationInterval = ref<ReturnType<typeof setInterval> | null>(null)
 const joiningMeeting = ref(false)
+let unmounted = false
 
 // Attendance state
 const attendance = ref<LiveSessionAttendanceSummary | null>(null)
@@ -472,9 +506,11 @@ const previewVideoOn = ref(true)
 // Helpers
 const statusLabel = (s: string) => ({ live: 'En direct', scheduled: 'Programmée', ended: 'Terminée' }[s] || s)
 const statusIcon = (s: string) => ({ live: 'bi-broadcast', scheduled: 'bi-calendar-event', ended: 'bi-check-circle' }[s] || 'bi-circle')
-const formatDate = (d: string) => new Date(d).toLocaleDateString('fr-FR', {
+// ISO dates from the API (UTC) are shown in the browser's local time.
+const formatDate = (d: string) => new Date(d).toLocaleString('fr-FR', {
   weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit'
 })
+const formatTime = (d: string) => new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
 const formatDuration = (seconds: number) => {
   const h = Math.floor(seconds / 3600)
   const m = Math.floor((seconds % 3600) / 60)
@@ -482,17 +518,27 @@ const formatDuration = (seconds: number) => {
   if (h > 0) return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
   return `${m}:${s.toString().padStart(2, '0')}`
 }
+const showToast = (message: string) => {
+  toastMessage.value = message
+  setTimeout(() => { toastMessage.value = '' }, 2500)
+}
+const dateErrorOf = (err: unknown) => getApiFieldErrors(err).scheduled_for || ''
 
-// Fix: reload data when route params change (navigation without full page reload)
+// Reload data when the id changes (e.g. after a reschedule, which creates a new session)
 watch(() => route.params.id, async (newId, oldId) => {
   if (newId !== oldId) {
+    if (inMeeting.value) await handleLeaveMeeting()
     inMeeting.value = false
+    isEditing.value = false
     session.value = null
+    attendance.value = null
     await loadData()
   }
 })
 
-// Load data
+// Load data. The page is shown as soon as the session is loaded: the camera
+// preview starts afterwards and never blocks it (the browser may wait for the
+// user's permission indefinitely).
 const loadData = async () => {
   pageLoading.value = true
   try {
@@ -501,39 +547,43 @@ const loadData = async () => {
     if (!isNewSession.value) {
       const id = parseInt(route.params.id as string)
       session.value = await getLiveSessionById(id)
-
-      // Load attendance for ended sessions
-      if (session.value?.status === 'ended') {
-        attendanceLoading.value = true
-        try { attendance.value = await getLiveSessionAttendance(id) } catch { /* ignore */ }
-        attendanceLoading.value = false
-      }
-
-      // Start local preview for all non-ended sessions (scheduled/live)
-      if (session.value?.status !== 'ended') {
-        await initPreview()
-      }
     } else {
-      // Default date/time for new session form
       initFormDefaults()
     }
-  } catch (err: any) {
-    alert(err?.response?.data?.detail || 'Session introuvable')
+  } catch (err) {
+    notifyError(getApiErrorMessage(err, 'Session introuvable.'))
     router.push('/live-sessions')
+    return
   } finally {
     pageLoading.value = false
   }
+  afterSessionLoaded()
 }
 
-// Pre-join preview
+const afterSessionLoaded = () => {
+  if (!session.value) return
+  if (session.value.status === 'ended') void loadAttendance(session.value.id)
+  if (session.value.status === 'live') void initPreview()
+}
+
+const loadAttendance = async (id: number) => {
+  attendanceLoading.value = true
+  try { attendance.value = await getLiveSessionAttendance(id) } catch { attendance.value = null }
+  attendanceLoading.value = false
+}
+
+// Pre-join preview (live sessions only, never awaited by the page)
 const initPreview = async () => {
   try {
     await videoStore.createLocalTracks()
-    nextTick(() => {
-      if (videoStore.localVideoTrack && previewVideoEl.value) {
-        videoStore.localVideoTrack.play(previewVideoEl.value)
-      }
-    })
+    if (unmounted || inMeeting.value) {
+      if (!inMeeting.value) videoStore.disposeLocalTracks()
+      return
+    }
+    await nextTick()
+    if (videoStore.localVideoTrack && previewVideoEl.value) {
+      videoStore.localVideoTrack.play(previewVideoEl.value)
+    }
   } catch { /* ignore preview errors */ }
 }
 
@@ -552,13 +602,13 @@ const handleJoinMeeting = async () => {
   if (!session.value || !currentUser.value) return
   joiningMeeting.value = true
   try {
-    await videoStore.joinMeeting(session.value.id, currentUser.value.name || 'Utilisateur')
+    await videoStore.joinMeeting(session.value.id, currentUser.value.name || 'Formateur')
     inMeeting.value = true
 
     // Start duration timer
     durationInterval.value = setInterval(() => { sessionDuration.value++ }, 1000)
   } catch {
-    // Error is displayed via videoStore.error
+    // The message is displayed via videoStore.error (precise for the staff)
   } finally {
     joiningMeeting.value = false
   }
@@ -571,58 +621,80 @@ const handleLeaveMeeting = async () => {
   if (durationInterval.value) { clearInterval(durationInterval.value); durationInterval.value = null }
   sessionDuration.value = 0
   // Reload session data
-  if (session.value) session.value = await getLiveSessionById(session.value.id)
+  if (session.value) {
+    try { session.value = await getLiveSessionById(session.value.id) } catch { /* keep the current data */ }
+  }
 }
 
-// End meeting for all (host only)
+// End meeting for all (host / admin)
 const handleEndMeeting = async () => {
-  if (!session.value || !confirm('Terminer la session pour tous les participants ?')) return
+  if (!session.value) return
+  const ok = await confirmAction({
+    title: 'Terminer la session pour tous ?',
+    text: 'Les participants seront déconnectés de la visioconférence.',
+    confirmText: 'Terminer',
+    danger: true,
+  })
+  if (!ok) return
   try {
     await updateLiveSessionStatus(session.value.id, 'ended')
     await handleLeaveMeeting()
-    session.value = await getLiveSessionById(session.value!.id)
-  } catch (err: any) {
-    alert(err?.response?.data?.detail || 'Erreur')
+    afterSessionLoaded()
+  } catch (err) {
+    notifyError(getApiErrorMessage(err, 'La session n’a pas pu être terminée.'))
   }
 }
 
 // Session form helpers
 const setInstantMeet = () => {
   sessionForm.value.isInstant = true
+  dateError.value = ''
   if (!sessionForm.value.title.trim()) {
-    sessionForm.value.title = `Meet ${new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
+    sessionForm.value.title = `Session du ${new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
   }
+}
+
+const focusDateField = async () => {
+  await nextTick()
+  const el = document.getElementById('session-date')
+  el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  el?.focus()
 }
 
 const createSession = async () => {
   if (!sessionForm.value.title.trim()) return
   if (!sessionForm.value.course_id) {
-    alert('Choisissez le cours concerné par cette session.')
+    notifyError('Choisissez le cours concerné par cette session.')
+    return
+  }
+  dateError.value = ''
+  if (!sessionForm.value.isInstant && isPastLocalDateTime(sessionForm.value.date, sessionForm.value.time)) {
+    dateError.value = PAST_DATE_MESSAGE
+    await focusDateField()
     return
   }
   formLoading.value = true
   try {
-    let scheduled_for: string
-    if (sessionForm.value.isInstant) {
-      scheduled_for = new Date().toISOString()
-    } else {
-      scheduled_for = `${sessionForm.value.date}T${sessionForm.value.time}:00`
-    }
-    const payload: any = {
+    const scheduled_for = sessionForm.value.isInstant
+      ? new Date().toISOString()
+      : localDateTimeToIso(sessionForm.value.date, sessionForm.value.time)
+    const payload: LiveSessionCreatePayload = {
+      course_id: sessionForm.value.course_id,
       title: sessionForm.value.title,
       description: sessionForm.value.description || undefined,
       scheduled_for,
       duration_minutes: sessionForm.value.duration_minutes || undefined,
     }
-    if (sessionForm.value.course_id) payload.course_id = sessionForm.value.course_id
     const created = await apiCreate(payload)
 
     if (sessionForm.value.isInstant && created.id) {
-      try { await updateLiveSessionStatus(created.id, 'live') } catch { /* user can start manually */ }
+      try { await updateLiveSessionStatus(created.id, 'live') } catch { /* the host can start it manually */ }
     }
+    notifySuccess(sessionForm.value.isInstant ? 'Session créée.' : 'Session programmée : les étudiants inscrits sont prévenus.')
     router.push(`/live-session/${created.id}`)
-  } catch (err: any) {
-    alert(err?.response?.data?.detail || 'Erreur lors de la création')
+  } catch (err) {
+    dateError.value = dateErrorOf(err)
+    notifyError(getApiErrorMessage(err, 'La session n’a pas pu être créée.'))
   } finally {
     formLoading.value = false
   }
@@ -630,34 +702,48 @@ const createSession = async () => {
 
 const startEditing = () => {
   if (!session.value) return
-  const d = new Date(session.value.scheduled_for)
+  const local = isoToLocalDateTime(session.value.scheduled_for)
   sessionForm.value = {
     course_id: session.value.course_id ?? null,
     title: session.value.title,
     description: session.value.description || '',
-    date: d.toISOString().split('T')[0],
-    time: d.toTimeString().slice(0, 5),
+    date: local.date,
+    time: local.time,
     duration_minutes: session.value.duration_minutes || 60,
     isInstant: false,
   }
+  dateError.value = ''
   isEditing.value = true
 }
 
 const saveSession = async () => {
   if (!session.value) return
+  dateError.value = ''
+  const original = isoToLocalDateTime(session.value.scheduled_for)
+  const dateChanged = original.date !== sessionForm.value.date || original.time !== sessionForm.value.time
+  if (dateChanged && session.value.status === 'scheduled'
+      && isPastLocalDateTime(sessionForm.value.date, sessionForm.value.time)) {
+    dateError.value = PAST_DATE_MESSAGE
+    await focusDateField()
+    return
+  }
   formLoading.value = true
   try {
-    const scheduled_for = `${sessionForm.value.date}T${sessionForm.value.time}:00`
     const updated = await apiUpdate(session.value.id, {
       title: sessionForm.value.title,
       description: sessionForm.value.description || undefined,
-      scheduled_for,
+      // Unchanged: send the exact stored date back (no rounding of the seconds).
+      scheduled_for: dateChanged
+        ? localDateTimeToIso(sessionForm.value.date, sessionForm.value.time)
+        : session.value.scheduled_for,
       duration_minutes: sessionForm.value.duration_minutes || undefined,
     })
     session.value = updated
     isEditing.value = false
-  } catch (err: any) {
-    alert(err?.response?.data?.detail || 'Erreur lors de la modification')
+    notifySuccess('Session mise à jour.')
+  } catch (err) {
+    dateError.value = dateErrorOf(err)
+    notifyError(getApiErrorMessage(err, 'La session n’a pas pu être modifiée.'))
   } finally {
     formLoading.value = false
   }
@@ -665,65 +751,96 @@ const saveSession = async () => {
 
 const changeStatus = async (newStatus: string) => {
   if (!session.value) return
-  if (newStatus === 'ended' && !confirm('Terminer la session ?')) return
+  if (newStatus === 'ended') {
+    const ok = await confirmAction({
+      title: 'Terminer la session ?',
+      text: 'Elle ne pourra plus être rejointe ; vous pourrez la reprogrammer.',
+      confirmText: 'Terminer',
+      danger: true,
+    })
+    if (!ok) return
+  }
   actionLoading.value = true
   try {
     const updated = await updateLiveSessionStatus(session.value.id, newStatus)
     session.value = updated
-  } catch (err: any) {
-    alert(err?.response?.data?.detail || 'Erreur')
+    if (newStatus === 'ended') videoStore.disposeLocalTracks()
+    afterSessionLoaded()
+  } catch (err) {
+    notifyError(getApiErrorMessage(err, 'Le statut de la session n’a pas pu être modifié.'))
   } finally {
     actionLoading.value = false
   }
 }
 
 const deleteCurrentSession = async () => {
-  if (!session.value || !confirm('Supprimer cette session définitivement ?')) return
+  if (!session.value) return
+  const ok = await confirmAction({
+    title: 'Supprimer cette session ?',
+    text: 'Elle sera supprimée définitivement, avec ses données de présence.',
+    confirmText: 'Supprimer',
+    danger: true,
+  })
+  if (!ok) return
   try {
     await apiDelete(session.value.id)
+    notifySuccess('Session supprimée.')
     router.push('/live-sessions')
-  } catch (err: any) {
-    alert(err?.response?.data?.detail || 'Erreur lors de la suppression')
+  } catch (err) {
+    notifyError(getApiErrorMessage(err, 'La session n’a pas pu être supprimée.'))
   }
 }
 
-const copySessionLink = () => {
-  if (!session.value) return
-  const link = `${window.location.origin}/live-session/${session.value.id}`
-  navigator.clipboard.writeText(link).then(() => {
-    toastMessage.value = 'Lien copié !'
-    setTimeout(() => { toastMessage.value = '' }, 2000)
-  })
-}
+// The link shared with the participants opens the students' page, where they
+// join the session (this management page is reserved to the trainers).
+const studentLink = (sessionId: number) => `${window.location.origin}/my-live-sessions?session=${sessionId}`
 
-const handleReschedule = () => {
+const copySessionLink = async () => {
   if (!session.value) return
-  const def = getDefaultDateTime()
-  rescheduleForm.value = { date: def.date, time: def.time, duration_minutes: session.value.duration_minutes || null }
-  showRescheduleModal.value = true
+  try {
+    await navigator.clipboard.writeText(studentLink(session.value.id))
+    showToast('Lien copié : à partager avec les étudiants inscrits au cours.')
+  } catch {
+    notifyError('Le lien n’a pas pu être copié. Copiez-le depuis la barre d’adresse de l’espace étudiant.')
+  }
 }
 
 // Reschedule modal state
 const showRescheduleModal = ref(false)
 const rescheduleLoading = ref(false)
+const rescheduleError = ref('')
 const rescheduleForm = ref<{ date: string; time: string; duration_minutes: number | null }>({ date: '', time: '', duration_minutes: null })
+
+const handleReschedule = () => {
+  if (!session.value) return
+  const def = defaultLocalDateTime(60)
+  rescheduleForm.value = { date: def.date, time: def.time, duration_minutes: session.value.duration_minutes || null }
+  rescheduleError.value = ''
+  showRescheduleModal.value = true
+}
 
 const closeRescheduleModal = () => { showRescheduleModal.value = false }
 
 const confirmReschedule = async () => {
   if (!session.value || !rescheduleForm.value.date || !rescheduleForm.value.time) return
+  rescheduleError.value = ''
+  if (isPastLocalDateTime(rescheduleForm.value.date, rescheduleForm.value.time)) {
+    rescheduleError.value = PAST_DATE_MESSAGE
+    return
+  }
   rescheduleLoading.value = true
   try {
-    const scheduled_for = `${rescheduleForm.value.date}T${rescheduleForm.value.time}:00`
-    const payload: any = { scheduled_for }
+    const payload: LiveSessionReschedulePayload = {
+      scheduled_for: localDateTimeToIso(rescheduleForm.value.date, rescheduleForm.value.time),
+    }
     if (rescheduleForm.value.duration_minutes) payload.duration_minutes = rescheduleForm.value.duration_minutes
-    const updated = await rescheduleLiveSession(session.value.id, payload)
-    session.value = updated
-    toastMessage.value = 'Session reprogrammée !'
-    setTimeout(() => { toastMessage.value = '' }, 2000)
+    // The API creates a new session: open it.
+    const created = await rescheduleLiveSession(session.value.id, payload)
     closeRescheduleModal()
-  } catch (err: any) {
-    alert(err?.response?.data?.detail || 'Erreur lors de la reprogrammation')
+    notifySuccess('Session reprogrammée : les étudiants inscrits sont prévenus.')
+    router.push(`/live-session/${created.id}`)
+  } catch (err) {
+    rescheduleError.value = dateErrorOf(err) || getApiErrorMessage(err, 'La session n’a pas pu être reprogrammée.')
   } finally {
     rescheduleLoading.value = false
   }
@@ -732,6 +849,7 @@ const confirmReschedule = async () => {
 onMounted(loadData)
 
 onUnmounted(async () => {
+  unmounted = true
   if (inMeeting.value) await videoStore.leaveMeeting()
   else videoStore.disposeLocalTracks()
   if (durationInterval.value) clearInterval(durationInterval.value)
@@ -880,8 +998,10 @@ onUnmounted(async () => {
   width: 100%; padding: 0.55rem 0.9rem; border: 1px solid #e7edf5; border-radius: 8px;
   font-size: 0.875rem; color: #1a2332; background: #fafbfd;
   &:focus { outline: none; border-color: #2453a7; box-shadow: 0 0 0 3px rgba(36,83,167,0.08); }
+  &.is-invalid { border-color: #dc3545; background: #fff8f8; }
 }
 .form-select-custom { appearance: auto; }
+.field-error-text { color: #b42318; font-size: 0.82rem; font-weight: 500; margin-top: 0.25rem; }
 
 .detail-card, .action-card { background: #fff; border: 1px solid #e7edf5; border-radius: 12px; overflow: hidden; }
 .detail-card-header, .action-card-header {

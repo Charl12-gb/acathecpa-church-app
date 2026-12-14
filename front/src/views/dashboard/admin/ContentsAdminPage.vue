@@ -35,21 +35,28 @@
     <p v-else-if="!contents.length" class="text-muted">Aucun contenu ne correspond.</p>
 
     <div v-else class="table-responsive card border-0 shadow-sm">
-      <table class="table align-middle mb-0">
+      <table class="table align-middle mb-0 contents-table">
         <thead class="table-light">
-          <tr><th>Contenu</th><th>Auteur</th><th>Statut</th><th>Mis à jour</th><th class="text-end">Actions</th></tr>
+          <tr>
+            <th scope="col">Contenu</th>
+            <th scope="col">Auteur</th>
+            <th scope="col">Statut</th>
+            <th scope="col" class="d-none d-xl-table-cell">Mis à jour</th>
+            <th scope="col" class="text-end">Actions</th>
+          </tr>
         </thead>
         <tbody>
           <tr v-for="c in contents" :key="c.id">
-            <td>
-              <div class="fw-semibold">{{ c.title }}</div>
+            <td class="content-cell">
+              <div class="fw-semibold text-break">{{ c.title }}</div>
               <small class="text-muted">
                 {{ c.type === 'podcast' ? 'Podcast' : 'Article' }} · {{ FORMATS[c.format ?? 'text'] || c.format }}
                 <span v-if="c.is_premium" class="badge bg-warning text-dark ms-1">Premium {{ c.price }} XOF</span>
               </small>
+              <small class="d-block d-xl-none text-muted">Mis à jour le {{ formatDate(c.updated_at) }}</small>
             </td>
-            <td class="small">{{ c.author_name || c.author?.name || '—' }}</td>
-            <td style="min-width: 150px">
+            <td class="small author-cell">{{ c.author_name || c.author?.name || '—' }}</td>
+            <td class="status-cell">
               <label :for="`status-${c.id}`" class="visually-hidden">Statut de {{ c.title }}</label>
               <select :id="`status-${c.id}`" class="form-select form-select-sm" :value="c.status"
                 :disabled="busyId === c.id" @change="changeStatus(c, ($event.target as HTMLSelectElement).value)">
@@ -57,11 +64,13 @@
                 <option value="published">Publié</option>
               </select>
             </td>
-            <td class="small text-nowrap">{{ formatDate(c.updated_at) }}</td>
-            <td class="text-end text-nowrap">
-              <RouterLink v-if="c.status === 'published'" :to="publicLink(c)" class="btn btn-sm btn-link" title="Voir sur le site">Voir</RouterLink>
-              <RouterLink :to="`/content/editor/${c.id}?back=manage`" class="btn btn-sm btn-outline-primary">Modifier</RouterLink>
-              <button type="button" class="btn btn-sm btn-outline-danger ms-1" @click="askDelete(c)">Supprimer</button>
+            <td class="small text-nowrap d-none d-xl-table-cell">{{ formatDate(c.updated_at) }}</td>
+            <td class="text-end actions-cell">
+              <div class="d-flex flex-wrap justify-content-end gap-1">
+                <RouterLink v-if="c.status === 'published'" :to="publicLink(c)" class="btn btn-sm btn-link" title="Voir sur le site">Voir</RouterLink>
+                <RouterLink :to="`/content/editor/${c.id}?back=manage`" class="btn btn-sm btn-outline-primary">Modifier</RouterLink>
+                <button type="button" class="btn btn-sm btn-outline-danger" @click="askDelete(c)">Supprimer</button>
+              </div>
             </td>
           </tr>
         </tbody>
@@ -85,6 +94,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { getAllContentsForAdmin, updateContentStatus, deleteContent, type AdminContentRow } from '../../../services/api/content';
+import { getApiErrorMessage } from '../../../services/api/errors';
+import { notifySuccess } from '../../../services/ui/feedback';
 
 const FORMATS: Record<string, string> = { text: 'texte', audio: 'audio', video: 'vidéo', pdf: 'PDF' };
 
@@ -99,7 +110,7 @@ const toDelete = ref<AdminContentRow | null>(null);
 
 const formatDate = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { dateStyle: 'medium' });
 const publicLink = (c: AdminContentRow) => (c.type === 'podcast' ? `/podcasts/${c.id}` : `/articles/${c.id}`);
-const apiError = (err: any, fallback: string) => err.response?.data?.detail || fallback;
+const apiError = (err: unknown, fallback: string) => getApiErrorMessage(err, fallback);
 
 const load = async () => {
   loading.value = true;
@@ -118,6 +129,7 @@ const changeStatus = async (c: AdminContentRow, next: string) => {
     const updated = await updateContentStatus(c.id, next as AdminContentRow['status']);
     c.status = updated.status;
     c.updated_at = updated.updated_at;
+    notifySuccess(updated.status === 'published' ? 'Contenu publié.' : 'Contenu repassé en brouillon.');
   } catch (err: any) {
     error.value = apiError(err, 'Le statut n\'a pas pu être modifié.');
   } finally {
@@ -135,6 +147,7 @@ const confirmDelete = async () => {
     await deleteContent(target.id);
     contents.value = contents.value.filter(c => c.id !== target.id);
     toDelete.value = null;
+    notifySuccess('Contenu supprimé.');
   } catch (err: any) {
     error.value = apiError(err, 'Le contenu n\'a pas pu être supprimé.');
   } finally {
@@ -146,6 +159,24 @@ onMounted(load);
 </script>
 
 <style scoped>
+.contents-table th { white-space: nowrap; }
+.content-cell { min-width: 200px; }
+.status-cell { min-width: 130px; }
+.author-cell { min-width: 100px; }
+.actions-cell { min-width: 110px; }
+/* The global .btn style is too large for a table: compact buttons here. */
+.actions-cell .btn {
+  padding: 0.25rem 0.6rem;
+  font-size: 0.8rem;
+  border-radius: 6px;
+  box-shadow: none;
+  transform: none;
+}
+.actions-cell .btn-outline-primary { background: #fff; color: #2453a7; border: 1px solid #c7d7f2; }
+.actions-cell .btn-outline-primary:hover { background: #eef4ff; color: #2453a7; }
+.actions-cell .btn-outline-danger { background: #fff; color: #dc2626; border: 1px solid #fecaca; }
+.actions-cell .btn-outline-danger:hover { background: #fef2f2; color: #dc2626; }
+.actions-cell .btn-link { background: transparent; color: #2453a7; }
 .del-backdrop {
   position: fixed;
   inset: 0;

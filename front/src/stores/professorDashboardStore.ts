@@ -16,6 +16,9 @@ import {
   fetchProfessorStudentDistribution,
   fetchProfessorRecentActivities,
 } from '../services/api/professorDashboardService';
+import { getApiErrorMessage } from '../services/api/errors';
+
+const DASHBOARD_ERROR = 'Certaines données du tableau de bord n’ont pas pu être chargées. Réessayez dans un instant.';
 
 /**
  * Interface for the Professor Dashboard store's state.
@@ -52,7 +55,7 @@ export const useProfessorDashboardStore = defineStore('professorDashboard', {
       try {
         this.stats = await fetchProfessorDashboardStats();
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'An unknown error occurred while fetching professor dashboard stats.';
+        const message = getApiErrorMessage(err, DASHBOARD_ERROR);
         this.error = message; // Set global error or a specific error property like this.statsError
         console.error('Error loading professor dashboard stats:', err);
       } finally {
@@ -76,7 +79,7 @@ export const useProfessorDashboardStore = defineStore('professorDashboard', {
       try {
         this.publishedCourses = await fetchProfessorPublishedCourses();
       } catch (err) {
-        this.error = err instanceof Error ? err.message : 'An unknown error occurred while fetching published courses.';
+        this.error = getApiErrorMessage(err, DASHBOARD_ERROR);
         console.error('Error loading professor published courses:', err);
       } finally {
         this.isLoading = false;
@@ -92,7 +95,7 @@ export const useProfessorDashboardStore = defineStore('professorDashboard', {
       try {
         this.studentEngagement = await fetchProfessorStudentEngagement();
       } catch (err) {
-        this.error = err instanceof Error ? err.message : 'An unknown error occurred while fetching student engagement data.';
+        this.error = getApiErrorMessage(err, DASHBOARD_ERROR);
         console.error('Error loading professor student engagement:', err);
       } finally {
         this.isLoading = false;
@@ -108,7 +111,7 @@ export const useProfessorDashboardStore = defineStore('professorDashboard', {
       try {
         this.studentDistribution = await fetchProfessorStudentDistribution();
       } catch (err) {
-        this.error = err instanceof Error ? err.message : 'An unknown error occurred while fetching student distribution data.';
+        this.error = getApiErrorMessage(err, DASHBOARD_ERROR);
         console.error('Error loading professor student distribution:', err);
       } finally {
         this.isLoading = false;
@@ -124,7 +127,7 @@ export const useProfessorDashboardStore = defineStore('professorDashboard', {
       try {
         this.recentActivities = await fetchProfessorRecentActivities();
       } catch (err) {
-        this.error = err instanceof Error ? err.message : 'An unknown error occurred while fetching recent professor activities.';
+        this.error = getApiErrorMessage(err, DASHBOARD_ERROR);
         console.error('Error loading professor recent activities:', err);
       } finally {
         this.isLoading = false;

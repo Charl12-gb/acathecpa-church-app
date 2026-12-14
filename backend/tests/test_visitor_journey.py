@@ -151,7 +151,8 @@ def _token_from(body, marker):
 
 def test_sign_up_sends_a_confirmation_link_and_login_works_meanwhile(roles):
     resp = APIClient().post(f"{API}/auth/register", {"email": "awa@acathecpa.test", "name": "Awa",
-                                                     "password": "Password123!"}, format="json")
+                                                     "country": "Bénin", "password": "Password123!"},
+                            format="json")
     assert resp.status_code == 201 and resp.data["email_verified"] is False
     assert _login("awa@acathecpa.test", "Password123!").status_code == 200
 

@@ -32,6 +32,12 @@ class User(AbstractBaseUser, PermissionsMixin):
     is_visible = models.BooleanField(default=True)
     # Confirmed through the link sent at sign-up (or a password reset link).
     email_verified = models.BooleanField(default=False)
+    # Email preferences (profile > Notifications). Account emails (confirmation,
+    # password, invitation) are always sent.
+    # Live session scheduled / moved in one of the user's courses.
+    notify_live_sessions = models.BooleanField(default=True)
+    # News of the academy (new courses, events): opt-in.
+    notify_newsletter = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

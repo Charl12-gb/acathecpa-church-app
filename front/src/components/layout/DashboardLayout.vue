@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref, computed, provide } from 'vue'
+import { ref, computed, provide, onBeforeUnmount } from 'vue'
 import { RouterView, RouterLink, useRoute } from 'vue-router'
 // @ts-ignore Vetur false positive on Vue SFC default export
 import DashboardSidebar from './DashboardSidebar.vue'
 import { useAuthStore } from '../../stores/auth'
 import { resendVerification } from '../../services/api/auth'
+import { getApiErrorMessage } from '../../services/api/errors'
 import Swal from 'sweetalert2'
 
 const authStore = useAuthStore()
@@ -12,16 +13,29 @@ const authStore = useAuthStore()
 // Email confirmation reminder (login is allowed meanwhile).
 const resending = ref(false)
 const resendMessage = ref('')
+// Un renvoi par minute au plus (le serveur applique aussi cette limite).
+const resendCooldown = ref(0)
+let cooldownTimer: ReturnType<typeof setInterval> | undefined
+const startCooldown = (seconds = 60) => {
+  resendCooldown.value = seconds
+  clearInterval(cooldownTimer)
+  cooldownTimer = setInterval(() => {
+    resendCooldown.value -= 1
+    if (resendCooldown.value <= 0) clearInterval(cooldownTimer)
+  }, 1000)
+}
 const resend = async () => {
   resending.value = true
   try {
     resendMessage.value = (await resendVerification()).message
-  } catch {
-    resendMessage.value = "L'envoi a échoué, réessayez dans un instant."
+    startCooldown()
+  } catch (error) {
+    resendMessage.value = getApiErrorMessage(error, "L'envoi a échoué, réessayez dans un instant.")
   } finally {
     resending.value = false
   }
 }
+onBeforeUnmount(() => clearInterval(cooldownTimer))
 const currentUser = computed(() => authStore.user)
 const route = useRoute()
 
@@ -45,115 +59,89 @@ const handleLogout = async () => {
   }
 }
 
-const pageTitle = computed(() => {
-  const name = route.name as string
-  const titles: Record<string, string> = {
-    dashboard: 'Tableau de bord',
-    profile: 'Mon profil',
-    'my-content': 'Mes contenus',
-    'content-editor': 'Éditeur de contenu',
-    'student-courses': 'Mes cours',
-    'course-detail': 'Détail du cours',
-    certificates: 'Certificats',
-    'browse-courses': 'Explorer les cours',
-    'lesson-viewer': 'Leçon',
-    'professor-courses': 'Gérer les cours',
-    'course-editor': 'Éditeur de cours',
-    'live-sessions': 'Sessions en direct',
-    'live-session': 'Session en direct',
-    'manage-professors': 'Gérer les professeurs',
-    'professor-form': 'Formulaire professeur',
-    'professor-detail': 'Détail professeur',
-    'manage-users': 'Gérer les utilisateurs',
-    'user-form': 'Formulaire utilisateur',
-  }
-  return titles[name] || 'Espace privé'
-})
-
 interface Breadcrumb {
   label: string
   to?: string
 }
 
-const breadcrumbs = computed<Breadcrumb[]>(() => {
-  const name = route.name as string
-  const crumbs: Breadcrumb[] = [{ label: 'Dashboard', to: '/dashboard' }]
+interface PageInfo {
+  title: string
+  section?: Breadcrumb
+}
 
-  // Route hierarchy mapping: route name → parent section + current label
-  const hierarchy: Record<string, { section?: Breadcrumb; label: string }> = {
-    dashboard: { label: 'Tableau de bord' },
-    profile: { label: 'Mon profil' },
-    'my-content': { label: 'Mes contenus' },
+// Titre et rubrique de chaque page privée (fil d'Ariane : Tableau de bord > rubrique > page).
+const pages = computed<Record<string, PageInfo>>(() => {
+  const editing = !!route.params.id
+  return {
+    dashboard: { title: 'Tableau de bord' },
+    profile: { title: 'Mon profil' },
+    'my-content': { title: 'Mes contenus' },
     'content-editor': {
+      title: editing ? 'Modifier le contenu' : 'Nouveau contenu',
       section: { label: 'Mes contenus', to: '/my-content' },
-      label: route.params.id ? 'Modifier' : 'Nouveau contenu',
     },
-    'student-courses': {
-      section: { label: 'Étudiant' },
-      label: 'Mes cours',
-    },
-    'course-detail': {
+    'student-courses': { title: 'Mes cours', section: { label: 'Étudiant' } },
+    'course-detail': { title: 'Détail du cours', section: { label: 'Cours', to: '/browse-courses' } },
+    certificates: { title: 'Certificats', section: { label: 'Étudiant' } },
+    'browse-courses': { title: 'Explorer les cours', section: { label: 'Étudiant' } },
+    'lesson-viewer': { title: 'Leçon', section: { label: 'Mes cours', to: '/my-courses' } },
+    'section-viewer': {
+      title: route.params.part === 'quiz' ? 'Quiz' : 'Leçon',
       section: { label: 'Mes cours', to: '/my-courses' },
-      label: 'Détail du cours',
     },
-    certificates: {
-      section: { label: 'Étudiant' },
-      label: 'Certificats',
-    },
-    'browse-courses': {
-      section: { label: 'Étudiant' },
-      label: 'Explorer les cours',
-    },
-    'lesson-viewer': {
-      section: { label: 'Mes cours', to: '/my-courses' },
-      label: 'Leçon',
-    },
-    'professor-courses': {
-      section: { label: 'Professeur' },
-      label: 'Gérer les cours',
+    'student-live-sessions': { title: 'Sessions en direct', section: { label: 'Étudiant' } },
+    'professor-courses': { title: 'Gérer les cours', section: { label: 'Professeur' } },
+    'course-students': {
+      title: 'Étudiants du cours',
+      section: { label: 'Gérer les cours', to: '/manage-courses' },
     },
     'course-editor': {
+      title: editing ? 'Modifier le cours' : 'Nouveau cours',
       section: { label: 'Gérer les cours', to: '/manage-courses' },
-      label: route.params.id ? 'Modifier le cours' : 'Nouveau cours',
     },
-    'live-sessions': {
-      section: { label: 'Professeur' },
-      label: 'Sessions en direct',
-    },
+    'live-sessions': { title: 'Sessions en direct', section: { label: 'Professeur' } },
     'live-session': {
+      title: editing ? 'Session en direct' : 'Nouvelle session',
       section: { label: 'Sessions en direct', to: '/live-sessions' },
-      label: route.params.id ? 'Modifier la session' : 'Nouvelle session',
     },
-    'manage-professors': {
-      section: { label: 'Administration' },
-      label: 'Professeurs',
-    },
+    'admin-courses': { title: 'Tous les cours', section: { label: 'Administration' } },
+    'manage-professors': { title: 'Professeurs', section: { label: 'Administration' } },
     'professor-form': {
+      title: editing ? 'Modifier le professeur' : 'Nouveau professeur',
       section: { label: 'Professeurs', to: '/manage-professors' },
-      label: route.params.id ? 'Modifier' : 'Nouveau professeur',
     },
     'professor-detail': {
+      title: 'Détail du professeur',
       section: { label: 'Professeurs', to: '/manage-professors' },
-      label: 'Détail professeur',
     },
-    'manage-users': {
-      section: { label: 'Administration' },
-      label: 'Utilisateurs',
-    },
+    'manage-users': { title: 'Utilisateurs', section: { label: 'Administration' } },
     'user-form': {
+      title: editing ? 'Modifier l’utilisateur' : 'Nouvel utilisateur',
       section: { label: 'Utilisateurs', to: '/manage-users' },
-      label: route.params.id ? 'Modifier' : 'Nouvel utilisateur',
     },
+    'manage-team': { title: 'Notre équipe', section: { label: 'Administration' } },
+    'team-form': {
+      title: editing ? 'Modifier le membre' : 'Nouveau membre',
+      section: { label: 'Notre équipe', to: '/manage-team' },
+    },
+    'manage-contents': { title: 'Contenus', section: { label: 'Administration' } },
+    'manage-categories': { title: 'Catégories', section: { label: 'Administration' } },
+    'roles-permissions': { title: 'Rôles et permissions', section: { label: 'Administration' } },
+    'audit-log': { title: 'Journal d’audit', section: { label: 'Administration' } },
   }
+})
 
-  const entry = hierarchy[name]
-  if (entry) {
-    if (entry.section) {
-      crumbs.push(entry.section)
-    }
-    crumbs.push({ label: entry.label })
+const currentPage = computed<PageInfo | undefined>(() => pages.value[route.name as string])
+
+const pageTitle = computed(() => currentPage.value?.title ?? 'Espace privé')
+
+const breadcrumbs = computed<Breadcrumb[]>(() => {
+  const crumbs: Breadcrumb[] = [{ label: 'Tableau de bord', to: '/dashboard' }]
+  const page = currentPage.value
+  if (page && route.name !== 'dashboard') {
+    if (page.section) crumbs.push(page.section)
+    crumbs.push({ label: page.title })
   }
-
   return crumbs
 })
 </script>
@@ -234,19 +222,19 @@ export default {
       </nav>
 
       <!-- Page Content -->
-      <div class="dashboard-content">
+      <main class="dashboard-content">
         <div v-if="authStore.user && authStore.user.email_verified === false" class="verify-banner" role="status">
           <i class="bi bi-envelope-exclamation"></i>
-          <span>
-            Confirmez votre adresse email : un lien a été envoyé à <strong>{{ authStore.user.email }}</strong>.
-            <template v-if="resendMessage"> {{ resendMessage }}</template>
+          <span v-if="resendMessage">{{ resendMessage }}</span>
+          <span v-else>
+            Confirmez votre adresse email<span class="d-none d-md-inline"> : un lien a été envoyé à <strong>{{ authStore.user.email }}</strong></span>.
           </span>
-          <button type="button" class="btn btn-sm btn-outline-dark" :disabled="resending" @click="resend">
-            Renvoyer le lien
+          <button type="button" class="btn btn-sm btn-outline-dark" :disabled="resending || resendCooldown > 0" @click="resend">
+            {{ resendCooldown > 0 ? `Renvoyer (${resendCooldown} s)` : 'Renvoyer le lien' }}
           </button>
         </div>
         <RouterView />
-      </div>
+      </main>
     </div>
   </div>
 </template>
@@ -264,7 +252,16 @@ export default {
   border: 1px solid #f5d48a;
   color: #5c3c00;
 }
-.verify-banner span { flex: 1; min-width: 220px; }
+.verify-banner > span { flex: 1; min-width: 180px; }
+@media (max-width: 575.98px) {
+  .verify-banner {
+    gap: 6px;
+    margin-bottom: 10px;
+    padding: 6px 10px;
+    font-size: 0.8rem;
+  }
+  .verify-banner .btn { padding: 2px 8px; font-size: 0.75rem; }
+}
 
 $sidebar-width: 250px;
 

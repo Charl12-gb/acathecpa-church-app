@@ -20,6 +20,7 @@ Mirrors the FastAPI endpoints, mounted at:
 """
 from __future__ import annotations
 
+from django.http import HttpResponse
 from rest_framework import status
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -31,6 +32,7 @@ from apps.courses.serializers import CourseListSerializer
 from apps.permissions.permissions import HasPermission
 
 from . import services
+from .certificate_pdf import render_certificate_pdf
 from .serializers import (
     CertificateDisplaySerializer,
     CertificateSerializer,
@@ -62,7 +64,7 @@ class EnrollView(APIView):
         result = services.enroll_student_in_course(course_id, request.user.id)
         if isinstance(result, str):
             mapping = {
-                "NotFound": (status.HTTP_404_NOT_FOUND, "Course or user not found."),
+                "NotFound": (status.HTTP_404_NOT_FOUND, "Cours ou utilisateur introuvable."),
                 "CourseNotPublished": (
                     status.HTTP_400_BAD_REQUEST,
                     "Course is not published.",
@@ -83,7 +85,7 @@ class EnrollView(APIView):
 
         return Response(
             {
-                "detail": "Enrolled successfully.",
+                "detail": "Inscription réussie.",
                 "user_id": result.user_id,
                 "course_id": result.course_id,
                 "enrolled_at": result.enrolled_at,
@@ -99,10 +101,10 @@ class UnenrollView(APIView):
         result = services.unenroll_student_from_course(course_id, request.user.id)
         if result == "NotEnrolled":
             return Response(
-                {"detail": "Not enrolled in this course."},
+                {"detail": "Vous n'êtes pas inscrit à ce cours."},
                 status=status.HTTP_404_NOT_FOUND,
             )
-        return Response({"detail": "Unenrolled successfully."})
+        return Response({"detail": "Désinscription effectuée."})
 
 
 class MyEnrolledCoursesView(APIView):
@@ -128,7 +130,7 @@ class MyCourseProgressView(APIView):
         enrollment = services.get_enrollment(request.user.id, course_id)
         if not enrollment:
             return Response(
-                {"detail": "Not enrolled in this course."},
+                {"detail": "Vous n'êtes pas inscrit à ce cours."},
                 status=status.HTTP_404_NOT_FOUND,
             )
         # Refresh derived fields
@@ -149,7 +151,7 @@ class MarkLessonCompletedView(APIView):
         )
         if not enrollment:
             return Response(
-                {"detail": "Enrollment not found."},
+                {"detail": "Inscription introuvable."},
                 status=status.HTTP_404_NOT_FOUND,
             )
         if enrollment == "LessonNotInCourse":
@@ -169,7 +171,7 @@ class MarkSectionCompletedView(APIView):
         )
         if not enrollment:
             return Response(
-                {"detail": "Enrollment not found."},
+                {"detail": "Inscription introuvable."},
                 status=status.HTTP_404_NOT_FOUND,
             )
         if enrollment == "SectionNotInCourse":
@@ -210,6 +212,26 @@ class SubmitTestAttemptView(APIView):
         return Response(EnrollmentProgressSerializer(result).data)
 
 
+class TestCorrectionView(APIView):
+    """Bonnes réponses d'un quiz, une fois réussi ou toutes les tentatives utilisées."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, course_id: int, test_id: int):
+        result = services.get_test_correction(request.user.id, course_id, test_id)
+        if isinstance(result, str):
+            code, msg = {
+                "NotEnrolled": (status.HTTP_403_FORBIDDEN, "Vous n'êtes pas inscrit à ce cours."),
+                "TestNotInCourse": (status.HTTP_404_NOT_FOUND, "Ce quiz n'appartient pas à ce cours."),
+                "CorrectionLocked": (
+                    status.HTTP_403_FORBIDDEN,
+                    "La correction est disponible une fois le quiz réussi ou toutes vos tentatives utilisées.",
+                ),
+            }[result]
+            return Response({"detail": msg, "code": result}, status=code)
+        return Response(result)
+
+
 # --------------------------------------------------------------------------- #
 # Certificates
 # --------------------------------------------------------------------------- #
@@ -217,6 +239,16 @@ class CheckAndIssueCertificateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, course_id: int):
+        # A certificate carries the holder's identity: the address must be confirmed.
+        if not request.user.email_verified:
+            return Response(
+                {
+                    "detail": "Confirmez d'abord votre adresse email (lien envoyé à "
+                    "l'inscription) pour obtenir votre certificat.",
+                    "code": "EmailNotVerified",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
         result = services.check_and_issue_certificate(request.user.id, course_id)
         if isinstance(result, str):
             mapping = {
@@ -277,7 +309,7 @@ class MyCourseCertificateView(APIView):
     def get(self, request, course_id: int):
         if not Course.objects.filter(pk=course_id).exists():
             return Response(
-                {"detail": "Course not found."},
+                {"detail": "Cours introuvable."},
                 status=status.HTTP_404_NOT_FOUND,
             )
         cert = services.get_certificate_for_course_by_user(request.user.id, course_id)
@@ -307,13 +339,13 @@ class IssueUserCourseCertificateView(APIView):
     def post(self, request, course_id: int, user_id: int):
         if not Course.objects.filter(pk=course_id).exists():
             return Response(
-                {"detail": "Course not found."},
+                {"detail": "Cours introuvable."},
                 status=status.HTTP_404_NOT_FOUND,
             )
         cert = services.create_certificate(user_id=user_id, course_id=course_id)
         if not cert:
             return Response(
-                {"detail": "Could not create certificate."},
+                {"detail": "Le certificat n'a pas pu être créé."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return Response(
@@ -327,7 +359,7 @@ class UserCertificatesView(APIView):
     def get(self, request, user_id: int):
         # Either viewing own certificates, or being admin
         if request.user.id != user_id and not _is_admin(request.user):
-            raise PermissionDenied("Not authorized to view these certificates.")
+            raise PermissionDenied("Vous ne pouvez pas consulter ces certificats.")
         skip = int(request.query_params.get("skip", 0))
         limit = int(request.query_params.get("limit", 100))
         certs = services.get_certificates_for_user(user_id, skip, limit)
@@ -342,10 +374,30 @@ class CertificateDetailView(APIView):
         # Hide other people's certificates behind a 404 as well.
         if not cert or (cert.user_id != request.user.id and not _is_admin(request.user)):
             return Response(
-                {"detail": "Certificate not found."},
+                {"detail": "Certificat introuvable."},
                 status=status.HTTP_404_NOT_FOUND,
             )
         return Response(CertificateSerializer(cert).data)
+
+
+class CertificatePdfView(APIView):
+    """Le certificat en PDF (titulaire ou admin), avec lien et QR code de vérification."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, certificate_id: int):
+        cert = services.get_certificate_by_id(certificate_id)
+        if not cert or (cert.user_id != request.user.id and not _is_admin(request.user)):
+            return Response(
+                {"detail": "Certificat introuvable."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        content = render_certificate_pdf(cert)
+        response = HttpResponse(content, content_type="application/pdf")
+        filename = f"certificat-{cert.verification_code or cert.id}.pdf"
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        response["Cache-Control"] = "private, no-store"
+        return response
 
 
 class CertificateVerifyView(APIView):

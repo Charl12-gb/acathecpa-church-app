@@ -130,3 +130,20 @@ a:hover {
     padding: 40px 0;
   }
 }
+
+/* Animations légères (remplacent animate.css, qui n'est plus chargé) */
+@keyframes fade-in-up {
+  from { opacity: 0; transform: translate3d(0, 24px, 0); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes shake-x {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-6px); }
+  40%, 80% { transform: translateX(6px); }
+}
+.anim-fade-in-up { animation: fade-in-up 0.8s ease both; }
+.anim-delay-1 { animation-delay: 0.5s; }
+.anim-shake { animation: shake-x 0.5s ease both; }
+@media (prefers-reduced-motion: reduce) {
+  .anim-fade-in-up, .anim-shake { animation: none; }
+}

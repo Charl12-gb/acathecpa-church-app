@@ -38,7 +38,7 @@
             <label class="filter-label">Tag</label>
             <SearchableSelect
               v-model="filters.tag"
-              style="min-width: 150px"
+              class="filter-select"
               :options="[{ value: '', label: 'Tous' }, ...tags.map(t => ({ value: t, label: t }))]"
             />
           </div>
@@ -46,7 +46,7 @@
             <label class="filter-label">Trier par</label>
             <SearchableSelect
               v-model="filters.sort"
-              style="min-width: 150px"
+              class="filter-select"
               :searchable="false"
               :options="[
                 { value: 'recent', label: 'Plus récents' },
@@ -63,6 +63,15 @@
         <p>Chargement des articles…</p>
       </div>
 
+      <!-- ════════ ERREUR ════════ -->
+      <div v-else-if="error" class="empty-state">
+        <div class="empty-icon"><i class="bi bi-wifi-off"></i></div>
+        <h3>{{ error }}</h3>
+        <button class="btn-reset" @click="loadArticles">
+          <i class="bi bi-arrow-clockwise"></i> Réessayer
+        </button>
+      </div>
+
       <!-- ════════ ARTICLES GRID ════════ -->
       <div v-else-if="filteredArticles.length" class="articles-grid">
         <RouterLink
@@ -73,8 +82,10 @@
         >
           <div class="card-thumb">
             <img
-              :src="article.mediaUrl || 'https://placehold.co/600x340?text=Article'"
+              :src="coverOf(article)"
               :alt="article.title"
+              loading="lazy"
+              @error="onImageError"
             />
             <span
               v-if="isPremium(article)"
@@ -83,9 +94,9 @@
             >
               <i class="bi bi-star-fill"></i> Premium · {{ article.price }} XOF
             </span>
-            <span class="card-format" :class="article.format">
-              <i :class="article.format === 'video' ? 'bi bi-play-circle-fill' : 'bi bi-file-earmark-text-fill'"></i>
-              {{ article.format === 'video' ? 'Vidéo' : 'Texte' }}
+            <span v-if="article.format" class="card-format" :class="article.format">
+              <i :class="formatIcon(article.format)"></i>
+              {{ formatLabel(article.format) }}
             </span>
           </div>
           <div class="card-body">
@@ -100,8 +111,8 @@
             </div>
             <h3 class="card-title">{{ article.title }}</h3>
             <p class="card-desc">{{ article.description }}</p>
-            <div class="card-tags" v-if="article.tags?.length">
-              <span v-for="tag in article.tags.slice(0, 3)" :key="tag" class="tag">{{ tag }}</span>
+            <div class="card-tags" v-if="visibleTags(article).length">
+              <span v-for="tag in visibleTags(article).slice(0, 3)" :key="tag" class="tag">{{ tag }}</span>
             </div>
             <span class="card-link">
               Lire l'article <i class="bi bi-arrow-right"></i>
@@ -130,8 +141,29 @@ import { ref, computed, onMounted } from 'vue'
 import { useContentStore } from '../../stores/content'
 import type { Content } from '../../stores/content'
 import SearchableSelect from '../../components/ui/SearchableSelect.vue'
+import { imageOrPlaceholder, fallbackImage, formatLabel } from '../../services/ui/media'
+import { resolveMediaUrl } from '../../services/api/upload'
 
 const contentStore = useContentStore()
+const onImageError = fallbackImage('article')
+
+// Les contenus n'ont pas encore d'image de couverture : image locale par défaut.
+const coverOf = (item: Content) => {
+  const raw = item as unknown as Record<string, string | null | undefined>
+  return imageOrPlaceholder(resolveMediaUrl(raw.image_url || raw.cover_url || raw.thumbnail_url), 'article')
+}
+
+const FORMAT_ICONS: Record<string, string> = {
+  video: 'bi bi-play-circle-fill',
+  audio: 'bi bi-soundwave',
+  pdf: 'bi bi-file-earmark-pdf-fill',
+  text: 'bi bi-file-earmark-text-fill',
+}
+const formatIcon = (format?: string) => FORMAT_ICONS[format || 'text'] || FORMAT_ICONS.text
+
+// « Premium » est déjà signalé par le badge : pas de doublon dans les mots-clés.
+const isPremiumTag = (tag: string) => tag.trim().toLowerCase() === 'premium'
+const visibleTags = (item: Content) => (item.tags || []).filter(tag => tag && !isPremiumTag(tag))
 
 const articles = ref<Content[]>([])
 const loading = ref(false)
@@ -147,7 +179,11 @@ const filters = ref({
   sort: 'recent'
 })
 
-const tags = ['Development', 'Business', 'Marketing', 'Design', 'Technology']
+// Mots-clés réellement utilisés par les articles publiés.
+const tags = computed(() =>
+  [...new Set(articles.value.flatMap(visibleTags).map(tag => tag.trim()))]
+    .sort((a, b) => a.localeCompare(b, 'fr'))
+)
 
 const loadArticles = async () => {
   loading.value = true
@@ -156,7 +192,7 @@ const loadArticles = async () => {
     const data = await contentStore.getContents('article')
     articles.value = data
   } catch (err: any) {
-    error.value = err.message
+    error.value = typeof err === 'string' ? err : 'Les articles n’ont pas pu être chargés.'
   } finally {
     loading.value = false
   }
@@ -168,11 +204,11 @@ const filteredArticles = computed(() => {
     const search = filters.value.search.toLowerCase()
     filtered = filtered.filter(a =>
       a.title.toLowerCase().includes(search) ||
-      a.description.toLowerCase().includes(search)
+      (a.description || '').toLowerCase().includes(search)
     )
   }
   if (filters.value.tag) {
-    filtered = filtered.filter(a => a.tags.includes(filters.value.tag))
+    filtered = filtered.filter(a => (a.tags || []).some(tag => tag.trim() === filters.value.tag))
   }
   if (filters.value.sort === 'popular') {
     filtered.sort((a, b) => b.id - a.id)
@@ -328,12 +364,15 @@ $shadow-lg:  0 8px 40px rgba(0,0,0,.10);
 }
 .toolbar-right {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
+  min-width: 0;
 }
 .filter-group {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 .filter-label {
   font-size: .78rem;
@@ -342,17 +381,8 @@ $shadow-lg:  0 8px 40px rgba(0,0,0,.10);
   white-space: nowrap;
 }
 .filter-select {
-  padding: 8px 32px 8px 12px;
-  border-radius: 8px;
-  border: 1px solid $border;
-  background: #fff;
-  font-size: .85rem;
-  color: $text;
-  cursor: pointer;
-  outline: none;
-  appearance: auto;
-  transition: border-color .2s;
-  &:focus { border-color: $secondary; }
+  width: 170px;
+  min-width: 0;
 }
 
 /* ═══════ LOADING ═══════ */
@@ -553,9 +583,10 @@ $shadow-lg:  0 8px 40px rgba(0,0,0,.10);
   .page-hero { padding: 90px 18px 42px; }
   .hero-title { font-size: 1.8rem; }
   .articles-grid { grid-template-columns: 1fr; gap: 18px; }
-  .toolbar { flex-direction: column; align-items: flex-start; }
-  .toolbar-right { width: 100%; }
-  .filter-group { flex: 1; }
-  .filter-select { width: 100%; }
+  .toolbar { flex-direction: column; align-items: stretch; }
+  .toolbar-right { width: 100%; flex-direction: column; }
+  .filter-group { flex: 1 1 auto; width: 100%; }
+  .filter-label { min-width: 64px; }
+  .filter-select { flex: 1; width: auto; }
 }
 </style>

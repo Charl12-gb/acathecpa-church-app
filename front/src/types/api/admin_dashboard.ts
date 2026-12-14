@@ -50,11 +50,11 @@ export interface ProfessorStat {
  * Represents a single recent activity item in the system.
  */
 export interface RecentActivityItem {
-  /** Activity log entry unique identifier. */
-  id: number;
+  /** Activity unique identifier ("course-3", "user-12", "audit-40"). */
+  id: string;
   /** Name of the user who performed the action. */
   user_name: string;
-  /** Description of the action performed (e.g., 'created_course', 'enrolled_in_section'). */
+  /** Activity code: 'course_created', 'user_registered' or an audit action ('user.deactivated'…). */
   action: string;
   /** Name of the resource involved (e.g., course title, section name). */
   resource_name: string;
@@ -78,8 +78,10 @@ export interface UserDistribution {
  * Represents the number of user registrations for a specific month.
  */
 export interface MonthlyRegistration {
-  /** Month identifier (e.g., "Jan", "Feb", "Mar"). */
+  /** Short French month label (e.g. "août", "déc."). */
   month: string;
+  /** ISO date of the first day of the month (e.g. "2026-08-01"). */
+  month_start?: string;
   /** Number of registrations in that month. */
   count: number;
 }

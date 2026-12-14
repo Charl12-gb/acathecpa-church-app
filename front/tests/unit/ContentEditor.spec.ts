@@ -7,6 +7,10 @@ import { useContentStore } from '../../src/stores/content'
 import { makeRouter } from './helpers'
 
 vi.mock('../../src/services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }))
+// SweetAlert2 needs a real browser (matchMedia): its toasts are not tested here.
+vi.mock('../../src/services/ui/feedback', () => ({
+  confirmAction: vi.fn(async () => true), notifySuccess: vi.fn(), notifyError: vi.fn(), notifyInfo: vi.fn(),
+}))
 
 // ProseMirror measures the DOM; jsdom has no layout.
 beforeEach(() => {

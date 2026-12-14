@@ -10,7 +10,11 @@ export interface StudentDashboardStats {
   enrolled_courses_count: number;
   /** Number of certificates obtained by the student. */
   certificates_count: number;
-  /** Total hours spent studying by the student (e.g., overall or a specific period). */
+  /** Lessons completed / available in the student's courses. */
+  completed_lessons_count: number;
+  total_lessons_count: number;
+  /** Length of the completed lessons, from the durations set by the instructors. */
+  study_minutes: number;
   total_study_hours: number;
   /** Average progress percentage across all enrolled courses. */
   average_progress: number;
@@ -29,7 +33,7 @@ export interface EnrolledCourseItem {
   /** Timestamp of the student's last activity in the course (ISO format string). */
   last_activity_timestamp: string;
   /** URL of the course image. */
-  image_url: string;
+  image_url: string | null;
 }
 
 /**
@@ -46,10 +50,12 @@ export interface OverallProgress {
  * Represents the student's study activity for a specific day of the week.
  */
 export interface WeeklyActivityItem {
-  /** Day of the week (e.g., "Mon", "Tue"). */
+  /** Day of the week ("Lun", "Mar"…). */
   day_of_week: string;
-  /** Hours spent studying on that day. */
-  study_hours: number;
+  /** ISO date of that day. */
+  date: string;
+  /** Enrolments, completed courses and quizzes taken that day. */
+  activities: number;
 }
 
 /**
@@ -62,10 +68,12 @@ export interface RecommendedCourseItem {
   title: string;
   /** Name of the course instructor. */
   instructor_name: string;
-  /** Duration of the course in weeks. */
-  duration_weeks: number;
+  /** Number of lessons in the course. */
+  lessons_count: number;
+  /** Total length of the lessons, in minutes (null when no duration is set). */
+  duration_minutes: number | null;
   /** URL of the course image. */
-  image_url: string;
+  image_url: string | null;
   /** Category of the course. */
   category?: string;
 }

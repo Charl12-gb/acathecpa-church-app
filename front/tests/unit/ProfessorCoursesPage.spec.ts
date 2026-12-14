@@ -10,6 +10,12 @@ vi.mock('../../src/services/api/course', () => ({
   publishCourse: vi.fn(),
   updateCourse: vi.fn(),
 }))
+vi.mock('../../src/services/ui/feedback', () => ({
+  confirmAction: vi.fn(async () => true),
+  notifySuccess: vi.fn(),
+  notifyError: vi.fn(),
+  notifyInfo: vi.fn(),
+}))
 const mocked = vi.mocked(api)
 
 const course = (id: number, title: string, extra: Record<string, unknown> = {}) => ({
@@ -25,7 +31,6 @@ async function mountPage() {
 }
 
 beforeEach(() => {
-  vi.spyOn(window, 'confirm').mockReturnValue(true)
   mocked.getInstructorCourses.mockResolvedValue([
     course(1, 'Fiscalité', { students_count: 3, revenue: 15000 }),
     course(2, 'Brouillon vide', { status: 'draft', students_count: 0 }),
@@ -45,6 +50,7 @@ describe('Professor CoursesPage', () => {
 
   it('explains why a course with students cannot be deleted, and keeps it listed', async () => {
     mocked.deleteCourse.mockRejectedValue({
+      isAxiosError: true, // as axios rejects
       response: { status: 409, data: { detail: 'Ce cours a des étudiants inscrits… il ne peut pas être supprimé.' } },
     })
     const wrapper = await mountPage()
@@ -56,6 +62,7 @@ describe('Professor CoursesPage', () => {
 
   it('explains why an empty course cannot be published', async () => {
     mocked.publishCourse.mockRejectedValue({
+      isAxiosError: true, // as axios rejects
       response: { status: 400, data: { detail: 'Ajoutez au moins une leçon ou un quiz avant de publier ce cours.' } },
     })
     const wrapper = await mountPage()

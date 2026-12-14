@@ -3,10 +3,14 @@ import { createPinia } from 'pinia'
 import App from './App.vue'
 import router from './router'
 
-// Import Bootstrap CSS and JS
+// Bootstrap 5 (CSS + JS, bundled: no CDN, no jQuery) and its icons
 import 'bootstrap/dist/css/bootstrap.min.css'
 import 'bootstrap-icons/font/bootstrap-icons.css'
+// Bootstrap JS (menus déroulants, fenêtres, repliage du menu mobile)
 import 'bootstrap/dist/js/bootstrap.bundle.min.js'
+
+// Police des titres (page d'accueil, menu, pied de page), embarquée : pas de CDN
+import '@fontsource-variable/bricolage-grotesque'
 
 // Import global CSS
 import './style.css'

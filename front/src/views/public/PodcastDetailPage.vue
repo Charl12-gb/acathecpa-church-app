@@ -2,12 +2,13 @@
     <div class="container py-5">
         <div v-if="loading" class="text-center py-5">
             <div class="spinner-border text-primary" role="status">
-                <span class="visually-hidden">Loading...</span>
+                <span class="visually-hidden">Chargement…</span>
             </div>
         </div>
 
         <div v-else-if="error" class="alert alert-danger" role="alert">
             {{ error }}
+            <RouterLink to="/podcasts" class="alert-link ms-2">Retour aux podcasts</RouterLink>
         </div>
 
         <template v-else-if="podcast">
@@ -29,20 +30,23 @@
                         <div class="card-body">
                             <div class="row">
                                 <div class="col-md-4 mb-4 mb-md-0">
-                                    <img :src="podcast.mediaUrl || pData.media_url || 'https://placehold.co/400x400?text=Podcast'"
-                                        class="img-fluid rounded" :alt="podcast.title">
+                                    <img :src="coverImage" class="img-fluid rounded podcast-cover" :alt="podcast.title"
+                                        @error="fallbackImage('podcast')($event)">
                                 </div>
                                 <div class="col-md-8">
                                     <h1 class="mb-3">{{ podcast.title }}</h1>
 
                                     <div class="d-flex flex-wrap gap-3 mb-3">
-                                        <span class="badge"
+                                        <span v-if="podcast.format" class="badge"
                                             :class="podcast.format === 'audio' ? 'bg-success' : 'bg-danger'">
-                                            {{ podcast.format }}
+                                            {{ formatLabel(podcast.format) }}
+                                        </span>
+                                        <span v-if="isPremium" class="badge bg-warning text-dark">
+                                            <i class="bi bi-star-fill me-1"></i> Premium · {{ priceLabel }}
                                         </span>
                                         <div class="d-flex align-items-center">
                                             <i class="bi bi-calendar me-2"></i>
-                                            <span>{{ new Date(podcast.created_at).toLocaleDateString() }}</span>
+                                            <span>{{ new Date(podcast.created_at).toLocaleDateString('fr-FR') }}</span>
                                         </div>
                                     </div>
 
@@ -77,9 +81,6 @@
                                 <div class="premium-icon mb-3">
                                     <i class="bi bi-headphones"></i>
                                 </div>
-                                <span class="badge bg-warning text-dark mb-3">
-                                    <i class="bi bi-star-fill me-1"></i> Podcast Premium
-                                </span>
                                 <h3 class="mb-2 fw-bold">Écoutez l'épisode complet</h3>
                                 <p class="text-muted mb-2">
                                     Cet épisode est réservé à nos auditeurs premium. Débloquez-le pour
@@ -93,20 +94,19 @@
                                     <li><i class="bi bi-check2-circle text-success me-2"></i>Soutien direct à l'auteur</li>
                                 </ul>
                                 <div class="price-tag mb-3">
-                                    <span class="display-5 fw-bold text-primary">{{ podcast.price }}</span>
+                                    <span class="display-5 fw-bold text-primary">{{ priceNumber }}</span>
                                     <span class="text-muted ms-2">XOF · paiement unique</span>
                                 </div>
-                                <div v-if="purchaseError" class="alert alert-danger mt-3">{{ purchaseError }}</div>
                                 <button
                                     class="btn btn-warning btn-lg px-4 mt-2"
                                     @click="openPurchaseModal"
                                 >
                                     <i class="bi bi-unlock-fill me-2"></i>
-                                    {{ authStore.isAuthenticated ? `Débloquer pour ${podcast.price} XOF` : 'Se connecter pour acheter' }}
+                                    {{ authStore.isAuthenticated ? `Débloquer pour ${priceLabel}` : 'Se connecter pour acheter' }}
                                 </button>
                                 <p class="small text-muted mt-3 mb-0">
                                     <i class="bi bi-shield-check me-1"></i>
-                                    Paiement sécurisé · Accès immédiat après confirmation
+                                    Paiement sécurisé par Mobile Money ou carte · Accès dès la confirmation
                                 </p>
                             </div>
 
@@ -114,123 +114,33 @@
                             <!-- Audio Player -->
                             <div v-if="podcast.format === 'audio'" class="audio-player mb-4">
                                 <audio controls class="w-100">
-                                    <source :src="podcast.mediaUrl || pData.media_url" type="audio/mpeg">
-                                    Your browser does not support the audio element.
+                                    <source :src="mediaUrl" type="audio/mpeg">
+                                    Votre navigateur ne peut pas lire ce fichier audio.
                                 </audio>
                             </div>
 
                             <!-- Video Player -->
                             <div v-else-if="podcast.format === 'video'" class="ratio ratio-16x9 mb-4">
-                                <iframe :src="podcast.mediaUrl || pData.media_url" allowfullscreen
+                                <iframe :src="mediaUrl" :title="podcast.title" allowfullscreen
                                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"></iframe>
                             </div>
 
                             <!-- Text Content -->
-                            <div v-if="podcast.content || pData.content_body" class="podcast-content" v-html="podcast.content || pData.content_body"></div>
+                            <div v-if="pData.content_body || podcast.content" class="podcast-content" v-html="pData.content_body || podcast.content"></div>
                             </template>
                         </div>
-                    </div>
-
-                    <!-- Premium Content Notice -->
-                    <div v-if="podcast.isPremium || pData.is_premium" class="alert alert-warning">
-                        <i class="bi bi-star-fill me-2"></i>
-                        Contenu premium
-                        <strong class="ms-2">{{ podcast.price }}XOF</strong>
                     </div>
                 </div>
             </div>
         </template>
 
-    <!-- ═══ Purchase Modal ═══ -->
-    <Teleport to="body">
-      <div
-        v-if="showPurchaseModal && podcast"
-        class="purchase-modal-backdrop"
-        @click.self="closePurchaseModal"
-      >
-        <div class="purchase-modal">
-          <button class="purchase-modal-close" @click="closePurchaseModal">
-            <i class="bi bi-x-lg"></i>
-          </button>
-
-          <div v-if="purchaseSuccess" class="purchase-modal-body text-center">
-            <div class="success-icon"><i class="bi bi-check-circle-fill"></i></div>
-            <h3 class="mb-2">Paiement confirmé !</h3>
-            <p class="text-muted mb-4">
-              Vous avez maintenant accès à <strong>{{ podcast.title }}</strong>.
-            </p>
-            <button class="btn btn-warning btn-lg px-4" @click="closePurchaseModal">
-              <i class="bi bi-play-circle-fill me-2"></i> Écouter le podcast
-            </button>
-          </div>
-
-          <template v-else>
-            <div class="purchase-modal-header text-center">
-              <div class="purchase-modal-icon"><i class="bi bi-credit-card-fill"></i></div>
-              <h3>Confirmer le paiement</h3>
-              <p class="text-muted mb-0">{{ podcast.title }}</p>
-            </div>
-
-            <div class="purchase-modal-body">
-              <div class="purchase-detail-row">
-                <span><i class="bi bi-mic-fill me-2"></i>Type</span>
-                <strong>Podcast premium</strong>
-              </div>
-              <div v-if="podcast.author" class="purchase-detail-row">
-                <span><i class="bi bi-person me-2"></i>Auteur</span>
-                <strong>{{ podcast.author.name }}</strong>
-              </div>
-              <div class="purchase-detail-row">
-                <span><i class="bi bi-credit-card me-2"></i>Méthode</span>
-                <SearchableSelect
-                  v-model="paymentMethod"
-                  size="sm"
-                  style="min-width: 180px"
-                  :searchable="false"
-                  :options="[
-                    { value: 'mobile_money', label: 'Mobile Money' },
-                    { value: 'card', label: 'Carte bancaire' },
-                    { value: 'bank_transfer', label: 'Virement' },
-                  ]"
-                />
-              </div>
-              <div class="purchase-detail-row highlight">
-                <span><i class="bi bi-tag-fill me-2"></i>Total</span>
-                <strong class="price">{{ podcast.price }} XOF</strong>
-              </div>
-
-              <div v-if="purchaseError" class="alert alert-danger mt-3 mb-0">
-                <i class="bi bi-exclamation-triangle-fill me-2"></i>{{ purchaseError }}
-              </div>
-
-              <p class="small text-muted text-center mt-3 mb-0">
-                <i class="bi bi-info-circle me-1"></i>
-                Mode démo : le paiement est simulé et confirmé automatiquement.
-              </p>
-
-              <div class="purchase-modal-actions">
-                <button
-                  class="btn btn-outline-secondary"
-                  @click="closePurchaseModal"
-                  :disabled="purchasing"
-                >
-                  Annuler
-                </button>
-                <button
-                  class="btn btn-warning"
-                  @click="purchase"
-                  :disabled="purchasing"
-                >
-                  <span v-if="purchasing" class="spinner-border spinner-border-sm me-2"></span>
-                  <i v-else class="bi bi-lock-fill me-2"></i>
-                  Payer {{ podcast.price }} XOF
-                </button>
-              </div>
-            </div>
-          </template>
-        </div>
-      </div>
-    </Teleport>
+    <PaymentModal
+      :open="showPurchaseModal"
+      :target="paymentTarget"
+      @close="closePurchaseModal"
+      @paid="onPaid"
+      @continue="closePurchaseModal"
+    />
     </div>
 </template>
 
@@ -239,9 +149,9 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useContentStore } from '../../stores/content'
 import { useAuthStore } from '../../stores/auth'
-import { initiatePayment, confirmPayment } from '../../services/api/payment'
 import type { Content } from '../../stores/content'
-import SearchableSelect from '../../components/ui/SearchableSelect.vue'
+import PaymentModal, { type PaymentTarget } from '../../components/payment/PaymentModal.vue'
+import { PLACEHOLDER_IMAGES, fallbackImage, formatLabel } from '../../services/ui/media'
 
 const route = useRoute()
 const router = useRouter()
@@ -254,26 +164,46 @@ const podcast = ref<Content | null>(null)
 const pData = computed<any>(() => podcast.value || {})
 const loading = ref(true)
 const error = ref('')
-const purchasing = ref(false)
-const purchaseError = ref('')
 const showPurchaseModal = ref(false)
-const purchaseSuccess = ref(false)
-const paymentMethod = ref('mobile_money')
+const paid = ref(false)
+
+const isPremium = computed(() => !!(podcast.value?.is_premium ?? podcast.value?.isPremium))
+const priceNumber = computed(() => Math.round(podcast.value?.price ?? 0).toLocaleString('fr-FR'))
+const priceLabel = computed(() => `${priceNumber.value} XOF`)
+const mediaUrl = computed(() => podcast.value?.media_url || podcast.value?.mediaUrl || '')
+// Le média d'un podcast est un fichier audio ou une vidéo, pas une image :
+// on ne l'utilise comme couverture que s'il s'agit bien d'une image.
+const coverImage = computed(() =>
+    /\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i.test(mediaUrl.value) ? mediaUrl.value : PLACEHOLDER_IMAGES.podcast)
+
+const paymentTarget = computed<PaymentTarget | null>(() =>
+    podcast.value
+        ? {
+            kind: 'podcast',
+            id: podcast.value.id,
+            title: podcast.value.title,
+            price: podcast.value.price ?? 0,
+            author: podcast.value.author?.name,
+        }
+        : null)
 
 const openPurchaseModal = () => {
     if (!authStore.isAuthenticated) {
         router.push({ name: 'login', query: { redirect: route.fullPath } })
         return
     }
-    purchaseError.value = ''
-    purchaseSuccess.value = false
     showPurchaseModal.value = true
+}
+
+// Le serveur débloque le podcast dès que FeexPay confirme le paiement.
+const onPaid = () => {
+    paid.value = true
 }
 
 const closePurchaseModal = async () => {
     showPurchaseModal.value = false
-    if (purchaseSuccess.value) {
-        purchaseSuccess.value = false
+    if (paid.value) {
+        paid.value = false
         await loadPodcast()
     }
 }
@@ -281,37 +211,13 @@ const closePurchaseModal = async () => {
 const loadPodcast = async () => {
     loading.value = true
     error.value = ''
-
     try {
         const podcastId = parseInt(route.params.id as string)
-        const data = await contentStore.getContent(podcastId)
-        podcast.value = data
-    } catch (err: any) {
-        error.value = err.message || 'Failed to load podcast'
+        podcast.value = await contentStore.getContent(podcastId)
+    } catch {
+        error.value = "Ce podcast est introuvable ou n'est plus disponible."
     } finally {
         loading.value = false
-    }
-}
-
-const purchase = async () => {
-    if (!podcast.value) return
-    purchasing.value = true
-    purchaseError.value = ''
-    try {
-        const price = (podcast.value as any).price ?? 0
-        const payment = await initiatePayment({
-            content_id: podcast.value.id,
-            amount: price,
-            currency: 'XOF',
-            payment_method: paymentMethod.value,
-        })
-        await confirmPayment(payment.id)
-        purchaseSuccess.value = true
-    } catch (err: any) {
-        purchaseError.value =
-            err?.response?.data?.detail || err?.message || 'Échec du paiement'
-    } finally {
-        purchasing.value = false
     }
 }
 
@@ -368,74 +274,9 @@ onMounted(() => {
 .premium-icon i { font-size: 2.5rem; color: #fff; }
 .price-tag { line-height: 1; }
 
-/* ═══ Purchase modal ═══ */
-.purchase-modal-backdrop {
-    position: fixed; inset: 0; z-index: 1080;
-    background: rgba(0,0,0,.55);
-    display: grid; place-items: center;
-    padding: 1rem;
-    animation: fadeIn .2s ease;
+.podcast-cover {
+    width: 100%;
+    aspect-ratio: 1;
+    object-fit: cover;
 }
-@keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
-.purchase-modal {
-    position: relative;
-    width: 100%; max-width: 480px;
-    background: #fff;
-    border-radius: 16px;
-    box-shadow: 0 20px 60px rgba(0,0,0,.25);
-    overflow: hidden;
-    animation: slideUp .25s ease;
-}
-@keyframes slideUp { from { transform: translateY(20px); opacity: 0 } to { transform: none; opacity: 1 } }
-.purchase-modal-close {
-    position: absolute; top: 12px; right: 12px;
-    width: 34px; height: 34px;
-    border: none; background: rgba(0,0,0,.05);
-    border-radius: 50%; cursor: pointer;
-    display: grid; place-items: center;
-    transition: background .2s;
-    z-index: 2;
-}
-.purchase-modal-close:hover { background: rgba(0,0,0,.12); }
-.purchase-modal-header {
-    padding: 32px 24px 16px;
-    background: linear-gradient(160deg, #fff8eb 0%, #fff 100%);
-}
-.purchase-modal-icon {
-    width: 64px; height: 64px; margin: 0 auto 12px;
-    border-radius: 50%;
-    display: grid; place-items: center;
-    background: linear-gradient(135deg, #FFD86B 0%, #F4A300 100%);
-    box-shadow: 0 6px 18px rgba(244,163,0,.4);
-}
-.purchase-modal-icon i { font-size: 1.8rem; color: #fff; }
-.purchase-modal-body {
-    padding: 20px 24px 24px;
-}
-.purchase-detail-row {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 12px 0;
-    border-bottom: 1px solid #f0eadf;
-    font-size: .95rem;
-    color: #5a6474;
-}
-.purchase-detail-row:last-of-type { border-bottom: none; }
-.purchase-detail-row.highlight {
-    margin-top: 8px;
-    padding-top: 16px;
-    border-top: 2px solid #f0eadf;
-    font-size: 1.05rem;
-}
-.purchase-detail-row .price { color: #C14428; font-size: 1.4rem; font-weight: 800; }
-.purchase-modal-actions {
-    display: flex; gap: 12px; margin-top: 20px;
-}
-.purchase-modal-actions button { flex: 1; padding: 12px; font-weight: 600; }
-.success-icon {
-    width: 80px; height: 80px; margin: 0 auto 16px;
-    border-radius: 50%;
-    display: grid; place-items: center;
-    background: rgba(39,102,75,.1);
-}
-.success-icon i { font-size: 3rem; color: #27664B; }
 </style>

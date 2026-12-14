@@ -17,6 +17,7 @@ from .views import (
     MyCourseProgressView,
     MyEnrolledCoursesView,
     SubmitTestAttemptView,
+    TestCorrectionView,
     UnenrollView,
     UserCertificatesView,
 )
@@ -46,6 +47,11 @@ urlpatterns = [
         "<int:course_id>/tests/<int:test_id>/attempt",
         SubmitTestAttemptView.as_view(),
         name="submit-test-attempt",
+    ),
+    path(
+        "<int:course_id>/tests/<int:test_id>/correction",
+        TestCorrectionView.as_view(),
+        name="test-correction",
     ),
     # Certificates
     path(

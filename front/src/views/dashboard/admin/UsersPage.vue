@@ -2,9 +2,9 @@
   <div class="users-page">
     <!-- Page Header -->
     <div class="page-header mb-4">
-      <div class="d-flex justify-content-between align-items-start">
+      <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
         <div>
-          <h1 class="page-title mb-1">Gestion des Utilisateurs</h1>
+          <h1 class="page-title mb-1">Gestion des utilisateurs</h1>
           <p class="page-subtitle mb-0">Gérez les utilisateurs de la plateforme</p>
         </div>
         <RouterLink to="/user-form" class="btn btn-primary-custom">
@@ -86,6 +86,7 @@
                     { value: 'student', label: 'Étudiants' },
                     { value: 'professor', label: 'Professeurs' },
                     { value: 'admin', label: 'Administrateurs' },
+                    { value: 'super_admin', label: 'Super administrateurs' },
                   ]"
                 />
               </div>
@@ -107,71 +108,82 @@
     </div>
 
     <!-- Users Table -->
-    <div class="card app-card table-card">
-      <div class="card-body">
+    <div v-if="isLoading" class="text-center py-5 text-muted">
+      <div class="spinner-border spinner-border-sm me-2" role="status"></div> Chargement des utilisateurs…
+    </div>
+    <div v-else-if="filteredUsers.length" class="card app-card table-card">
+      <div class="card-body p-0 p-md-3">
         <div class="table-responsive">
-          <table class="table table-hover">
+          <table class="table table-hover align-middle users-table">
             <thead>
               <tr>
-                <th>Utilisateur</th>
-                <th>Email</th>
-                <th>Rôle</th>
-                <th>Statut</th>
-                <th>Inscription</th>
-                <th>Actions</th>
+                <th scope="col">Utilisateur</th>
+                <th scope="col">Rôle</th>
+                <th scope="col">Statut</th>
+                <th scope="col" class="d-none d-xl-table-cell">Inscription</th>
+                <th scope="col" class="text-end">Actions</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="user in filteredUsers" :key="user.id">
-                <td>
+                <td data-label="Utilisateur" class="user-cell">
                   <div class="d-flex align-items-center">
-                    <div class="rounded-circle bg-light p-2 me-2">
+                    <div class="rounded-circle bg-light p-2 me-2 flex-shrink-0">
                       <i class="bi bi-person-circle text-primary"></i>
                     </div>
-                    <div>
-                      <div class="fw-bold">{{ user.name }}</div>
-                      <small class="text-muted">{{ user.phone }}</small>
+                    <div class="min-w-0">
+                      <div class="fw-bold text-break">{{ user.name || user.email }}</div>
+                      <small class="text-muted d-block text-break">{{ user.email }}</small>
+                      <small v-if="user.phone" class="text-muted d-block">{{ user.phone }}</small>
+                      <small class="text-muted d-block d-xl-none">Inscrit le {{ formatDate(user.created_at) }}</small>
                     </div>
                   </div>
                 </td>
-                <td>{{ user.email }}</td>
-                <td>
-                  <span 
+                <td data-label="Rôle">
+                  <span
                     class="badge"
                     :class="['admin','super_admin'].includes(user.role) ? 'bg-danger' :
                            user.role === 'professor' ? 'bg-primary' : 'bg-success'"
                   >
-                    {{ user.role === 'super_admin' ? 'Super Admin' : user.role === 'admin' ? 'Admin' : user.role === 'professor' ? 'Professeur' : 'Étudiant' }}
+                    {{ roleLabel(user.role) }}
                   </span>
                 </td>
-                <td>
-                  <span 
+                <td data-label="Statut">
+                  <span
                     class="badge"
                     :class="user.status === 'active' ? 'bg-success' : 'bg-danger'"
                   >
                     {{ user.status === 'active' ? 'Actif' : 'Inactif' }}
                   </span>
                 </td>
-                <td>{{ new Date(user.created_at).toLocaleDateString() }}</td>
-                <td>
+                <td data-label="Inscription" class="text-nowrap d-none d-xl-table-cell">{{ formatDate(user.created_at) }}</td>
+                <td data-label="Actions" class="text-end text-nowrap">
                   <span v-if="!canManage(user)" class="text-muted small" title="Réservé aux super administrateurs">
                     <i class="bi bi-shield-lock"></i> Protégé
                   </span>
-                  <div v-else class="btn-group">
-                    <RouterLink 
+                  <div v-else class="action-group">
+                    <RouterLink
                       :to="`/user-form/${user.id}`"
                       class="btn btn-sm btn-outline-custom"
+                      title="Modifier"
+                      :aria-label="`Modifier ${user.name || user.email}`"
                     >
                       <i class="bi bi-pencil"></i>
                     </RouterLink>
-                    <button 
+                    <button
+                      type="button"
                       class="btn btn-sm btn-outline-custom"
-                      @click="toggleUserStatus(user)"
+                      :title="user.status === 'active' ? 'Désactiver' : 'Réactiver'"
+                      :aria-label="`${user.status === 'active' ? 'Désactiver' : 'Réactiver'} ${user.name || user.email}`"
+                      @click="askToggleStatus(user)"
                     >
                       <i :class="['bi', user.status === 'active' ? 'bi-pause-fill' : 'bi-play-fill']"></i>
                     </button>
-                    <button 
+                    <button
+                      type="button"
                       class="btn btn-sm btn-outline-danger-custom"
+                      title="Supprimer"
+                      :aria-label="`Supprimer ${user.name || user.email}`"
                       @click="askDelete(user)"
                     >
                       <i class="bi bi-trash"></i>
@@ -230,7 +242,7 @@
     </div>
 
     <!-- Empty State -->
-    <div v-if="filteredUsers.length === 0" class="empty-state">
+    <div v-if="!isLoading && filteredUsers.length === 0" class="empty-state">
       <div class="empty-icon">
         <i class="bi bi-people"></i>
       </div>
@@ -247,8 +259,12 @@
 import { ref, computed, onMounted } from 'vue'
 import { getUsers, deleteUser as apiDeleteUser, updateUser as apiUpdateUser, getUserDeletionImpact, type UserDeletionImpact } from '../../../services/api/user'
 import { useAuthStore } from '../../../stores/auth'
-import { UserRole } from '../../../types/api/userTypes'
+import { UserRole, roleLabel } from '../../../types/api/userTypes'
+import { getApiErrorMessage } from '../../../services/api/errors'
+import { confirmAction, notifySuccess } from '../../../services/ui/feedback'
 import SearchableSelect from '../../../components/ui/SearchableSelect.vue'
+
+const formatDate = (iso: string) => (iso ? new Date(iso).toLocaleDateString('fr-FR', { dateStyle: 'medium' }) : '—')
 
 const users = ref<any[]>([])
 const isLoading = ref(false)
@@ -264,8 +280,8 @@ const fetchUsers = async () => {
         status: u.is_active ? 'active' : 'inactive',
         role: typeof u.role === 'object' && u.role !== null ? u.role.name : u.role
     }))
-  } catch (err: any) {
-    error.value = err.message || 'Erreur lors du chargement des utilisateurs'
+  } catch (err) {
+    error.value = getApiErrorMessage(err, 'Impossible de charger les utilisateurs.')
   } finally {
     isLoading.value = false
   }
@@ -329,10 +345,23 @@ const toggleUserStatus = async (user: any) => {
     const newStatus = user.status === 'active' ? false : true
     await apiUpdateUser(user.id, { is_active: newStatus })
     user.status = newStatus ? 'active' : 'inactive'
-  } catch (err: any) {
-    error.value = err.response?.data?.detail || 'Erreur lors du changement de statut'
-
+    notifySuccess(newStatus ? 'Compte réactivé.' : 'Compte désactivé : la personne ne peut plus se connecter.')
+  } catch (err) {
+    error.value = getApiErrorMessage(err, 'Le statut n’a pas pu être modifié.')
   }
+}
+
+const askToggleStatus = async (user: any) => {
+  const deactivating = user.status === 'active'
+  const confirmed = await confirmAction({
+    title: deactivating ? `Désactiver ${user.name || user.email} ?` : `Réactiver ${user.name || user.email} ?`,
+    text: deactivating
+      ? 'La personne ne pourra plus se connecter. Son historique est conservé.'
+      : 'La personne pourra de nouveau se connecter.',
+    confirmText: deactivating ? 'Désactiver' : 'Réactiver',
+    danger: deactivating,
+  })
+  if (confirmed) await toggleUserStatus(user)
 }
 
 // Super admin accounts can only be managed by a super admin.
@@ -358,9 +387,9 @@ const askDelete = async (user: any) => {
   deletion.value = { user, impact: null, typed: '', busy: false, error: '' }
   try {
     deletion.value.impact = await getUserDeletionImpact(user.id)
-  } catch (err: any) {
+  } catch (err) {
     deletion.value = null
-    error.value = err.response?.data?.detail || 'Impossible de vérifier ce compte.'
+    error.value = getApiErrorMessage(err, 'Impossible de vérifier ce compte.')
   }
 }
 
@@ -373,8 +402,9 @@ const confirmDelete = async () => {
     await apiDeleteUser(target.user.id)
     users.value = users.value.filter(u => u.id !== target.user.id)
     deletion.value = null
-  } catch (err: any) {
-    target.error = err.response?.data?.detail || 'Erreur lors de la suppression.'
+    notifySuccess('Compte supprimé.')
+  } catch (err) {
+    target.error = getApiErrorMessage(err, 'Le compte n’a pas pu être supprimé.')
   } finally {
     target.busy = false
   }
@@ -441,22 +471,35 @@ const deactivateInstead = async () => {
   &:hover { background: #1a3f8a; color: #fff; }
 }
 
+.action-group { display: inline-flex; gap: 4px; }
+
+/* Compact icon buttons (the global .btn style is too large for a table). */
+.btn.btn-outline-custom,
+.btn.btn-outline-danger-custom {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  box-shadow: none;
+  transform: none;
+}
+
 .btn-outline-custom {
-  background: transparent;
+  background: #fff;
   border: 1px solid #e7edf5;
   color: #4b5563;
-  border-radius: 6px;
-  font-size: 0.8rem;
   &:hover { background: #f6f8fc; border-color: #2453a7; color: #2453a7; }
 }
 
 .btn-outline-danger-custom {
-  background: transparent;
+  background: #fff;
   border: 1px solid #fecaca;
   color: #dc2626;
-  border-radius: 6px;
-  font-size: 0.8rem;
-  &:hover { background: #fef2f2; }
+  &:hover { background: #fef2f2; color: #dc2626; }
 }
 
 .app-card {
@@ -531,6 +574,10 @@ const deactivateInstead = async () => {
   border-bottom: 1px solid #e7edf5;
 }
 
+.min-w-0 { min-width: 0; }
+
+.user-cell { min-width: 220px; }
+
 .rounded-circle {
   width: 40px;
   height: 40px;
@@ -570,7 +617,38 @@ const deactivateInstead = async () => {
 }
 
 // Responsive
-@media (max-width: 768px) {
+@media (max-width: 1199.98px) {
   .stats-strip { grid-template-columns: repeat(2, 1fr); }
+}
+
+// Small screens: one card per user instead of a wide table.
+@media (max-width: 767.98px) {
+  .users-table thead { display: none; }
+  .users-table tr {
+    display: block;
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid #e7edf5;
+  }
+  .users-table td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.3rem 0;
+    border: 0;
+    text-align: right !important;
+  }
+  .users-table td::before {
+    content: attr(data-label);
+    font-weight: 600;
+    color: #6b7280;
+    font-size: 0.8rem;
+  }
+  .users-table td.user-cell { display: block; text-align: left !important; min-width: 0; }
+  .users-table td.user-cell::before { display: none; }
+}
+
+@media (max-width: 575.98px) {
+  .stats-strip { grid-template-columns: 1fr; }
 }
 </style>

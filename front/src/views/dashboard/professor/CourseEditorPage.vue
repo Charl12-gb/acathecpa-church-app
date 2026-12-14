@@ -19,8 +19,11 @@ import {
   deleteCourseLesson,
   updateCourseLesson,
   publishCourse,
+  videoUrlError,
 } from '../../../services/api/course';
 import { useAuthStore } from '../../../stores/auth';
+import { confirmAction, notifyError, notifySuccess } from '../../../services/ui/feedback';
+import { getApiErrorMessage } from '../../../services/api/errors';
 import { UserRole } from '../../../types/api/userTypes';
 import type {
   Course,
@@ -36,6 +39,8 @@ const isLoading = ref(false);
 const pageLoading = ref(!!route.params.id);
 const loadError = ref<string | null>(null);
 const error = ref<string | null>(null);
+// Information after a save (e.g. the course stays a draft), shown above the form.
+const notice = ref<string | null>(null);
 const showPreview = ref(true);
 const course_data = ref<Course | null>(null);
 const courseSectionId = ref<number | null>(null);
@@ -79,19 +84,45 @@ const steps = [
 
 const stepErrors = ref<string | null>(null);
 
+// Brings the first invalid field into view and gives it the focus.
+const focusFirstError = async () => {
+  await nextTick();
+  const field = document.querySelector<HTMLElement>('.editor-page .field-error, .editor-page .step-error-banner');
+  const target = document.querySelector<HTMLElement>('.editor-page input.invalid, .editor-page .ss-invalid, .editor-page .field-error');
+  (target || field)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const focusable = target instanceof HTMLInputElement
+    ? target
+    : target?.querySelector<HTMLElement>('input, button, [tabindex]');
+  focusable?.focus({ preventScroll: true });
+};
+
 const validateStep = (step: number): boolean => {
   stepErrors.value = null;
   errors.value = {};
   if (step === 1) {
-    if (!courseForm.value.title) { errors.value.title = 'Le titre est requis.'; }
+    if (!courseForm.value.title?.trim()) { errors.value.title = 'Le titre est requis.'; }
+    else if (/[<>]/.test(courseForm.value.title)) { errors.value.title = 'Le titre ne peut pas contenir les caractères < ou >.'; }
     if (!courseForm.value.category) { errors.value.category = 'La catégorie est requise.'; }
-    if (!courseForm.value.is_free && (!courseForm.value.price || courseForm.value.price <= 0)) {
-      errors.value.price = 'Le prix doit être supérieur à 0 pour un cours payant.';
+    const price = courseForm.value.price;
+    if (price != null && price < 0) {
+      errors.value.price = 'Le prix ne peut pas être négatif.';
+    } else if (!courseForm.value.is_free && (!price || price <= 0)) {
+      errors.value.price = 'Le prix doit être supérieur à 0 pour un cours payant (ou cochez « Cours gratuit »).';
     }
-    if (Object.keys(errors.value).length > 0) {
-      stepErrors.value = 'Veuillez corriger les erreurs avant de continuer.';
-      return false;
-    }
+  }
+  if (step === 3) {
+    courseForm.value.sections.forEach((section: any, si: number) => {
+      (section.lessons || []).forEach((lesson: any, li: number) => {
+        if (lesson.type !== 'video') return;
+        const message = videoUrlError(lesson.content);
+        if (message) errors.value[`lesson-${si}-${li}`] = message;
+      });
+    });
+  }
+  if (Object.keys(errors.value).length > 0) {
+    stepErrors.value = 'Veuillez corriger les champs signalés avant de continuer.';
+    void focusFirstError();
+    return false;
   }
   return true;
 };
@@ -177,6 +208,12 @@ const courseForm = ref<{
 });
 
 const errors = ref<Record<string, string>>({});
+const clearError = (key: string) => {
+  if (errors.value[key]) {
+    const { [key]: _removed, ...rest } = errors.value;
+    errors.value = rest;
+  }
+};
 
 // Computed property for total lessons count
 const totalLessons = computed(() => {
@@ -185,15 +222,22 @@ const totalLessons = computed(() => {
   }, 0);
 });
 
-onMounted(async () => {
-  await loadCategories();
-  const courseIdParam = route.params.id;
-  if (courseIdParam) {
+// A professor edits only their own courses; admins may edit any course.
+const canEditCourse = (course: Course) =>
+  authStore.hasMinRole(UserRole.ADMIN) || course.instructor_id === authStore.user?.id;
+
+const loadCourse = async (courseId: number) => {
     pageLoading.value = true;
     loadError.value = null;
     try {
-      const courseId = Number(courseIdParam);
       const fetchedCourse = await getCourseById(courseId);
+      if (!canEditCourse(fetchedCourse)) {
+        // Only its trainer (or an administrator) may edit a course.
+        loadError.value = 'Vous ne pouvez modifier que vos propres cours.';
+        notifyError('Vous ne pouvez modifier que vos propres cours.');
+        router.replace('/manage-courses');
+        return;
+      }
       course_data.value = fetchedCourse;
       courseForm.value = {
         id: fetchedCourse.id,
@@ -229,13 +273,17 @@ onMounted(async () => {
           })),
         })) as any[],
       };
-    } catch (err: any) {
+    } catch (err) {
       console.error('Error loading course:', err);
-      loadError.value = err.response?.data?.detail || 'Impossible de charger ce cours. Vérifiez votre connexion puis rechargez la page.';
+      loadError.value = getApiErrorMessage(err, 'Impossible de charger ce cours. Vérifiez votre connexion puis rechargez la page.');
     } finally {
       pageLoading.value = false;
     }
-  }
+};
+
+onMounted(async () => {
+  await loadCategories();
+  if (route.params.id) await loadCourse(Number(route.params.id));
 });
 
 // Add/remove dynamic fields
@@ -267,28 +315,32 @@ const addSection = () => {
   });
 };
 
-const removeSection = (index: number, sectionId: number | null = null) => {
+const removeSection = async (index: number, sectionId: number | null = null) => {
   if (sectionId) {
-    // Confirmation dialog
-    const confirmed = window.confirm('Are you sure you want to delete this section?');
+    const confirmed = await confirmAction({
+      title: 'Supprimer cette section ?',
+      text: 'Ses leçons et son quiz seront supprimés définitivement.',
+      confirmText: 'Supprimer',
+      danger: true,
+    });
     if (!confirmed) return;
-    deleteCourseSection(sectionId as number);
-    courseForm.value.sections.splice(index, 1);
-    // Update order for remaining sections
-    courseForm.value.sections.forEach((section, i) => {
-      section.order = i;
-    });
-  }else{
-    courseForm.value.sections.splice(index, 1);
-    // Update order for remaining sections
-    courseForm.value.sections.forEach((section, i) => {
-      section.order = i;
-    });
+    try {
+      await deleteCourseSection(sectionId);
+    } catch (err) {
+      notifyError(getApiErrorMessage(err, 'La section n’a pas pu être supprimée.'));
+      return;
+    }
+    index = courseForm.value.sections.findIndex((s: any) => s.id === sectionId);
+    if (index === -1) return;
   }
+  courseForm.value.sections.splice(index, 1);
+  // Update order for remaining sections
+  courseForm.value.sections.forEach((section, i) => {
+    section.order = i;
+  });
 };
 
 const addLesson = (sectionIndex: number) => {
-  console.log(courseForm.value.sections[sectionIndex])
   courseForm.value.sections[sectionIndex].lessons.push({
     title: '',
     type: 'video',
@@ -299,21 +351,29 @@ const addLesson = (sectionIndex: number) => {
   });
 };
 
-const removeLesson = (sectionIndex: number, lessonIndex: number, lessonId: number | null = null) => {
+const removeLesson = async (sectionIndex: number, lessonIndex: number, lessonId: number | null = null) => {
+  const lessons = courseForm.value.sections[sectionIndex].lessons;
   if (lessonId) {
-    const confirmed = window.confirm('Are you sure you want to delete this lesson?');
+    const confirmed = await confirmAction({
+      title: 'Supprimer cette leçon ?',
+      text: 'Elle sera supprimée définitivement du cours.',
+      confirmText: 'Supprimer',
+      danger: true,
+    });
     if (!confirmed) return;
-    deleteCourseLesson(lessonId as number);
-    courseForm.value.sections[sectionIndex].lessons.splice(lessonIndex, 1);
-    courseForm.value.sections[sectionIndex].lessons.forEach((lesson: any, i: number) => {
-      lesson.order = i;
-    });
-  }else{
-    courseForm.value.sections[sectionIndex].lessons.splice(lessonIndex, 1);
-    courseForm.value.sections[sectionIndex].lessons.forEach((lesson: any, i: number) => {
-      lesson.order = i;
-    });
+    try {
+      await deleteCourseLesson(lessonId);
+    } catch (err) {
+      notifyError(getApiErrorMessage(err, 'La leçon n’a pas pu être supprimée.'));
+      return;
+    }
+    lessonIndex = lessons.findIndex((l: any) => l.id === lessonId);
+    if (lessonIndex === -1) return;
   }
+  lessons.splice(lessonIndex, 1);
+  lessons.forEach((lesson: any, i: number) => {
+    lesson.order = i;
+  });
 };
 
 const onQuizSaved = (savedTest: any) => {
@@ -321,18 +381,14 @@ const onQuizSaved = (savedTest: any) => {
   if (section) section.test = savedTest;
 };
 
+// The quiz window is a Vue component: shown while showTestModal is true.
 const openCreateTestModal = (incomingSectionId: number) => {
-  console.log('Opening modal with section ID:', incomingSectionId);
   courseSectionId.value = incomingSectionId;
   showTestModal.value = true;
-  
-  // Attendre le prochain tick pour s'assurer que le composant reçoit la nouvelle valeur
-  nextTick(() => {
-      const modal = (window as any).$('#testEditorModal');
-      if (modal && modal.modal) {
-          modal.modal('toggle');
-      }
-  });
+};
+
+const closeTestModal = () => {
+  showTestModal.value = false;
 };
 
 // Clear section content when type changes
@@ -347,10 +403,17 @@ const onSectionTypeChange = (sectionIndex: number) => {
 const saveCourse = async () => {
   isLoading.value = true;
   error.value = null;
+  notice.value = null;
   errors.value = {};
 
   if (!validateStep(1)) {
     currentStep.value = 1;
+    isLoading.value = false;
+    void focusFirstError();
+    return;
+  }
+  if (!validateStep(3)) {
+    currentStep.value = 3;
     isLoading.value = false;
     return;
   }
@@ -436,6 +499,8 @@ const saveCourse = async () => {
       if (wantsPublished && course_data.value?.status !== CourseStatus.PUBLISHED) {
         await publishCourse(courseId);
       }
+      notifySuccess('Cours enregistré.');
+      router.push('/manage-courses');
     } else {
       // === CRÉATION D'UN NOUVEAU COURS ===
       const newCourse = await createCourse(payload);
@@ -463,30 +528,52 @@ const saveCourse = async () => {
         }
       }
 
+      let publishRefusal: string | null = null;
       if (wantsPublished) {
         try {
           await publishCourse(newCourseId);
-        } catch (publishErr: any) {
-          // Saved as a draft: tell the course list why it is not live.
-          const reason = publishErr.response?.data?.detail || 'publication refusée';
-          router.push({ path: '/manage-courses', query: { notice: `« ${payload.title} » est enregistré en brouillon : ${reason}` } });
-          return;
+        } catch (publishErr) {
+          // Saved as a draft: say why it is not live.
+          publishRefusal = getApiErrorMessage(publishErr, 'publication refusée');
         }
       }
-    }
 
-    router.push('/manage-courses');
+      // Stay in the editor of the saved course: its sections now exist, so
+      // their quizzes can be created right away.
+      await router.replace(`/course-editor/${newCourseId}`);
+      await loadCourse(newCourseId);
+      currentStep.value = totalSteps;
+      if (publishRefusal) {
+        notice.value = `« ${payload.title} » est enregistré en brouillon : ${publishRefusal}`;
+      } else {
+        notifySuccess('Cours enregistré. Vous pouvez maintenant créer les quiz de vos sections.');
+      }
+    }
   } catch (err: any) {
     console.error('Erreur lors de l\'enregistrement du cours:', err);
-    error.value = err.response?.data?.detail || err.message;
+    error.value = getApiErrorMessage(err, 'Le cours n’a pas pu être enregistré. Réessayez dans un instant.', COURSE_FIELD_LABELS);
     window.scrollTo({ top: 0, behavior: 'smooth' }); // the message is above the form
-    if (err.response?.data?.errors) {
-      errors.value = err.response.data.errors;
-    }
   } finally {
     isLoading.value = false;
   }
 };
+
+const COURSE_FIELD_LABELS: Record<string, string> = {
+  video_url: 'Lien de la vidéo',
+  text_content: 'Contenu de la section',
+  content_body: 'Contenu de la leçon',
+  points_required_for_certificate: 'Points requis pour le certificat',
+  category: 'Catégorie',
+  level: 'Niveau',
+};
+
+// Price shown in the preview: never a negative or empty amount.
+const previewPrice = computed(() => {
+  const price = courseForm.value.price;
+  if (courseForm.value.is_free) return 'Gratuit';
+  if (price == null || !(price > 0)) return null;
+  return `${price.toLocaleString('fr-FR')} XOF`;
+});
 
 // Toggle preview
 const togglePreview = () => {
@@ -555,7 +642,12 @@ const previewLessons = (section: any) => {
     <!-- Load error (the form stays hidden) or save error (shown above the form) -->
     <div v-if="loadError || error" class="error-banner" role="alert">
       <i class="bi bi-exclamation-triangle"></i>
-      <span>{{ loadError || error }}</span>
+      <span class="pre-line">{{ loadError || error }}</span>
+    </div>
+    <div v-if="notice && !loadError" class="notice-banner" role="status">
+      <i class="bi bi-info-circle-fill"></i>
+      <span>{{ notice }}</span>
+      <button type="button" @click="notice = null" aria-label="Fermer"><i class="bi bi-x-lg"></i></button>
     </div>
 
     <!-- ── Main layout ── -->
@@ -580,13 +672,13 @@ const previewLessons = (section: any) => {
           <div class="card-inner">
             <div class="field">
               <label for="course-title">Titre du cours <span class="req">*</span></label>
-              <input id="course-title" type="text" :class="{ invalid: errors.title }" v-model="courseForm.title" placeholder="Ex : Développement Web Avancé">
+              <input id="course-title" type="text" :class="{ invalid: errors.title }" v-model="courseForm.title" placeholder="Ex : Introduction à l'Ancien Testament">
               <span v-if="errors.title" class="field-error">{{ errors.title }}</span>
             </div>
 
             <div class="field">
               <label>Description courte</label>
-              <textarea v-model="courseForm.short_description" rows="2" placeholder="Une brève description pour la carte du cours"></textarea>
+              <textarea v-model="courseForm.short_description" rows="2" placeholder="Ex : Parcourir les grands livres de l'Ancien Testament et leur message"></textarea>
             </div>
 
             <div class="field-row">
@@ -626,8 +718,8 @@ const previewLessons = (section: any) => {
                 </label>
               </div>
               <div class="field" v-if="!courseForm.is_free">
-                <label>Prix (XOF) <span class="req">*</span></label>
-                <input type="number" :class="{ invalid: errors.price }" v-model.number="courseForm.price" min="0" step="0.01">
+                <label for="course-price">Prix (XOF) <span class="req">*</span></label>
+                <input id="course-price" type="number" :class="{ invalid: errors.price }" v-model.number="courseForm.price" min="1" step="1" placeholder="Ex : 5000">
                 <span v-if="errors.price" class="field-error">{{ errors.price }}</span>
               </div>
             </div>
@@ -680,7 +772,7 @@ const previewLessons = (section: any) => {
           <div class="card-inner">
             <div v-for="(_objective, index) in courseForm.objectives" :key="index" class="list-field">
               <span class="list-num">{{ index + 1 }}</span>
-              <input type="text" v-model="courseForm.objectives[index]" placeholder="Ex : Maîtriser les concepts de base">
+              <input type="text" v-model="courseForm.objectives[index]" placeholder="Ex : Situer les grands livres de la Bible dans leur contexte">
               <button class="btn-icon danger" @click="removeObjective(Number(index))" :disabled="courseForm.objectives?.length === 1" title="Supprimer">
                 <i class="bi bi-x-lg"></i>
               </button>
@@ -698,7 +790,7 @@ const previewLessons = (section: any) => {
           <div class="card-inner">
             <div v-for="(_prerequisite, index) in courseForm.prerequisites" :key="index" class="list-field">
               <span class="list-num">{{ index + 1 }}</span>
-              <input type="text" v-model="courseForm.prerequisites[index]" placeholder="Ex : Connaissances en HTML/CSS">
+              <input type="text" v-model="courseForm.prerequisites[index]" placeholder="Ex : Avoir lu l'Évangile selon Marc">
               <button class="btn-icon danger" @click="removePrerequisite(Number(index))" :disabled="courseForm.prerequisites?.length === 1" title="Supprimer">
                 <i class="bi bi-x-lg"></i>
               </button>
@@ -835,7 +927,17 @@ const previewLessons = (section: any) => {
                           </div>
                         </div>
                         <div class="field">
-                          <input v-if="lesson.type === 'video'" type="url" v-model="lesson.content" placeholder="URL de la vidéo (YouTube, Vimeo…)">
+                          <template v-if="lesson.type === 'video'">
+                            <input
+                              type="url"
+                              v-model.trim="lesson.content"
+                              :class="{ invalid: errors[`lesson-${sectionIndex}-${lessonIndex}`] }"
+                              placeholder="URL de la vidéo (YouTube, Vimeo…)"
+                              @input="clearError(`lesson-${sectionIndex}-${lessonIndex}`)"
+                            >
+                            <span v-if="errors[`lesson-${sectionIndex}-${lessonIndex}`]" class="field-error">{{ errors[`lesson-${sectionIndex}-${lessonIndex}`] }}</span>
+                            <small v-else class="field-hint">Lien d'une vidéo YouTube ou Vimeo, par ex. https://www.youtube.com/watch?v=…</small>
+                          </template>
                           <ContentEditor v-else v-model="lesson.content" compact placeholder="Contenu texte de la leçon" />
                         </div>
                       </div>
@@ -894,7 +996,8 @@ const previewLessons = (section: any) => {
               <span class="tag blue">{{ courseForm.category || 'Catégorie' }}</span>
               <span class="tag">{{ courseForm.level === 'beginner' ? 'Débutant' : courseForm.level === 'intermediate' ? 'Intermédiaire' : 'Avancé' }}</span>
               <span v-if="courseForm.is_free" class="tag green">Gratuit</span>
-              <span v-else-if="courseForm.price" class="tag orange">{{ courseForm.price }} XOF</span>
+              <span v-else-if="previewPrice" class="tag orange">{{ previewPrice }}</span>
+              <span v-else class="tag">Prix à définir</span>
             </div>
 
             <p v-if="courseForm.short_description" class="preview-desc">{{ courseForm.short_description }}</p>
@@ -960,10 +1063,11 @@ const previewLessons = (section: any) => {
 
     <CourseTestEditor
       v-if="courseSectionId !== null && showTestModal"
-      ref="testEditorModal"
+      :key="courseSectionId"
       :section-id="courseSectionId"
       modal-id="testEditorModal"
       @saved="onQuizSaved"
+      @close="closeTestModal"
     />
   </div>
 </template>
@@ -1001,9 +1105,10 @@ $yellow-soft: #fefce8;
 /* ── Toolbar ── */
 .editor-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
+  gap: 12px 20px;
   background: #fff;
   border: 1px solid $border;
   border-radius: $radius;
@@ -1015,11 +1120,14 @@ $yellow-soft: #fefce8;
   display: flex;
   align-items: center;
   gap: 14px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .toolbar-info {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 .btn-back {
   width: 40px; height: 40px;
@@ -1042,14 +1150,19 @@ $yellow-soft: #fefce8;
 }
 .toolbar-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  justify-content: flex-end;
+  gap: 8px 12px;
+  margin-left: auto;
 }
 .toolbar-stats {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .stat-chip {
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1121,6 +1234,22 @@ $yellow-soft: #fefce8;
   margin-bottom: 20px;
   font-size: .9rem;
   font-weight: 500;
+  .pre-line { white-space: pre-line; }
+}
+.notice-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #fff7e6;
+  color: #7a4b00;
+  border: 1px solid #f5d48a;
+  border-radius: $radius-sm;
+  padding: 12px 18px;
+  margin-bottom: 20px;
+  font-size: .9rem;
+  font-weight: 500;
+  span { flex: 1; }
+  button { background: none; border: 0; color: inherit; cursor: pointer; }
 }
 
 /* ── Grid ── */
@@ -1719,8 +1848,9 @@ $yellow-soft: #fefce8;
 /* ── Stepper (under title) ── */
 .toolbar-stepper {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0;
+  row-gap: 4px;
 }
 .stepper-item {
   display: flex;

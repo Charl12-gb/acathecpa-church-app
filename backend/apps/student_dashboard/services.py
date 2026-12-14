@@ -9,14 +9,52 @@ All queries below are adapted accordingly.
 """
 from __future__ import annotations
 
-from datetime import timedelta
-from typing import List
+import re
+from datetime import datetime, timedelta
+from typing import Iterable, List, Optional
 
 from django.utils import timezone
-from django.db.models import Q
 
 from apps.courses.models import Course, CourseLesson, CourseStatus
 from apps.enrollments.models import Certificate, Enrollment
+
+
+_HOURS_MINUTES = re.compile(r"^(\d+)\s*h\s*(\d+)?", re.IGNORECASE)
+_COLON = re.compile(r"^(\d+):(\d{1,2})$")
+_MINUTES = re.compile(r"^(\d+)\s*(min|mn|m|minutes?)?\.?$", re.IGNORECASE)
+
+
+def parse_duration_minutes(value: Optional[str]) -> Optional[int]:
+    """« 15 min », « 1h30 », « 1 h », « 01:30 », « 20 » -> minutes (None si illisible)."""
+    if not value:
+        return None
+    text = str(value).strip().lower().replace("heures", "h").replace("heure", "h")
+    match = _HOURS_MINUTES.match(text)
+    if match:
+        return int(match.group(1)) * 60 + int(match.group(2) or 0)
+    match = _COLON.match(text)
+    if match:
+        return int(match.group(1)) * 60 + int(match.group(2))
+    match = _MINUTES.match(text)
+    if match:
+        return int(match.group(1))
+    return None
+
+
+def _attempt_times(enrollment: Enrollment) -> List[datetime]:
+    """Dates des quiz passés (enregistrées en texte ISO dans l'inscription)."""
+    out = []
+    for attempt in enrollment.test_attempts or []:
+        try:
+            stamp = datetime.fromisoformat(attempt.get("attempted_at") or "")
+        except (TypeError, ValueError):
+            continue
+        out.append(stamp if timezone.is_aware(stamp) else timezone.make_aware(stamp))
+    return out
+
+
+def _sum_minutes(durations: Iterable[Optional[str]]) -> int:
+    return sum(parse_duration_minutes(d) or 0 for d in durations)
 
 
 def _completed_count_for_user(user_id: int) -> int:
@@ -45,13 +83,27 @@ def get_dashboard_stats(user) -> dict:
     completed = _completed_count_for_user(user.id)
     total = _total_lessons_for_user(user.id)
 
-    average_progress = (completed / total * 100) if total else 0
-    total_study_hours = completed * 0.5  # heuristic: 30 min per lesson
+    # Progression moyenne des cours suivis (et non des leçons toutes confondues).
+    progresses = list(
+        Enrollment.objects.filter(user_id=user.id).values_list("progress_percentage", flat=True)
+    )
+    average_progress = sum(p or 0 for p in progresses) / len(progresses) if progresses else 0
+
+    # Temps d'étude : durées indiquées sur les leçons terminées (pas d'estimation inventée).
+    completed_ids = set()
+    for enrollment in Enrollment.objects.filter(user_id=user.id).only("completed_lessons"):
+        completed_ids.update(enrollment.completed_lessons or [])
+    study_minutes = _sum_minutes(
+        CourseLesson.objects.filter(id__in=completed_ids).values_list("duration", flat=True)
+    )
 
     return {
         "enrolled_courses_count": enrolled_count,
         "certificates_count": certificates_count,
-        "total_study_hours": round(total_study_hours, 1),
+        "completed_lessons_count": completed,
+        "total_lessons_count": total,
+        "study_minutes": study_minutes,
+        "total_study_hours": round(study_minutes / 60, 1),
         "average_progress": round(average_progress, 1),
     }
 
@@ -71,19 +123,18 @@ def get_enrolled_courses(user) -> List[dict]:
         course = enrollment.course
         if not course:
             continue
-        total_lessons = sum(s.lessons.count() for s in course.sections.all())
-        completed = len(enrollment.completed_lessons or [])
-        progress = (completed / total_lessons * 100) if total_lessons else 0.0
+        last_activity = max(
+            [d for d in (enrollment.completed_at, enrollment.enrolled_at) if d] + _attempt_times(enrollment),
+            default=None,
+        )
         out.append(
             {
                 "id": course.id,
                 "title": course.title,
-                "progress": round(progress, 1),
-                "last_activity_timestamp": (
-                    course.updated_at.isoformat() if course.updated_at else None
-                ),
-                "image_url": course.image_url
-                or f"https://picsum.photos/seed/{course.id}/300/200",
+                # Même calcul que la fiche cours (leçons et quiz).
+                "progress": round(enrollment.progress_percentage or 0, 1),
+                "last_activity_timestamp": last_activity.isoformat() if last_activity else None,
+                "image_url": course.image_url or None,
             }
         )
     return out
@@ -111,20 +162,22 @@ def get_weekly_activity(user) -> List[dict]:
     Approximation: we don't track per-lesson completion timestamps, so we use
     enrollment.enrolled_at / completed_at as proxies for activity on that day.
     """
-    today = timezone.now().date()
-    days_labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-    activities = []
-    for i in range(7):
-        day_date = today - timedelta(days=6 - i)
-        # how many enrollments were created or completed that day
-        touched = Enrollment.objects.filter(user_id=user.id).filter(
-            Q(enrolled_at__date=day_date) | Q(completed_at__date=day_date)
-        ).count()
-        # heuristic: 0.5h per touched enrollment
-        activities.append(
-            {"day_of_week": days_labels[i], "study_hours": round(touched * 0.5, 1)}
-        )
-    return activities
+    today = timezone.localdate()
+    days_labels = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
+    start = today - timedelta(days=6)
+    counts = {start + timedelta(days=i): 0 for i in range(7)}
+
+    for enrollment in Enrollment.objects.filter(user_id=user.id):
+        stamps = [d for d in (enrollment.enrolled_at, enrollment.completed_at) if d] + _attempt_times(enrollment)
+        for stamp in stamps:
+            day = timezone.localtime(stamp).date()
+            if day in counts:
+                counts[day] += 1
+
+    return [
+        {"day_of_week": days_labels[day.weekday()], "date": day.isoformat(), "activities": count}
+        for day, count in counts.items()
+    ]
 
 
 # --------------------------------------------------------------------------- #
@@ -137,19 +190,26 @@ def get_recommended_courses(user) -> List[dict]:
     courses = (
         Course.objects.filter(status=CourseStatus.PUBLISHED)
         .exclude(id__in=list(enrolled_ids))
-        .select_related("instructor")[:3]
+        .select_related("instructor")
+        .prefetch_related("sections__lessons")
+        .order_by("-created_at")[:4]
     )
-    return [
-        {
-            "id": c.id,
-            "title": c.title,
-            "category": c.category,
-            "instructor_name": getattr(c.instructor, "name", "Instructor"),
-            "duration_weeks": 6,
-            "image_url": c.image_url or f"https://picsum.photos/seed/{c.id}/300/200",
-        }
-        for c in courses
-    ]
+    out = []
+    for c in courses:
+        durations = [lesson.duration for section in c.sections.all() for lesson in section.lessons.all()]
+        minutes = _sum_minutes(durations)
+        out.append(
+            {
+                "id": c.id,
+                "title": c.title,
+                "category": c.category,
+                "instructor_name": getattr(c.instructor, "name", None) or "Formateur",
+                "lessons_count": len(durations),
+                "duration_minutes": minutes or None,
+                "image_url": c.image_url or None,
+            }
+        )
+    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -164,7 +224,7 @@ def get_recent_certificates(user) -> List[dict]:
     return [
         {
             "id": cert.id,
-            "course_name": cert.course.title if cert.course else "Unknown Course",
+            "course_name": cert.course.title if cert.course else "Cours supprimé",
             "date_obtained": cert.issue_date.strftime("%Y-%m-%d")
             if cert.issue_date
             else None,

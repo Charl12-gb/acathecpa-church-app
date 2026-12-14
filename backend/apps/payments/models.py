@@ -57,6 +57,19 @@ class Payment(models.Model):
     transaction_ref = models.CharField(
         max_length=255, unique=True, blank=True, null=True, db_index=True
     )
+    # Payment provider ("feexpay", "simulation") and its own reference.
+    provider = models.CharField(max_length=20, default="simulation")
+    provider_reference = models.CharField(
+        max_length=128, unique=True, blank=True, null=True
+    )
+    # FeexPay channel (mtn, moov, celtiis_bj, card…) and the paying number.
+    channel = models.CharField(max_length=32, blank=True, null=True)
+    phone_number = models.CharField(max_length=32, blank=True, null=True)
+    # Card / Wave / Orange: page where the customer completes the payment.
+    payment_url = models.CharField(max_length=1024, blank=True, null=True)
+    # Provider code explaining a failure (e.g. LOW_BALANCE…, PAYER_NOT_FOUND).
+    failure_reason = models.CharField(max_length=128, blank=True, null=True)
+    last_checked_at = models.DateTimeField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     completed_at = models.DateTimeField(blank=True, null=True)
 

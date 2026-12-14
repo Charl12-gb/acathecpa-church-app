@@ -1,8 +1,94 @@
+from urllib.parse import parse_qs, urlparse
+
+from django.conf import settings
+from django.http.request import split_domain_port, validate_host
 from rest_framework import serializers
 
 from apps.accounts.serializers import PublicUserSerializer
 
 from .models import Category, Course, CourseLesson, CourseSection, CourseTest, TestQuestion
+
+
+# --------------------------------------------------------------------------- #
+# Video links (lessons and sections)
+# --------------------------------------------------------------------------- #
+# A lesson video is played in an <iframe> on the student side: only accept
+# absolute links to YouTube, Vimeo or a file uploaded on the platform itself.
+UPLOADED_MEDIA_PREFIX = "/media/uploads/"
+VIDEO_URL_HELP = (
+    "Indiquez le lien complet d'une vidéo YouTube ou Vimeo "
+    "(ex. https://www.youtube.com/watch?v=…), ou téléversez la vidéo."
+)
+
+
+def _host_in(host: str, domains: tuple[str, ...]) -> bool:
+    return any(host == d or host.endswith("." + d) for d in domains)
+
+
+def _is_platform_host(host: str, request=None) -> bool:
+    if request is not None:
+        own_host, _ = split_domain_port(request.get_host())
+        if host == own_host:
+            return True
+    return validate_host(host, settings.ALLOWED_HOSTS)
+
+
+def video_url_error(url: str, request=None) -> str | None:
+    """French error message if `url` is not an accepted video link, else None."""
+    parsed = urlparse(url.strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https") or not host:
+        return VIDEO_URL_HELP
+    path = parsed.path or ""
+    segments = [s for s in path.split("/") if s]
+    if _host_in(host, ("youtube.com", "youtube-nocookie.com")):
+        if path == "/watch" and parse_qs(parsed.query).get("v", [""])[0]:
+            return None
+        if len(segments) >= 2 and segments[0] in ("embed", "shorts", "live", "v"):
+            return None
+        return "Ce lien YouTube ne mène pas à une vidéo. " + VIDEO_URL_HELP
+    if host == "youtu.be":
+        return None if segments else "Ce lien YouTube ne mène pas à une vidéo. " + VIDEO_URL_HELP
+    if _host_in(host, ("vimeo.com",)):
+        if any(s.isdigit() for s in segments):
+            return None
+        return "Ce lien Vimeo ne mène pas à une vidéo. " + VIDEO_URL_HELP
+    if path.startswith(UPLOADED_MEDIA_PREFIX) and _is_platform_host(host, request):
+        return None
+    return "Seules les vidéos YouTube, Vimeo ou téléversées sur la plateforme sont acceptées."
+
+
+# --------------------------------------------------------------------------- #
+# Titles: plain text only (defence in depth against HTML injection)
+# --------------------------------------------------------------------------- #
+TITLE_HTML_MESSAGE = "Le titre ne peut pas contenir les caractères < ou >."
+
+
+class PlainTitleMixin:
+    """`title` is shown on pages, emails and certificates: no `<` or `>`."""
+
+    def validate_title(self, value):
+        if value and ("<" in value or ">" in value):
+            raise serializers.ValidationError(TITLE_HTML_MESSAGE)
+        return value
+
+
+class VideoUrlMixin:
+    """`video_url` must be empty or an accepted video link (see video_url_error)."""
+
+    def validate_video_url(self, value):
+        if value is None or not str(value).strip():
+            return None
+        value = str(value).strip()
+        request = self.context.get("request")
+        # Older uploads were stored as a path: make it absolute, so the player
+        # never resolves it against the front-end's own address.
+        if request is not None and value.startswith(UPLOADED_MEDIA_PREFIX):
+            value = request.build_absolute_uri(value)
+        error = video_url_error(value, request)
+        if error:
+            raise serializers.ValidationError(error)
+        return value
 
 
 # --------------------------------------------------------------------------- #
@@ -50,7 +136,7 @@ class TestQuestionWriteSerializer(serializers.ModelSerializer):
 # --------------------------------------------------------------------------- #
 # Test
 # --------------------------------------------------------------------------- #
-class CourseTestSerializer(serializers.ModelSerializer):
+class CourseTestSerializer(PlainTitleMixin, serializers.ModelSerializer):
     questions = TestQuestionWriteSerializer(many=True, required=False)
     section_id = serializers.IntegerField(read_only=True, allow_null=True)
 
@@ -86,7 +172,7 @@ class CourseTestSerializer(serializers.ModelSerializer):
 # --------------------------------------------------------------------------- #
 # Lesson
 # --------------------------------------------------------------------------- #
-class CourseLessonSerializer(serializers.ModelSerializer):
+class CourseLessonSerializer(PlainTitleMixin, VideoUrlMixin, serializers.ModelSerializer):
     section_id = serializers.IntegerField(read_only=True)
 
     class Meta:
@@ -117,7 +203,7 @@ class CourseSectionSerializer(serializers.ModelSerializer):
         read_only_fields = ("id", "course", "course_id", "lessons", "test")
 
 
-class CourseSectionWriteSerializer(serializers.ModelSerializer):
+class CourseSectionWriteSerializer(PlainTitleMixin, VideoUrlMixin, serializers.ModelSerializer):
     """Allows creating a section together with an optional embedded test."""
     test = CourseTestSerializer(required=False, allow_null=True)
 
@@ -207,7 +293,7 @@ class CourseDetailSerializer(CourseListSerializer):
         fields = CourseListSerializer.Meta.fields + ("sections",)
 
 
-class CourseWriteSerializer(serializers.ModelSerializer):
+class CourseWriteSerializer(PlainTitleMixin, serializers.ModelSerializer):
     class Meta:
         model = Course
         fields = (
@@ -216,3 +302,20 @@ class CourseWriteSerializer(serializers.ModelSerializer):
             "objectives", "prerequisites", "points_required_for_certificate",
         )
         read_only_fields = ("id",)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        # Price rules, checked on creation and whenever the price or the
+        # "free" flag is sent (a status-only PATCH leaves old courses alone).
+        if self.instance is None or "price" in attrs or "is_free" in attrs:
+            is_free = attrs.get("is_free", getattr(self.instance, "is_free", False))
+            price = attrs.get("price", getattr(self.instance, "price", None))
+            if price is not None and price < 0:
+                raise serializers.ValidationError({"price": "Le prix ne peut pas être négatif."})
+            if is_free:
+                attrs["price"] = 0
+            elif not price:
+                raise serializers.ValidationError({
+                    "price": "Indiquez un prix supérieur à 0 pour un cours payant, ou cochez « Cours gratuit ».",
+                })
+        return attrs

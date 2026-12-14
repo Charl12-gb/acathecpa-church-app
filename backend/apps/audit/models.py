@@ -4,6 +4,8 @@ from django.db import models
 
 
 class AuditAction(models.TextChoices):
+    USER_CREATED = "user.created", "Compte créé par un administrateur"
+    USER_UPDATED = "user.updated", "Profil modifié par un administrateur"
     USER_ROLE_CHANGED = "user.role_changed", "Changement de rôle"
     USER_DEACTIVATED = "user.deactivated", "Compte désactivé"
     USER_REACTIVATED = "user.reactivated", "Compte réactivé"
@@ -16,6 +18,9 @@ class AuditAction(models.TextChoices):
     USER_PERMISSION_REMOVED = "user.permission_override_removed", "Dérogation supprimée"
     CONTENT_STATUS_CHANGED = "content.status_changed", "Statut d'un contenu modifié"
     CONTENT_DELETED = "content.deleted", "Contenu supprimé"
+    COURSE_STATUS_CHANGED = "course.status_changed", "Statut d'un cours modifié"
+    COURSE_REASSIGNED = "course.reassigned", "Cours confié à un autre formateur"
+    COURSE_DELETED = "course.deleted", "Cours supprimé"
 
 
 class AuditLog(models.Model):

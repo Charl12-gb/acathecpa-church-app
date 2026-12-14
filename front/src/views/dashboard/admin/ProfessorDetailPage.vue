@@ -5,6 +5,13 @@ import { RouterLink } from 'vue-router'
 import { getProfessor } from '../../../services/api/professor'
 import { fetchAdminProfessors, fetchAdminProfessorCourses } from '../../../services/api/adminDashboardService'
 import type { Course } from '../../../types/api/courseTypes'
+import { getApiErrorMessage } from '../../../services/api/errors'
+import { courseStatusLabel } from '../../../services/api/adminCourses'
+
+const formatDate = (iso?: string | null) =>
+  iso ? new Date(iso).toLocaleDateString('fr-FR', { dateStyle: 'medium' }) : '—'
+const formatDateTime = (iso?: string | null) =>
+  iso ? new Date(iso).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }) : '—'
 
 const route = useRoute()
 const isLoading = ref(false)
@@ -36,6 +43,11 @@ const socialIconMap: Record<string, string> = {
   website: 'bi bi-globe2',
 }
 const socialIcon = (key: string) => socialIconMap[key.toLowerCase()] || 'bi bi-link-45deg'
+const SOCIAL_LABELS: Record<string, string> = {
+  linkedin: 'LinkedIn', twitter: 'Twitter / X', facebook: 'Facebook', instagram: 'Instagram', youtube: 'YouTube',
+  github: 'GitHub', website: 'Site web', orcid: 'ORCID', google_scholar: 'Google Scholar',
+}
+const socialLabel = (key: string) => SOCIAL_LABELS[key.toLowerCase()] ?? key
 
 const loadProfessorDetails = async () => {
   isLoading.value = true
@@ -51,7 +63,7 @@ const loadProfessorDetails = async () => {
     insight.value = insights.find((p) => p.id === professorId.value) || null
     courses.value = await fetchAdminProfessorCourses(professorId.value)
   } catch (err: any) {
-    error.value = err?.response?.data?.detail || err?.message || 'Erreur lors du chargement du professeur.'
+    error.value = getApiErrorMessage(err, 'Impossible de charger ce professeur.')
   } finally {
     isLoading.value = false
   }
@@ -93,7 +105,7 @@ onMounted(loadProfessorDetails)
             <span>{{ professor.name ? professor.name.charAt(0).toUpperCase() : 'P' }}</span>
           </div>
           <div class="profile-identity">
-            <h2 class="profile-name">{{ professor.name || 'N/A' }}</h2>
+            <h2 class="profile-name">{{ professor.name || professor.email }}</h2>
             <p class="profile-spec">
               {{ insight?.specialization || professor.professor_profile?.specialization || 'Spécialisation non définie' }}
             </p>
@@ -106,7 +118,7 @@ onMounted(loadProfessorDetails)
                 <i class="bi bi-geo-alt me-1"></i>{{ professor.country }}
               </span>
               <span class="info-pill">
-                <i class="bi bi-calendar3 me-1"></i>Inscrit le {{ professor.created_at ? new Date(professor.created_at).toLocaleDateString() : 'N/A' }}
+                <i class="bi bi-calendar3 me-1"></i>Inscrit le {{ formatDate(professor.created_at) }}
               </span>
             </div>
           </div>
@@ -187,7 +199,7 @@ onMounted(loadProfessorDetails)
               <div class="info-row-icon"><i class="bi bi-clock-history"></i></div>
               <div>
                 <div class="info-row-label">Dernière publication</div>
-                <div class="info-row-value">{{ new Date(insight.latest_course_published_at).toLocaleString() }}</div>
+                <div class="info-row-value">{{ formatDateTime(insight.latest_course_published_at) }}</div>
               </div>
             </div>
           </div>
@@ -227,7 +239,7 @@ onMounted(loadProfessorDetails)
                 rel="noopener noreferrer"
               >
                 <i :class="socialIcon(entry.key)"></i>
-                <span>{{ entry.key }}</span>
+                <span>{{ socialLabel(entry.key) }}</span>
                 <i class="bi bi-box-arrow-up-right ms-auto"></i>
               </a>
             </div>
@@ -258,7 +270,7 @@ onMounted(loadProfessorDetails)
                     <th>Catégorie</th>
                     <th>Statut</th>
                     <th>Créé le</th>
-                    <th>Maj le</th>
+                    <th>Mis à jour le</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -267,14 +279,14 @@ onMounted(loadProfessorDetails)
                       <div class="fw-semibold text-dark">{{ course.title }}</div>
                       <small class="text-muted">{{ course.short_description || course.description || 'Sans description' }}</small>
                     </td>
-                    <td><span class="spec-pill-sm">{{ course.category || 'N/A' }}</span></td>
+                    <td><span class="spec-pill-sm">{{ course.category || 'Sans catégorie' }}</span></td>
                     <td>
                       <span :class="['status-pill-sm', course.status === 'published' ? 'status-active' : 'status-inactive']">
-                        {{ course.status === 'published' ? 'Publié' : 'Brouillon' }}
+                        {{ courseStatusLabel(course.status) }}
                       </span>
                     </td>
-                    <td class="text-nowrap">{{ new Date(course.created_at).toLocaleDateString() }}</td>
-                    <td class="text-nowrap">{{ new Date(course.updated_at).toLocaleDateString() }}</td>
+                    <td class="text-nowrap">{{ formatDate(course.created_at) }}</td>
+                    <td class="text-nowrap">{{ formatDate(course.updated_at) }}</td>
                   </tr>
                 </tbody>
               </table>
@@ -289,7 +301,7 @@ onMounted(loadProfessorDetails)
             <div class="row g-4">
               <!-- Education timeline -->
               <div :class="professor.professor_profile?.experience?.length ? 'col-md-6' : 'col-12'" v-if="professor.professor_profile?.education?.length">
-                <h6 class="timeline-heading"><i class="bi bi-book me-1"></i> Éducation</h6>
+                <h6 class="timeline-heading"><i class="bi bi-book me-1"></i> Formation</h6>
                 <div class="timeline">
                   <div v-for="(edu, idx) in professor.professor_profile.education" :key="`edu-${idx}`" class="timeline-item">
                     <div class="timeline-dot"></div>

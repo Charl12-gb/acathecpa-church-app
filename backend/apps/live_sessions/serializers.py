@@ -1,17 +1,30 @@
 from __future__ import annotations
 
+from datetime import timedelta
+
+from django.utils import timezone
 from rest_framework import serializers
 
-from apps.accounts.serializers import UserSerializer
+from apps.accounts.serializers import PublicUserSerializer
 
 from .models import LiveSession, LiveSessionStatus
+
+# A session programmed « now » reaches the server a little later: tolerate it.
+PAST_TOLERANCE = timedelta(minutes=5)
+PAST_DATE_MESSAGE = "La date et l'heure de la session sont déjà passées : choisissez un moment à venir."
+
+
+def assert_not_past(value):
+    if value < timezone.now() - PAST_TOLERANCE:
+        raise serializers.ValidationError({"scheduled_for": PAST_DATE_MESSAGE})
 
 
 class LiveSessionSerializer(serializers.ModelSerializer):
     host_id = serializers.IntegerField(read_only=True)
     course_id = serializers.IntegerField(read_only=True, allow_null=True)
     host_name = serializers.CharField(source="host.name", read_only=True)
-    host = UserSerializer(read_only=True)
+    # Students see the sessions of their courses: only the host's public profile.
+    host = PublicUserSerializer(read_only=True)
 
     class Meta:
         model = LiveSession
@@ -56,6 +69,11 @@ class LiveSessionCreateSerializer(serializers.Serializer):
     )
     meeting_room_name = serializers.CharField(required=False, allow_null=True)
 
+    def validate(self, attrs):
+        if attrs.get("status", LiveSessionStatus.SCHEDULED) == LiveSessionStatus.SCHEDULED:
+            assert_not_past(attrs["scheduled_for"])
+        return attrs
+
 
 class LiveSessionUpdateSerializer(serializers.Serializer):
     title = serializers.CharField(max_length=255, required=False)
@@ -64,6 +82,16 @@ class LiveSessionUpdateSerializer(serializers.Serializer):
     duration_minutes = serializers.IntegerField(required=False, allow_null=True)
     status = serializers.ChoiceField(choices=LiveSessionStatus.choices, required=False)
     meeting_room_name = serializers.CharField(required=False, allow_null=True)
+
+    def validate(self, attrs):
+        # Moving a scheduled session: the new date must be ahead.
+        session = self.context.get("session")
+        status = attrs.get("status", getattr(session, "status", LiveSessionStatus.SCHEDULED))
+        if "scheduled_for" in attrs and status == LiveSessionStatus.SCHEDULED:
+            unchanged = session is not None and attrs["scheduled_for"] == session.scheduled_for
+            if not unchanged:
+                assert_not_past(attrs["scheduled_for"])
+        return attrs
 
 
 class LiveSessionStatusUpdateSerializer(serializers.Serializer):
@@ -75,6 +103,11 @@ class LiveSessionRescheduleSerializer(serializers.Serializer):
     duration_minutes = serializers.IntegerField(required=False, allow_null=True)
     title = serializers.CharField(required=False, allow_null=True)
     description = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+
+    def validate_scheduled_for(self, value):
+        if value < timezone.now() - PAST_TOLERANCE:
+            raise serializers.ValidationError(PAST_DATE_MESSAGE)
+        return value
 
 
 class JitsiJoinResponseSerializer(serializers.Serializer):

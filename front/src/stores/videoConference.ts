@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import apiClient from '../services/api'
+import { getApiErrorMessage } from '../services/api/errors'
 
 export interface Participant {
   uid: number
@@ -84,6 +85,11 @@ export const useVideoConferenceStore = defineStore('videoConference', () => {
   async function createLocalTracks() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true })
+      // The browser may answer after the user already joined (or left): drop it.
+      if (isJoined.value) {
+        stream.getTracks().forEach(t => t.stop())
+        return
+      }
       const audio = stream.getAudioTracks()[0]
       const video = stream.getVideoTracks()[0]
 
@@ -95,7 +101,7 @@ export const useVideoConferenceStore = defineStore('videoConference', () => {
       }
     } catch (e: any) {
       console.error('Failed to create local tracks:', e)
-      error.value = "Impossible d'accéder à la caméra/microphone"
+      error.value = "Impossible d'accéder à la caméra ou au micro (aperçu seulement : vous pouvez tout de même rejoindre la session)."
     }
   }
 
@@ -119,6 +125,8 @@ export const useVideoConferenceStore = defineStore('videoConference', () => {
     try {
       const { data: joinConfig } = await apiClient.post(`/live-sessions/${sessionId}/join`)
 
+      // The Jitsi room opens the camera itself: free the preview first.
+      disposeLocalTracks()
       const joinUrl = new URL(joinConfig.url)
       if (joinConfig.jwt) {
         joinUrl.searchParams.set('jwt', joinConfig.jwt)
@@ -137,7 +145,12 @@ export const useVideoConferenceStore = defineStore('videoConference', () => {
       activeSessionId.value = sessionId
 
     } catch (e: any) {
-      error.value = e?.response?.data?.detail || e?.message || 'Erreur de connexion'
+      // 503: the API words it for the audience (precise for the trainers,
+      // neutral for the students); getApiErrorMessage hides 5xx details.
+      const detail = e?.response?.data?.detail
+      error.value = e?.response?.status === 503 && typeof detail === 'string'
+        ? detail
+        : getApiErrorMessage(e, 'Impossible de rejoindre la session pour le moment.')
       throw e
     }
   }

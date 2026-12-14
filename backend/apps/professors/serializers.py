@@ -7,14 +7,27 @@ from apps.accounts.models import ProfessorProfile, User
 from apps.accounts.serializers import (
     ProfessorProfileSerializer,
     UserSerializer,
+    clean_name,
+    clean_phone,
 )
+from apps.team.validators import clean_social_links
+
+NAME_REQUIRED = "Le nom du professeur est requis."
+SPECIALIZATION_REQUIRED = "La spécialisation est requise."
+
+
+class _SocialLinksMixin:
+    def validate_social_links(self, value):
+        return clean_social_links(value)
 
 
 # --------------------------------------------------------------------------- #
 # Profile create/update payloads
 # --------------------------------------------------------------------------- #
-class ProfessorProfileCreateForExistingUserSerializer(serializers.ModelSerializer):
-    specialization = serializers.CharField(min_length=1)
+class ProfessorProfileCreateForExistingUserSerializer(_SocialLinksMixin, serializers.ModelSerializer):
+    specialization = serializers.CharField(
+        min_length=1, error_messages={"blank": SPECIALIZATION_REQUIRED, "required": SPECIALIZATION_REQUIRED}
+    )
 
     class Meta:
         model = ProfessorProfile
@@ -23,7 +36,7 @@ class ProfessorProfileCreateForExistingUserSerializer(serializers.ModelSerialize
         )
 
 
-class ProfessorProfileUpdateSerializer(serializers.ModelSerializer):
+class ProfessorProfileUpdateSerializer(_SocialLinksMixin, serializers.ModelSerializer):
     class Meta:
         model = ProfessorProfile
         fields = (
@@ -32,7 +45,7 @@ class ProfessorProfileUpdateSerializer(serializers.ModelSerializer):
         extra_kwargs = {f: {"required": False} for f in fields}
 
 
-class ProfessorUserAndProfileCreateSerializer(serializers.Serializer):
+class ProfessorUserAndProfileCreateSerializer(_SocialLinksMixin, serializers.Serializer):
     """
     Flat payload to create both a `User` (with role=professor) and a
     `ProfessorProfile`. Mirrors FastAPI's `ProfessorUserAndProfileCreate`.
@@ -40,18 +53,34 @@ class ProfessorUserAndProfileCreateSerializer(serializers.Serializer):
     # User fields
     email = serializers.EmailField()
     password = serializers.CharField(min_length=8, write_only=True)
-    name = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    # Without a name the professor would show up as "N/A" everywhere.
+    name = serializers.CharField(
+        max_length=255, error_messages={"blank": NAME_REQUIRED, "required": NAME_REQUIRED, "null": NAME_REQUIRED}
+    )
     phone = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     country = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     birthdate = serializers.CharField(required=False, allow_null=True, allow_blank=True)
 
     # Profile fields
-    specialization = serializers.CharField(min_length=1)
+    specialization = serializers.CharField(
+        min_length=1, error_messages={"blank": SPECIALIZATION_REQUIRED, "required": SPECIALIZATION_REQUIRED}
+    )
     bio = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     education = serializers.JSONField(required=False)
     experience = serializers.JSONField(required=False)
     skills = serializers.JSONField(required=False)
     social_links = serializers.JSONField(required=False)
+
+    # Same rules as the accounts forms: no HTML in a name, an international phone
+    # number (normalised to "+229…") that no other account uses.
+    def validate_name(self, value):
+        value = clean_name(value)
+        if not value:
+            raise serializers.ValidationError(NAME_REQUIRED)
+        return value
+
+    def validate_phone(self, value):
+        return clean_phone(value)
 
 
 # --------------------------------------------------------------------------- #
@@ -94,7 +123,8 @@ class UserDistributionSerializer(serializers.Serializer):
 
 
 class MonthlyRegistrationSerializer(serializers.Serializer):
-    month = serializers.CharField()
+    month = serializers.CharField()  # French short label: "août", "déc."…
+    month_start = serializers.CharField()  # ISO date of the 1st of the month
     count = serializers.IntegerField()
 
 

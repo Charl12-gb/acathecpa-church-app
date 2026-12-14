@@ -74,14 +74,15 @@ class CreateProfessorView(APIView):
         serializer = ProfessorUserAndProfileCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         result = services.create_professor_user_and_profile(serializer.validated_data)
+        # Reported on the field itself, so the form can show it under the input.
         if result == "EmailAlreadyExists":
             return Response(
-                {"detail": "Un utilisateur avec cet email existe déjà."},
+                {"email": ["Un compte existe déjà avec cette adresse email."]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         if result == "PhoneAlreadyExists":
             return Response(
-                {"detail": "Un utilisateur avec ce numéro de téléphone existe déjà."},
+                {"phone": ["Un compte existe déjà avec ce numéro de téléphone."]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         if result == "ProfessorRoleMissing":

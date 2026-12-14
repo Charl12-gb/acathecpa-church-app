@@ -51,7 +51,7 @@ def main() -> None:
     from apps.enrollments.models import Enrollment
     from apps.permissions.models import Role
 
-    prof = User(email="prof.e2e@acathecpa.test", name="Prof. Aminata Diallo",
+    prof = User(email="prof.e2e@acathecpa.test", name="Prof. Aminata Diallo", email_verified=True,
                 role=Role.objects.get(name="professor"))
     prof.set_password("Password123!")
     prof.save()
@@ -101,7 +101,7 @@ def main() -> None:
     fq = CourseTest.objects.create(section=fs1, title="Quiz TVA", passing_score=50, max_attempts=3)
     TestQuestion.objects.create(test=fq, question_text="Taux normal de TVA ?", points=1,
                                 options=[{"text": "18 %", "is_correct": True}, {"text": "5 %", "is_correct": False}])
-    koffi = User(email="koffi.e2e@acathecpa.test", name="Koffi Mensah", role=Role.objects.get(name="student"))
+    koffi = User(email="koffi.e2e@acathecpa.test", name="Koffi Mensah", email_verified=True, role=Role.objects.get(name="student"))
     koffi.set_password("Password123!")
     koffi.save()
     Enrollment.objects.create(
@@ -123,7 +123,7 @@ def main() -> None:
         content_body="<p>Chaque entreprise déclare sa TVA chaque mois.</p>",
     )
     # A draft by another author, moderated then deleted by an admin.
-    autre = User(email="autre.prof.e2e@acathecpa.test", name="Prof. Kossi Agbo", role=Role.objects.get(name="professor"))
+    autre = User(email="autre.prof.e2e@acathecpa.test", name="Prof. Kossi Agbo", email_verified=True, role=Role.objects.get(name="professor"))
     autre.set_password("Password123!")
     autre.save()
     Content.objects.create(title="Brouillon à modérer", type="podcast", format="text", status="draft",
@@ -132,7 +132,7 @@ def main() -> None:
     # A paying student of the OHADA course, deleted for good by the super admin.
     from apps.payments.models import Payment, PaymentStatus
 
-    yao = User(email="yao.e2e@acathecpa.test", name="Yao Adjo", role=Role.objects.get(name="student"))
+    yao = User(email="yao.e2e@acathecpa.test", name="Yao Adjo", email_verified=True, role=Role.objects.get(name="student"))
     yao.set_password("Password123!")
     yao.save()
     Payment.objects.create(user=yao, course=course, amount=15000, status=PaymentStatus.COMPLETED,
@@ -145,7 +145,7 @@ def main() -> None:
         ("super.e2e@acathecpa.test", "Super Admin", "super_admin"),
         ("nouveau.e2e@acathecpa.test", "Nouvel Inscrit", "student"),
     ]:
-        u = User(email=email, name=name, role=Role.objects.get(name=role))
+        u = User(email=email, name=name, email_verified=True, role=Role.objects.get(name=role))
         u.set_password("Password123!")
         u.save()
     print(f"e2e database ready: {db_path}")

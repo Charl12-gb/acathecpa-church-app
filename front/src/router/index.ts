@@ -18,6 +18,7 @@ import TermsPage from '../views/public/TermsPage.vue'
 import PrivacyPage from '../views/public/PrivacyPage.vue'
 import NotFoundPage from '../views/public/NotFoundPage.vue'
 import VerifyEmailPage from '../views/auth/VerifyEmailPage.vue'
+import PaymentReturnPage from '../views/payment/PaymentReturnPage.vue'
 
 // Private Pages
 import DashboardPage from '../views/dashboard/DashboardPage.vue'
@@ -52,6 +53,7 @@ import CategoriesPage from '../views/dashboard/admin/CategoriesPage.vue'
 import RolesPermissionsPage from '../views/dashboard/admin/RolesPermissionsPage.vue'
 import AuditLogPage from '../views/dashboard/admin/AuditLogPage.vue'
 import ContentsAdminPage from '../views/dashboard/admin/ContentsAdminPage.vue'
+import AdminCoursesPage from '../views/dashboard/admin/AdminCoursesPage.vue'
 import { UserRole } from '../types/api/userTypes'
 
 const router = createRouter({
@@ -85,6 +87,13 @@ const router = createRouter({
     { path: '/confidentialite', name: 'privacy', component: PrivacyPage },
     // Link from the sign-up email (works signed in or not)
     { path: '/verify-email', name: 'verify-email', component: VerifyEmailPage },
+    // Retour de la page de paiement FeexPay (carte, Wave, Orange)
+    {
+      path: '/paiement/retour',
+      name: 'payment-return',
+      component: PaymentReturnPage,
+      meta: { requiresAuth: true }
+    },
     
     // Protected routes
     { 
@@ -103,27 +112,29 @@ const router = createRouter({
       path: '/my-content', 
       name: 'my-content', 
       component: MyContentPage,
-      meta: { requiresAuth: true, layout: 'dashboard' }
+      // Seuls les professeurs et l'administration publient des contenus.
+      meta: { requiresAuth: true, minRole: 'professor', layout: 'dashboard' }
     },
     { 
       path: '/content/editor/:id?', 
       name: 'content-editor', 
       component: ContentEditorPage,
-      meta: { requiresAuth: true, layout: 'dashboard' }
+      meta: { requiresAuth: true, minRole: 'professor', layout: 'dashboard' }
     },
     
-    // Catalogue public (accessible sans connexion)
+    // Catalogue public (accessible sans connexion) : mise en page publique pour un
+    // visiteur, mise en page du tableau de bord pour un utilisateur connecté.
     {
       path: '/browse-courses',
       name: 'browse-courses',
       component: BrowseCoursesPage,
-      meta: { layout: 'dashboard' }
+      meta: { layout: 'auto' }
     },
     {
       path: '/course/:id',
       name: 'course-detail',
       component: CourseDetailPage,
-      meta: { layout: 'dashboard' }
+      meta: { layout: 'auto' }
     },
 
     // Student routes (accessible par student, professor, admin, super_admin)
@@ -192,6 +203,12 @@ const router = createRouter({
     },
     
     // Admin routes (accessible par admin, super_admin)
+    {
+      path: '/all-courses',
+      name: 'admin-courses',
+      component: AdminCoursesPage,
+      meta: { requiresAuth: true, minRole: 'admin', layout: 'dashboard' }
+    },
     { 
       path: '/manage-professors', 
       name: 'manage-professors', 
@@ -247,18 +264,19 @@ const router = createRouter({
       meta: { requiresAuth: true, minRole: 'admin', layout: 'dashboard' }
     },
 
-    // Super admin routes
+    // Consultables par l'administration ; seules les modifications de rôles
+    // restent réservées au super admin (contrôlé par l'API).
     {
       path: '/roles-permissions',
       name: 'roles-permissions',
       component: RolesPermissionsPage,
-      meta: { requiresAuth: true, minRole: 'super_admin', layout: 'dashboard' }
+      meta: { requiresAuth: true, minRole: 'admin', layout: 'dashboard' }
     },
     {
       path: '/audit-log',
       name: 'audit-log',
       component: AuditLogPage,
-      meta: { requiresAuth: true, minRole: 'super_admin', layout: 'dashboard' }
+      meta: { requiresAuth: true, minRole: 'admin', layout: 'dashboard' }
     },
 
     // Unknown address: explain instead of silently going home

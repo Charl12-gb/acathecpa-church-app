@@ -188,7 +188,7 @@ def get_admin_professors() -> List[dict]:
 
         out.append({
             "id": prof.id,
-            "name": prof.name or "N/A",
+            "name": prof.name or prof.email,
             "email": prof.email,
             "courses_count": prof_courses.count(),
             "published_courses_count": published.count(),
@@ -214,32 +214,52 @@ def get_courses_for_professor_admin(
     )
 
 
-def get_admin_recent_activities() -> List[dict]:
+# Codes of the admin dashboard's recent activities (translated by the front):
+#   course_created, user_registered, and every AuditAction value ("user.deactivated"…).
+ACTIVITY_COURSE_CREATED = "course_created"
+ACTIVITY_USER_REGISTERED = "user_registered"
+
+
+def get_admin_recent_activities(limit: int = 8) -> List[dict]:
+    """Latest courses, sign-ups and back-office actions (audit log), newest first."""
+    from apps.audit.models import AuditLog
+
     activities: List[dict] = []
 
-    for course in Course.objects.select_related("instructor").order_by("-created_at")[:3]:
-        instructor_name = "Unknown Instructor"
+    for course in Course.objects.select_related("instructor").order_by("-created_at")[:limit]:
+        instructor_name = "Formateur inconnu"
         if course.instructor:
             instructor_name = course.instructor.name or course.instructor.email
         activities.append({
             "id": f"course-{course.id}",
             "user_name": instructor_name,
-            "action": "created_course",
+            "action": ACTIVITY_COURSE_CREATED,
             "resource_name": course.title,
             "timestamp": course.created_at.isoformat(),
         })
 
-    for user in User.objects.order_by("-created_at")[:3]:
+    for user in User.objects.order_by("-created_at")[:limit]:
         activities.append({
             "id": f"user-{user.id}",
             "user_name": user.name or user.email,
-            "action": "Enregistrement d'un utilisateur ",
+            "action": ACTIVITY_USER_REGISTERED,
             "resource_name": user.email,
             "timestamp": user.created_at.isoformat(),
         })
 
+    entries = AuditLog.objects.select_related("actor").order_by("-created_at", "-id")[:limit]
+    for entry in entries:
+        actor = entry.actor
+        activities.append({
+            "id": f"audit-{entry.id}",
+            "user_name": (actor.name if actor and actor.name else entry.actor_email) or "Administration",
+            "action": entry.action,
+            "resource_name": entry.target_label,
+            "timestamp": entry.created_at.isoformat(),
+        })
+
     activities.sort(key=lambda x: x["timestamp"], reverse=True)
-    return activities[:5]
+    return activities[:limit]
 
 
 def get_admin_user_distribution() -> dict:
@@ -253,6 +273,12 @@ def get_admin_user_distribution() -> dict:
         "professors_count": _count_for("professor"),
         "admins_count": admins_count,
     }
+
+
+FRENCH_MONTHS = (
+    "janv.", "févr.", "mars", "avr.", "mai", "juin",
+    "juil.", "août", "sept.", "oct.", "nov.", "déc.",
+)
 
 
 def get_admin_monthly_registrations() -> List[dict]:
@@ -272,7 +298,11 @@ def get_admin_monthly_registrations() -> List[dict]:
         count = User.objects.filter(
             created_at__gte=month_start, created_at__lt=next_month
         ).count()
-        out.append({"month": month_start.strftime("%b"), "count": count})
+        out.append({
+            "month": FRENCH_MONTHS[month_start.month - 1],
+            "month_start": month_start.date().isoformat(),
+            "count": count,
+        })
     return out
 
 

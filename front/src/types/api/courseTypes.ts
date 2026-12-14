@@ -234,6 +234,12 @@ export interface CertificateDisplay {
   issue_date: string;
   certificate_url?: string | null;
   verification_code?: string | null;
+  /** Champs d'affichage du certificat (titulaire, lien de vérification, signataire). */
+  holder_name?: string;
+  verification_url?: string;
+  institution?: string;
+  signatory_name?: string;
+  signatory_title?: string;
 }
 
 export interface EnrollmentProgress {

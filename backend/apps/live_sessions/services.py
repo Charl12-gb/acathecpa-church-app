@@ -311,7 +311,10 @@ def notify_enrolled_students(session: LiveSession, rescheduled: bool) -> int:
     from apps.enrollments.models import Enrollment
 
     emails = list(
-        Enrollment.objects.filter(course_id=session.course_id, user__is_active=True)
+        # Seulement les étudiants qui veulent être prévenus (préférences du profil).
+        Enrollment.objects.filter(
+            course_id=session.course_id, user__is_active=True, user__notify_live_sessions=True
+        )
         .exclude(user__email="")
         .values_list("user__email", flat=True)
     )

@@ -42,12 +42,16 @@ def get_user_enrolled_courses(user_id: int, skip: int = 0, limit: int = 100):
 
 
 def get_certificate_by_id(certificate_id: int) -> Optional[Certificate]:
-    return Certificate.objects.filter(pk=certificate_id).select_related("course").first()
+    return Certificate.objects.filter(pk=certificate_id).select_related("course", "user").first()
 
 
 def get_certificate_by_code(code: str) -> Optional[Certificate]:
+    # Codes are typed by hand (employers, schools): ignore case and spaces.
+    code = (code or "").strip()
+    if not code:
+        return None
     return (
-        Certificate.objects.filter(verification_code=code)
+        Certificate.objects.filter(verification_code__iexact=code)
         .select_related("course", "user")
         .first()
     )
@@ -62,7 +66,7 @@ def get_certificate_for_course_by_user(
 def get_certificates_for_user(user_id: int, skip: int = 0, limit: int = 100):
     qs = (
         Certificate.objects.filter(user_id=user_id)
-        .select_related("course")
+        .select_related("course", "user")
         .order_by("-issue_date")
     )
     return list(qs[skip : skip + limit])
@@ -283,6 +287,32 @@ def grade_test(test: CourseTest, answers: dict) -> dict:
         "points_possible": possible,
         "questions_summary": summary,
     }
+
+
+def get_test_correction(user_id: int, course_id: int, test_id: int) -> Union[dict, str]:
+    """
+    Les bonnes réponses d'un quiz, données seulement une fois le quiz réussi ou
+    toutes les tentatives utilisées (sinon elles serviraient à tricher).
+    """
+    enrollment = get_enrollment(user_id, course_id)
+    if not enrollment:
+        return "NotEnrolled"
+    test = get_course_test(course_id, test_id)
+    if not test:
+        return "TestNotInCourse"
+    attempts = [a for a in (enrollment.test_attempts or []) if a.get("test_id") == test_id]
+    passed = any(a.get("passed") for a in attempts)
+    exhausted = bool(test.max_attempts) and len(attempts) >= test.max_attempts
+    if not (passed or exhausted):
+        return "CorrectionLocked"
+    questions = []
+    for q in test.questions.all():
+        options = [o for o in (q.options or []) if isinstance(o, dict)]
+        questions.append({
+            "question_id": q.id,
+            "correct_options": [i for i, o in enumerate(options) if o.get("is_correct")],
+        })
+    return {"test_id": test_id, "questions": questions}
 
 
 def count_attempts(enrollment: Enrollment, test_id: int) -> int:

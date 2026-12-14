@@ -2,9 +2,17 @@
   <div class="container-fluid py-4 roles-page">
     <h1 class="h3 mb-1">Rôles et permissions</h1>
     <p class="text-muted mb-4">
-      Les quatre rôles sont fixes. Vous réglez ce que peuvent faire les étudiants et les professeurs,
-      et vous pouvez accorder ou retirer une permission à une personne précise.
+      Les quatre rôles sont fixes. Le super administrateur règle ce que peuvent faire les étudiants et les professeurs,
+      et peut accorder ou retirer une permission à une personne précise.
     </p>
+
+    <div v-if="readOnly" class="alert alert-info d-flex gap-2 align-items-start read-only-notice" role="status">
+      <i class="bi bi-eye mt-1"></i>
+      <span>
+        <strong>Consultation seule.</strong> Seul un super administrateur peut modifier les permissions des rôles
+        et les dérogations individuelles.
+      </span>
+    </div>
 
     <div v-if="error" class="alert alert-danger d-flex justify-content-between align-items-center" role="alert">
       <span>{{ error }}</span>
@@ -26,8 +34,8 @@
               placeholder="Filtrer les permissions">
           </div>
           <p class="small text-muted mb-3">
-            <i class="bi bi-lock-fill"></i> L'admin a toutes les permissions sauf la gestion des rôles et des permissions ;
-            le super admin a tout. Ces deux colonnes ne se règlent pas.
+            <i class="bi bi-lock-fill"></i> L'administrateur a toutes les permissions sauf la gestion des rôles et des permissions ;
+            le super administrateur a tout. Ces deux colonnes ne se règlent pas.
           </p>
           <div class="table-responsive">
             <table class="table table-sm align-middle matrix">
@@ -50,7 +58,7 @@
                         :id="`p-${col.name}-${perm.permission}`"
                         :aria-label="`${perm.title} pour ${col.label}`"
                         :checked="hasLink(col.name, perm.id)"
-                        :disabled="busy.has(`${col.name}:${perm.id}`)"
+                        :disabled="readOnly || busy.has(`${col.name}:${perm.id}`)"
                         @change="toggle(col.name, perm)">
                       <i v-else-if="lockedGranted(col.name, perm.permission)" class="bi bi-check-lg text-success"
                         :title="`Toujours accordé au rôle ${col.label}`"></i>
@@ -70,7 +78,7 @@
           <h2 class="h5">Dérogations individuelles</h2>
           <p class="small text-muted">Ajouter une permission à une personne, ou lui en retirer une que son rôle lui donne.</p>
 
-          <form class="row g-2 align-items-end mb-4" @submit.prevent="createOverride">
+          <form v-if="!readOnly" class="row g-2 align-items-end mb-4" @submit.prevent="createOverride">
             <div class="col-md-4 position-relative">
               <label for="ov-user" class="form-label small">Utilisateur</label>
               <input id="ov-user" v-model.trim="userQuery" class="form-control" placeholder="Nom ou email" autocomplete="off"
@@ -110,7 +118,7 @@
               <span class="badge" :class="o.type === 'Add' ? 'bg-success' : 'bg-danger'">{{ o.type === 'Add' ? 'Accordée' : 'Retirée' }}</span>
               <strong>{{ o.permission.title }}</strong>
               <span class="text-muted">pour {{ o.user_name || o.user_email }} ({{ o.user_email }})</span>
-              <button type="button" class="btn btn-sm btn-outline-danger ms-auto" @click="deleteOverride(o)">Supprimer</button>
+              <button v-if="!readOnly" type="button" class="btn btn-sm btn-outline-danger ms-auto" @click="deleteOverride(o)">Supprimer</button>
             </li>
           </ul>
         </div>
@@ -127,6 +135,14 @@ import {
   type PermissionItem, type RoleItem, type RolePermissionLink, type UserOverride,
 } from '../../../services/api/permissions';
 import { getUsers } from '../../../services/api/user';
+import { getApiErrorMessage } from '../../../services/api/errors';
+import { confirmAction, notifySuccess } from '../../../services/ui/feedback';
+import { useAuthStore } from '../../../stores/auth';
+import { UserRole } from '../../../types/api/userTypes';
+
+// Admins see everything; only a super admin changes roles and overrides (enforced by the API too).
+const authStore = useAuthStore();
+const readOnly = computed(() => !authStore.hasRole(UserRole.SUPER_ADMIN));
 
 // Same list as SUPER_ADMIN_ONLY_PERMISSIONS on the server: never given to admins.
 const SUPER_ADMIN_ONLY = new Set([
@@ -138,8 +154,8 @@ const SUPER_ADMIN_ONLY = new Set([
 const columns = [
   { name: 'student', label: 'Étudiant', editable: true },
   { name: 'professor', label: 'Professeur', editable: true },
-  { name: 'admin', label: 'Admin', editable: false },
-  { name: 'super_admin', label: 'Super admin', editable: false },
+  { name: 'admin', label: 'Administrateur', editable: false },
+  { name: 'super_admin', label: 'Super administrateur', editable: false },
 ];
 
 const loading = ref(true);
@@ -168,9 +184,10 @@ const groups = computed(() => {
   return [...byCategory].map(([category, items]) => ({ category, items }));
 });
 
-const apiError = (err: any, fallback: string) => err.response?.data?.detail || fallback;
+const apiError = (err: unknown, fallback: string) => getApiErrorMessage(err, fallback);
 
 const toggle = async (roleName: string, perm: PermissionItem) => {
+  if (readOnly.value) return;
   const key = `${roleName}:${perm.id}`;
   busy.value.add(key);
   try {
@@ -211,21 +228,30 @@ const pickUser = (u: any) => {
 };
 
 const createOverride = async () => {
-  if (!selectedUser.value) return;
+  if (!selectedUser.value || readOnly.value) return;
   try {
     overrides.value.unshift(await addUserOverride(selectedUser.value.id, overrideForm.value.permissionId, overrideForm.value.type));
     selectedUser.value = null;
     userQuery.value = '';
     overrideForm.value.permissionId = '';
+    notifySuccess('Dérogation ajoutée.');
   } catch (err: any) {
     error.value = apiError(err, 'La dérogation n\'a pas pu être ajoutée.');
   }
 };
 
 const deleteOverride = async (o: UserOverride) => {
+  const confirmed = await confirmAction({
+    title: 'Supprimer cette dérogation ?',
+    text: `« ${o.permission.title} » pour ${o.user_name || o.user_email} : la personne retrouvera les permissions de son rôle.`,
+    confirmText: 'Supprimer',
+    danger: true,
+  });
+  if (!confirmed) return;
   try {
     await removeUserOverride(o.id);
     overrides.value = overrides.value.filter(x => x.id !== o.id);
+    notifySuccess('Dérogation supprimée.');
   } catch (err: any) {
     error.value = apiError(err, 'La dérogation n\'a pas pu être supprimée.');
   }
@@ -246,7 +272,9 @@ onMounted(async () => {
 
 <style scoped>
 .roles-page { max-width: 1100px; }
-.matrix th:not(:first-child), .matrix td:not(:first-child) { width: 110px; }
+.matrix th:not(:first-child), .matrix td:not(:first-child) { width: 96px; }
+.matrix td:first-child code { overflow-wrap: anywhere; }
+.matrix thead th:not(:first-child) { font-size: 0.8rem; white-space: normal; }
 .user-results {
   position: absolute;
   z-index: 10;

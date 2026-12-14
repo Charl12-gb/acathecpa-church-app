@@ -113,8 +113,9 @@
               <div class="col-md-3">
                 <img 
                   :src="coverOf(content)" 
-                  class="img-fluid rounded mb-3 mb-md-0"
+                  class="img-fluid rounded mb-3 mb-md-0 content-cover"
                   :alt="content.title"
+                  @error="fallbackImage(content.type === 'podcast' ? 'podcast' : 'article')($event)"
                 >
               </div>
               <div class="col-md-6">
@@ -133,15 +134,15 @@
                 <div class="d-flex flex-wrap gap-3 mb-3">
                   <div class="d-flex align-items-center">
                     <i class="bi bi-calendar me-2 text-muted"></i>
-                    <span>{{ new Date(content.created_at).toLocaleDateString() }}</span>
+                    <span>{{ new Date(content.created_at).toLocaleDateString('fr-FR') }}</span>
                   </div>
                   <div class="d-flex align-items-center">
                     <i class="bi bi-file-earmark me-2 text-muted"></i>
-                    <span>{{ content.type }}</span>
+                    <span>{{ content.type === 'podcast' ? 'Podcast' : 'Article' }}</span>
                   </div>
                   <div class="d-flex align-items-center">
                     <i class="bi bi-file-earmark-text me-2 text-muted"></i>
-                    <span>{{ content.format }}</span>
+                    <span>{{ formatLabel(content.format) }}</span>
                   </div>
                 </div>
 
@@ -199,17 +200,21 @@
 </template>
 
 <script setup lang="ts">
-// media_url may be an audio, video or PDF file: only use it as a cover when it is an image.
-const coverOf = (content: { media_url?: string | null }) =>
-  content.media_url && /\.(jpe?g|png|gif|webp|avif|svg)(\?|$)/i.test(content.media_url)
-    ? content.media_url
-    : 'https://placehold.co/400x200?text=Content'
-
+import { fallbackImage, formatLabel, imageOrPlaceholder } from '../../../services/ui/media'
+import { confirmAction, notifyError, notifySuccess } from '../../../services/ui/feedback'
+import { getApiErrorMessage } from '../../../services/api/errors'
 import { ref, computed, onMounted } from 'vue'
 import { useContentStore } from '../../../stores/content'
 import type { Content } from '../../../stores/content'
 import SearchableSelect from '../../../components/ui/SearchableSelect.vue'
 import PageLoader from '../../../components/ui/PageLoader.vue'
+
+// media_url may be an audio, video or PDF file: only use it as a cover when it is an image.
+const coverOf = (content: { media_url?: string | null; type?: string }) =>
+  imageOrPlaceholder(
+    content.media_url && /\.(jpe?g|png|gif|webp|avif|svg)(\?|$)/i.test(content.media_url) ? content.media_url : null,
+    content.type === 'podcast' ? 'podcast' : 'article',
+  )
 
 const contentStore = useContentStore()
 
@@ -234,7 +239,7 @@ const filteredContents = computed(() => {
     const search = filters.value.search.toLowerCase()
     filtered = filtered.filter(content => 
       content.title.toLowerCase().includes(search) ||
-      content.description.toLowerCase().includes(search)
+      (content.description || '').toLowerCase().includes(search)
     )
   }
   
@@ -281,20 +286,27 @@ const loadContents = async () => {
 const publishContent = async (contentId: number) => {
   try {
     await contentStore.publishContent(contentId)
+    notifySuccess('Contenu publié.')
     await loadContents()
-  } catch (err: any) {
-    error.value = err.message
+  } catch (err) {
+    notifyError(getApiErrorMessage(err, 'Le contenu n’a pas pu être publié.'))
   }
 }
 
 const deleteContent = async (contentId: number) => {
-  if (confirm('Êtes-vous sûr de vouloir supprimer ce contenu ?')) {
-    try {
-      await contentStore.deleteContent(contentId)
-      await loadContents()
-    } catch (err: any) {
-      error.value = err.message
-    }
+  const ok = await confirmAction({
+    title: 'Supprimer ce contenu ?',
+    text: 'Il sera supprimé définitivement.',
+    confirmText: 'Supprimer',
+    danger: true,
+  })
+  if (!ok) return
+  try {
+    await contentStore.deleteContent(contentId)
+    notifySuccess('Contenu supprimé.')
+    await loadContents()
+  } catch (err) {
+    notifyError(getApiErrorMessage(err, 'Le contenu n’a pas pu être supprimé.'))
   }
 }
 
@@ -305,6 +317,13 @@ onMounted(() => {
 </script>
 
 <style scoped lang="scss">
+.content-cover {
+  width: 100%;
+  aspect-ratio: 2 / 1;
+  object-fit: cover;
+  background: #f4f7fb;
+}
+
 .my-content-page {
   max-width: 1100px;
   margin: 0 auto;

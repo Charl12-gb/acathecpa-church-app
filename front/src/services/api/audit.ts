@@ -12,6 +12,27 @@ export interface AuditEntry {
   details: Record<string, any>;
 }
 
-/** Super admins only. */
+/** Libellés des actions enregistrées dans le journal (mêmes codes que le serveur). */
+export const AUDIT_ACTION_LABELS: Record<string, string> = {
+  'user.created': 'Compte créé par un administrateur',
+  'user.updated': 'Profil modifié par un administrateur',
+  'user.role_changed': 'Changement de rôle',
+  'user.deactivated': 'Compte désactivé',
+  'user.reactivated': 'Compte réactivé',
+  'user.password_reset': 'Mot de passe modifié par un administrateur',
+  'user.deleted': 'Compte supprimé',
+  'user.deleted_with_data': 'Compte supprimé définitivement avec ses données',
+  'role.permission_granted': 'Permission accordée à un rôle',
+  'role.permission_revoked': 'Permission retirée à un rôle',
+  'user.permission_override_added': 'Dérogation ajoutée',
+  'user.permission_override_removed': 'Dérogation supprimée',
+  'content.status_changed': 'Statut d’un contenu modifié',
+  'content.deleted': 'Contenu supprimé',
+  'course.status_changed': 'Statut d’un cours modifié',
+  'course.reassigned': 'Cours confié à un autre formateur',
+  'course.deleted': 'Cours supprimé',
+};
+
+/** Administrateurs et super administrateurs (lecture seule). */
 export const getAuditLogs = async (params: { action?: string; q?: string; limit?: number } = {}) =>
   (await apiClient.get<AuditEntry[]>('/audit-logs', { params })).data;

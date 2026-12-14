@@ -70,9 +70,10 @@
                   <label>Titre <span class="req">*</span></label>
                   <div class="input-icon-wrap">
                     <span class="input-icon"><i class="bi bi-cursor-text"></i></span>
-                    <input type="text" v-model="contentForm.title" placeholder="Ex : Les fondamentaux de la comptabilité">
+                    <input id="content-title" type="text" v-model="contentForm.title" :class="{ invalid: formErrors.title }" placeholder="Ex : Prier avec les Psaumes au quotidien">
                   </div>
-                  <span class="field-hint"><i class="bi bi-lightbulb"></i> Un titre clair et concis améliore la visibilité</span>
+                  <span v-if="formErrors.title" class="field-error" role="alert">{{ formErrors.title }}</span>
+                  <span v-else class="field-hint"><i class="bi bi-lightbulb"></i> Un titre clair et concis améliore la visibilité</span>
                 </div>
                 <div class="field">
                   <label>Description</label>
@@ -196,11 +197,13 @@
               </label>
 
               <div v-if="contentForm.isPremium" class="field" style="margin-top: 16px;">
-                <label>Prix (XOF)</label>
-                <div class="price-input-wrap">
+                <label for="content-price">Prix (XOF) <span class="req">*</span></label>
+                <div class="price-input-wrap" :class="{ invalid: formErrors.price }">
                   <span class="currency">XOF</span>
-                  <input type="number" v-model="contentForm.price" min="0" step="0.01" placeholder="0">
+                  <input id="content-price" type="number" v-model.number="contentForm.price" min="1" step="1" placeholder="Ex : 1500">
                 </div>
+                <span v-if="formErrors.price" class="field-error" role="alert">{{ formErrors.price }}</span>
+                <span v-else class="field-hint"><i class="bi bi-info-circle"></i> Un contenu premium est payant : indiquez un prix supérieur à 0.</span>
               </div>
             </div>
           </section>
@@ -244,7 +247,7 @@
                 <i class="bi bi-star-fill"></i>
                 <div>
                   <span class="premium-label">Contenu premium</span>
-                  <span class="premium-price">{{ contentForm.price || 0 }} XOF</span>
+                  <span class="premium-price">{{ previewPrice }}</span>
                 </div>
               </div>
             </div>
@@ -333,6 +336,8 @@ import { useContentStore } from '../../../stores/content'
 const FileUploader = defineAsyncComponent(() => import('../../../components/FileUploader.vue'))
 import ContentEditor from '../../../components/content/ContentEditor.vue'
 import PageLoader from '../../../components/ui/PageLoader.vue'
+import { notifyError, notifySuccess } from '../../../services/ui/feedback'
+import { getApiErrorMessage, getApiFieldErrors } from '../../../services/api/errors'
 
 const route = useRoute()
 const router = useRouter()
@@ -352,9 +357,18 @@ const contentForm = ref({
   format: 'text',
   mediaUrl: '',
   isPremium: false,
-  price: 0,
+  price: null as number | null,
   status: 'draft',
   tags: [] as string[]
+})
+
+// Errors shown under the fields (title, price), from the form or the API.
+const formErrors = ref<Record<string, string>>({})
+
+// Price in the preview: never « 0 XOF » for a premium content.
+const previewPrice = computed(() => {
+  const price = Number(contentForm.value.price)
+  return price > 0 ? `${price.toLocaleString('fr-FR')} XOF` : 'Prix à définir'
 })
 
 const tagsInput = ref('')
@@ -376,9 +390,29 @@ const mediaHelpText = computed(() => {
 })
 
 // Step navigation
+const focusField = (id: string) => {
+  setTimeout(() => {
+    const el = document.getElementById(id)
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    el?.focus({ preventScroll: true })
+  })
+}
+
 const validateStep1 = (): boolean => {
+  formErrors.value = {}
   if (!contentForm.value.title.trim()) {
-    alert('Le titre est obligatoire.')
+    formErrors.value.title = 'Le titre est obligatoire.'
+  }
+  const price = contentForm.value.price
+  if (contentForm.value.isPremium && (price == null || String(price) === '' || !(Number(price) > 0))) {
+    formErrors.value.price = Number(price) < 0
+      ? 'Le prix ne peut pas être négatif.'
+      : 'Indiquez un prix supérieur à 0 pour un contenu premium, ou décochez « Contenu premium ».'
+  }
+  if (Object.keys(formErrors.value).length) {
+    currentStep.value = 1
+    notifyError('Corrigez les champs signalés avant de continuer.')
+    focusField(formErrors.value.title ? 'content-title' : 'content-price')
     return false
   }
   return true
@@ -432,7 +466,7 @@ const loadContent = async () => {
       format: content.format || 'text',
       mediaUrl: content.media_url || '',
       isPremium: !!content.is_premium,
-      price: content.price ?? 0,
+      price: content.price ?? null,
       status: content.status || 'draft',
       tags: content.tags || [],
     }
@@ -447,6 +481,7 @@ onMounted(loadContent)
 
 // Save content
 const saveContent = async () => {
+  if (!validateStep1()) return
   try {
     const form = contentForm.value
     const payload = {
@@ -463,10 +498,21 @@ const saveContent = async () => {
     }
     // Editing updates the existing content instead of creating a copy.
     await contentStore.saveContent(payload, isEditing.value ? Number(route.params.id) : undefined)
+    notifySuccess(form.status === 'published' ? 'Contenu publié.' : 'Contenu enregistré.')
     // Admins editing from « Tous les contenus » go back there.
     router.push(route.query.back === 'manage' ? '/manage-contents' : '/my-content')
   } catch (error) {
+    // Every refusal of the API is explained (403 for a role without the right, price, title…).
     console.error('Error saving content:', error)
+    const fieldErrors = getApiFieldErrors(error)
+    formErrors.value = {
+      ...(fieldErrors.title ? { title: fieldErrors.title } : {}),
+      ...(fieldErrors.price ? { price: fieldErrors.price } : {}),
+    }
+    if (formErrors.value.title || formErrors.value.price) currentStep.value = 1
+    notifyError(getApiErrorMessage(error, 'Le contenu n’a pas pu être enregistré. Réessayez dans un instant.', {
+      content_body: 'Contenu', media_url: 'Fichier média', format: 'Format', type: 'Type', tags: 'Tags',
+    }))
   }
 }
 </script>
@@ -890,6 +936,13 @@ $yellow-soft: #fefce8;
   &.char-count { text-align: right; }
 }
 .req { color: $red; }
+.field-error {
+  display: block;
+  font-size: .78rem;
+  color: $red;
+  margin-top: 4px;
+}
+input.invalid { border-color: $red !important; }
 
 /* ── Form sections ── */
 .form-section {
@@ -1182,6 +1235,7 @@ $yellow-soft: #fefce8;
   border-radius: $radius-sm;
   overflow: hidden;
   &:focus-within { border-color: $primary; box-shadow: 0 0 0 3px rgba($primary,.1); }
+  &.invalid { border-color: $red; }
   input {
     flex: 1;
     border: none !important;

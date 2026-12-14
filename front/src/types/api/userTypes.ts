@@ -32,7 +32,8 @@ export interface MeUpdatePayload {
 export interface UserCreatePayload {
   email: string;
   name: string;
-  password: string;
+  /** Absent quand un administrateur crée le compte : la personne reçoit une invitation. */
+  password?: string;
   phone?: string;
   country?: string;
   birthdate?: string;
@@ -49,3 +50,18 @@ export interface UserUpdatePayload {
   is_active?: boolean;
   password?: string;
 }
+
+/** Libellés français des rôles (affichage dans toute l'administration). */
+export const ROLE_LABELS: Record<string, string> = {
+  student: 'Étudiant',
+  professor: 'Professeur',
+  admin: 'Administrateur',
+  super_admin: 'Super administrateur',
+};
+
+/** « student » ou { name: 'student' } → « Étudiant » ; rôle inconnu : affiché tel quel. */
+export const roleLabel = (role: string | { name?: string | null } | null | undefined): string => {
+  const name = typeof role === 'string' ? role : role?.name;
+  if (!name) return 'Aucun rôle';
+  return ROLE_LABELS[name] ?? name;
+};

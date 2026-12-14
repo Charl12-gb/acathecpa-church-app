@@ -39,7 +39,7 @@ def _assert_can_edit(user, content: Content) -> None:
         return
     if content.author_id == user.id:
         return
-    raise PermissionDenied("Not authorized to modify this content.")
+    raise PermissionDenied("Vous n'êtes pas autorisé à modifier ce contenu : seul son auteur ou un administrateur peut le faire.")
 
 
 class ContentViewSet(viewsets.ModelViewSet):
@@ -154,7 +154,7 @@ class ContentViewSet(viewsets.ModelViewSet):
 
         # Drafts: only author or admin can view
         if instance.status == ContentStatus.DRAFT and not (is_owner or is_admin):
-            raise PermissionDenied("This content is not published yet.")
+            raise PermissionDenied("Ce contenu n'est pas encore publié.")
 
         data = self.get_serializer(instance).data
 

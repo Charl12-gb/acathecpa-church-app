@@ -1,56 +1,73 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
 import { getAllCourses, getMyEnrolledCourses, enrollInCourse } from '../../../services/api/course';
-import { initiatePayment, confirmPayment } from '../../../services/api/payment';
+import { getCategories } from '../../../services/api/category';
+import { getApiErrorMessage } from '../../../services/api/errors';
+import { imageOrPlaceholder, fallbackImage } from '../../../services/ui/media';
 import type { Course } from '../../../types/api';
 import { CourseStatus } from '../../../types/api';
 import SearchableSelect from '../../../components/ui/SearchableSelect.vue';
+import PaymentModal, { type PaymentTarget } from '../../../components/payment/PaymentModal.vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '../../../stores/auth';
 
-// Sample categories - these could also come from an API in a real app
-const categories = [
-  'Tous', // This is a filter option, not a real category from backend typically
-  'Développement',
-  'Business',
-  'Marketing',
-  'Design',
-  'Finance',
-  'Langues',
-];
+const ALL = 'Tous';
 
 const router = useRouter();
 const authStore = useAuthStore();
 
 const courses = ref<Course[]>([]);
+const activeCategoryNames = ref<Set<string> | null>(null);
 const enrolledCourseIds = ref<Set<number>>(new Set());
 const isLoading = ref(true); // shown from the first render, before the catalogue arrives
 const error = ref<string | null>(null);
 
-// Filters
-const filters = ref({
-  category: 'Tous', // This will filter client-side based on a non-existent 'category' field on Course type for now
-  search: '',
-  level: 'all', // 'level' is not on Course type
-  priceRange: 'all', // 'price' is not on Course type
+const LEVEL_LABELS: Record<string, string> = {
+  beginner: 'Débutant',
+  intermediate: 'Intermédiaire',
+  advanced: 'Avancé',
+};
+
+// Tranches adaptées aux prix réels des cours (en XOF).
+const PRICE_RANGES: Record<string, (price: number) => boolean> = {
+  'under-5000': (p) => p < 5000,
+  '5000-20000': (p) => p >= 5000 && p <= 20000,
+  'over-20000': (p) => p > 20000,
+};
+
+const defaultFilters = () => ({ category: ALL, search: '', level: 'all', priceRange: 'all' });
+const filters = ref(defaultFilters());
+
+// Puces : les catégories actives (API) qui ont au moins un cours publié.
+const categories = computed(() => {
+  const used = new Set(courses.value.map((c) => c.category).filter((c): c is string => !!c));
+  const names = [...used].filter((name) => !activeCategoryNames.value || activeCategoryNames.value.has(name));
+  return [ALL, ...names.sort((a, b) => a.localeCompare(b, 'fr'))];
 });
 
 const fetchAllPublishedCourses = async () => {
   isLoading.value = true;
   error.value = null;
   try {
-    // Backend returns published courses by default if no status is specified or handled by default in service
-    // Explicitly requesting published status as per subtask requirement
     courses.value = await getAllCourses({ status: 'published' as CourseStatus });
-  } catch (err: any) {
-    console.error('Failed to fetch courses:', err);
-    error.value = err.message || 'Erreur lors du chargement des cours.';
+  } catch (err) {
+    error.value = getApiErrorMessage(err, 'Erreur lors du chargement des cours.');
   } finally {
     isLoading.value = false;
   }
 };
 
+const fetchActiveCategories = async () => {
+  try {
+    const list = await getCategories();
+    activeCategoryNames.value = new Set(list.filter((c) => c.is_active).map((c) => c.name));
+  } catch {
+    activeCategoryNames.value = null; // les puces viennent alors des cours seuls
+  }
+};
+
 const fetchMyEnrolledCourseIds = async () => {
+  if (!authStore.isAuthenticated) return;
   try {
     const enrolledCourses = await getMyEnrolledCourses();
     enrolledCourseIds.value = new Set(enrolledCourses.map(course => course.id));
@@ -61,66 +78,49 @@ const fetchMyEnrolledCourseIds = async () => {
 };
 
 onMounted(() => {
-  Promise.all([fetchAllPublishedCourses(), fetchMyEnrolledCourseIds()]);
+  Promise.all([fetchAllPublishedCourses(), fetchActiveCategories(), fetchMyEnrolledCourseIds()]);
 });
 
-// Computed filtered courses
+const isFree = (course: Course) => !!course.is_free || !course.price || course.price <= 0;
+const formatPrice = (price: number) => Math.round(price).toLocaleString('fr-FR');
+const levelLabel = (level?: string | null) => (level ? LEVEL_LABELS[level] ?? level : '');
+
 const filteredCourses = computed(() => {
+  const search = filters.value.search.trim().toLowerCase();
   return courses.value.filter(course => {
     // Hide courses where the student is already enrolled.
-    if (enrolledCourseIds.value.has(course.id)) {
-      return false;
-    }
-
-    // Category filter - NOTE: 'category' field doesn't exist on the Course type from API.
-    // This filter will not work as intended without backend support or different client-side logic.
-    // For now, it will effectively be ignored unless course objects are mapped to include a category.
-    if (filters.value.category !== 'Tous' && (course as any).category !== filters.value.category) {
-      return false;
-    }
-    
-    // Search filter
-    if (filters.value.search && !course.title.toLowerCase().includes(filters.value.search.toLowerCase())) {
-      return false;
-    }
-    
-    // Level filter - NOTE: 'level' field doesn't exist on the Course type.
-    if (filters.value.level !== 'all' && (course as any).level !== filters.value.level) {
-      return false;
-    }
-    
-    // Price filter - Now uses course.price and course.is_free from the updated Course type
+    if (enrolledCourseIds.value.has(course.id)) return false;
+    if (filters.value.category !== ALL && course.category !== filters.value.category) return false;
+    if (search && !course.title.toLowerCase().includes(search)) return false;
+    if (filters.value.level !== 'all' && course.level !== filters.value.level) return false;
+    if (filters.value.priceRange === 'free') return isFree(course);
     if (filters.value.priceRange !== 'all') {
-      if (filters.value.priceRange === 'free') { // Handle 'free' filter option
-        if (!course.is_free) return false;
-      } else if (course.is_free) {
-        // If filtering for a non-'free' price range, free courses should not match
-        return false;
-      } else if (course.price != null) { // Course is not free, has a price
-        if (filters.value.priceRange === 'under-100' && course.price >= 100) {
-          return false;
-        } else if (filters.value.priceRange === '100-200' && (course.price < 100 || course.price > 200)) {
-          return false;
-        } else if (filters.value.priceRange === 'over-200' && course.price <= 200) {
-          return false;
-        }
-      } else {
-        // Course is not free and has no price, won't match numerical ranges unless 'all'
-        return false;
-      }
+      if (isFree(course)) return false;
+      const inRange = PRICE_RANGES[filters.value.priceRange];
+      return !inRange || inRange(course.price as number);
     }
-
     return true;
   });
 });
 
+// ── Inscription (gratuit) et paiement (payant) ──────────────────────────
 const enrollingCourseId = ref<number | null>(null);
-
-// Modal state
 const showEnrollModal = ref(false);
+const showPaymentModal = ref(false);
 const selectedCourse = ref<Course | null>(null);
 const enrollSuccess = ref(false);
 const enrollError = ref<string | null>(null);
+
+const paymentTarget = computed<PaymentTarget | null>(() =>
+  selectedCourse.value
+    ? {
+        kind: 'course',
+        id: selectedCourse.value.id,
+        title: selectedCourse.value.title,
+        price: selectedCourse.value.price ?? 0,
+        author: selectedCourse.value.instructor?.name,
+      }
+    : null);
 
 const openEnrollModal = (course: Course) => {
   // A visitor signs in first, then comes back to the course page.
@@ -131,14 +131,24 @@ const openEnrollModal = (course: Course) => {
   selectedCourse.value = course;
   enrollError.value = null;
   enrollSuccess.value = false;
-  showEnrollModal.value = true;
+  if (isFree(course)) showEnrollModal.value = true;
+  else showPaymentModal.value = true;
+};
+
+const goToCourse = () => {
+  showEnrollModal.value = false;
+  showPaymentModal.value = false;
+  if (selectedCourse.value) router.push(`/course/${selectedCourse.value.id}`);
 };
 
 const closeEnrollModal = () => {
   showEnrollModal.value = false;
-  if (enrollSuccess.value) {
-    router.push('/my-courses');
-  }
+  if (enrollSuccess.value) goToCourse();
+};
+
+// Le serveur inscrit l'étudiant dès que le paiement est confirmé par FeexPay.
+const onPaid = () => {
+  if (selectedCourse.value) enrolledCourseIds.value = new Set([...enrolledCourseIds.value, selectedCourse.value.id]);
 };
 
 const confirmEnroll = async () => {
@@ -147,29 +157,13 @@ const confirmEnroll = async () => {
   enrollingCourseId.value = courseToEnroll.id;
   enrollError.value = null;
   try {
-    if (courseToEnroll.is_free || !courseToEnroll.price || courseToEnroll.price <= 0) {
-      await enrollInCourse(courseToEnroll.id);
-    } else {
-      const payment = await initiatePayment({
-        course_id: courseToEnroll.id,
-        amount: courseToEnroll.price,
-        currency: 'XOF',
-      });
-      await confirmPayment(payment.id);
-      await enrollInCourse(courseToEnroll.id);
-    }
+    await enrollInCourse(courseToEnroll.id);
     enrollSuccess.value = true;
-  } catch (err: any) {
-    console.error('Failed to enroll in course:', err);
-    enrollError.value = err.response?.data?.detail || err.message || "Erreur lors de l'inscription.";
+  } catch (err) {
+    enrollError.value = getApiErrorMessage(err, "Erreur lors de l'inscription.");
   } finally {
     enrollingCourseId.value = null;
   }
-};
-
-const getCourseCategory = (course: Course) => {
-  const rawCategory = (course as unknown as { category?: string }).category;
-  return rawCategory || 'N/A';
 };
 </script>
 
@@ -196,9 +190,9 @@ const getCourseCategory = (course: Course) => {
             :searchable="false"
             :options="[
               { value: 'all', label: 'Tous niveaux' },
-              { value: 'Débutant', label: 'Débutant' },
-              { value: 'Intermédiaire', label: 'Intermédiaire' },
-              { value: 'Avancé', label: 'Avancé' },
+              { value: 'beginner', label: 'Débutant' },
+              { value: 'intermediate', label: 'Intermédiaire' },
+              { value: 'advanced', label: 'Avancé' },
             ]"
           />
           <SearchableSelect
@@ -208,9 +202,9 @@ const getCourseCategory = (course: Course) => {
             :options="[
               { value: 'all', label: 'Tous prix' },
               { value: 'free', label: 'Gratuit' },
-              { value: 'under-100', label: '< 100 XOF' },
-              { value: '100-200', label: '100 – 200 XOF' },
-              { value: 'over-200', label: '> 200 XOF' },
+              { value: 'under-5000', label: '< 5 000 XOF' },
+              { value: '5000-20000', label: '5 000 – 20 000 XOF' },
+              { value: 'over-20000', label: '> 20 000 XOF' },
             ]"
           />
         </div>
@@ -252,20 +246,22 @@ const getCourseCategory = (course: Course) => {
         <!-- Thumbnail -->
         <RouterLink :to="`/course/${course.id}`" class="card-thumb">
           <img
-            :src="course.image_url || 'https://placehold.co/400x220/e8eef7/2453a7?text=Cours'"
+            :src="imageOrPlaceholder(course.image_url, 'course')"
             :alt="course.title"
+            loading="lazy"
+            @error="fallbackImage('course')($event)"
           >
           <span class="thumb-price" :class="{ free: course.is_free }">
-            <template v-if="course.is_free">Gratuit</template>
-            <template v-else-if="course.price != null">{{ course.price }}&nbsp;XOF</template>
-            <template v-else>—</template>
+            <template v-if="isFree(course)">Gratuit</template>
+            <template v-else>{{ formatPrice(course.price as number) }}&nbsp;XOF</template>
           </span>
         </RouterLink>
 
         <!-- Info -->
         <div class="card-body">
           <div class="card-header-row">
-            <span class="cat-badge">{{ getCourseCategory(course) }}</span>
+            <span v-if="course.category" class="cat-badge">{{ course.category }}</span>
+            <span v-if="course.level" class="level-badge">{{ levelLabel(course.level) }}</span>
             <span v-if="course.objectives && course.objectives.length" class="obj-count">
               <i class="bi bi-bullseye"></i> {{ course.objectives.length }} objectif{{ course.objectives.length > 1 ? 's' : '' }}
             </span>
@@ -289,8 +285,8 @@ const getCourseCategory = (course: Course) => {
         <!-- Actions -->
         <div class="card-side">
           <div class="side-price">
-            <span v-if="course.is_free" class="price free">Gratuit</span>
-            <span v-else-if="course.price != null" class="price">{{ course.price }}<small> XOF</small></span>
+            <span v-if="isFree(course)" class="price free">Gratuit</span>
+            <span v-else class="price">{{ formatPrice(course.price as number) }}<small> XOF</small></span>
           </div>
           <button
             class="btn-enroll"
@@ -300,7 +296,7 @@ const getCourseCategory = (course: Course) => {
             <span v-if="enrollingCourseId === course.id" class="spinner-border spinner-border-sm" role="status"></span>
             <template v-else>
               <i class="bi bi-plus-circle"></i>
-              {{ !authStore.isAuthenticated ? 'Se connecter' : course.is_free || !course.price ? "S'inscrire" : 'Payer' }}
+              {{ !authStore.isAuthenticated ? 'Se connecter' : isFree(course) ? "S'inscrire" : 'Payer' }}
             </template>
           </button>
           <RouterLink :to="`/course/${course.id}`" class="btn-view">
@@ -319,35 +315,31 @@ const getCourseCategory = (course: Course) => {
       <p>Aucun résultat ne correspond à vos critères. Essayez d'autres filtres.</p>
       <button
         class="btn-reset"
-        @click="filters = { category: 'Tous', search: '', level: 'all', priceRange: 'all' }"
+        @click="filters = defaultFilters()"
       >
         <i class="bi bi-arrow-counterclockwise me-1"></i> Réinitialiser les filtres
       </button>
     </div>
 
-    <!-- ═══ Enrollment Modal ═══ -->
+    <!-- ═══ Inscription à un cours gratuit ═══ -->
     <Teleport to="body">
       <div v-if="showEnrollModal && selectedCourse" class="enroll-modal-backdrop" @click.self="closeEnrollModal">
-        <div class="enroll-modal">
-          <button class="enroll-modal-close" @click="closeEnrollModal"><i class="bi bi-x-lg"></i></button>
+        <div class="enroll-modal" role="dialog" aria-modal="true">
+          <button class="enroll-modal-close" aria-label="Fermer" @click="closeEnrollModal"><i class="bi bi-x-lg"></i></button>
 
-          <!-- Success state -->
           <div v-if="enrollSuccess" class="enroll-modal-body enroll-success-state">
             <div class="success-icon"><i class="bi bi-check-circle-fill"></i></div>
             <h3>Inscription réussie !</h3>
             <p>Vous êtes maintenant inscrit à <strong>{{ selectedCourse.title }}</strong>.</p>
-            <button class="enroll-modal-btn primary" @click="closeEnrollModal">
-              <i class="bi bi-arrow-right"></i> Accéder à mes cours
+            <button class="enroll-modal-btn primary" @click="goToCourse">
+              <i class="bi bi-arrow-right"></i> Accéder au cours
             </button>
           </div>
 
-          <!-- Confirm state -->
           <template v-else>
             <div class="enroll-modal-header">
-              <div class="enroll-modal-icon" :class="{ free: selectedCourse.is_free || !selectedCourse.price }">
-                <i :class="selectedCourse.is_free || !selectedCourse.price ? 'bi bi-bookmark-check-fill' : 'bi bi-credit-card-fill'"></i>
-              </div>
-              <h3>{{ selectedCourse.is_free || !selectedCourse.price ? 'Confirmer l\'inscription' : 'Paiement & inscription' }}</h3>
+              <div class="enroll-modal-icon free"><i class="bi bi-bookmark-check-fill"></i></div>
+              <h3>Confirmer l'inscription</h3>
               <p class="enroll-modal-subtitle">{{ selectedCourse.title }}</p>
             </div>
 
@@ -359,14 +351,11 @@ const getCourseCategory = (course: Course) => {
                 </div>
                 <div v-if="selectedCourse.sections" class="enroll-detail-row">
                   <span class="detail-label"><i class="bi bi-collection"></i> Contenu</span>
-                  <span class="detail-value">{{ selectedCourse.sections.length }} sections</span>
+                  <span class="detail-value">{{ selectedCourse.sections.length }} section{{ selectedCourse.sections.length > 1 ? 's' : '' }}</span>
                 </div>
                 <div class="enroll-detail-row highlight">
                   <span class="detail-label"><i class="bi bi-tag-fill"></i> Prix</span>
-                  <span class="detail-value price">
-                    <template v-if="selectedCourse.is_free || !selectedCourse.price">Gratuit</template>
-                    <template v-else>{{ selectedCourse.price }} XOF</template>
-                  </span>
+                  <span class="detail-value price">Gratuit</span>
                 </div>
               </div>
 
@@ -380,10 +369,7 @@ const getCourseCategory = (course: Course) => {
                 </button>
                 <button class="enroll-modal-btn primary" @click="confirmEnroll" :disabled="enrollingCourseId !== null">
                   <span v-if="enrollingCourseId !== null" class="spinner-border spinner-border-sm"></span>
-                  <template v-else>
-                    <i :class="selectedCourse.is_free || !selectedCourse.price ? 'bi bi-check-lg' : 'bi bi-lock-fill'"></i>
-                    {{ selectedCourse.is_free || !selectedCourse.price ? "Confirmer l'inscription" : 'Payer ' + selectedCourse.price + ' XOF' }}
-                  </template>
+                  <template v-else><i class="bi bi-check-lg"></i> Confirmer l'inscription</template>
                 </button>
               </div>
             </div>
@@ -391,6 +377,15 @@ const getCourseCategory = (course: Course) => {
         </div>
       </div>
     </Teleport>
+
+    <!-- ═══ Paiement d'un cours payant ═══ -->
+    <PaymentModal
+      :open="showPaymentModal"
+      :target="paymentTarget"
+      @close="showPaymentModal = false"
+      @paid="onPaid"
+      @continue="goToCourse"
+    />
   </div>
 </template>
 
@@ -694,6 +689,15 @@ $radius:      14px;
   align-items: center;
   gap: 0.6rem;
   margin-bottom: 0.4rem;
+}
+
+.level-badge {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: #6b7280;
+  background: #f4f7fb;
+  border-radius: 6px;
+  padding: 0.15rem 0.5rem;
 }
 
 .cat-badge {

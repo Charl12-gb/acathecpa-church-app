@@ -81,6 +81,7 @@ test("the professor follows a course's students and cannot delete a course they 
 
   await page.goto('/manage-courses')
   await courseCard(page, FISC).getByRole('button', { name: 'Supprimer' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Supprimer' }).click() // confirmation window
   await expect(page.locator('.notice-banner')).toContainText('ne peut pas être supprimé')
   await expect(courseCard(page, FISC)).toBeVisible()
 })
@@ -96,6 +97,7 @@ test('an empty draft cannot be published but can be deleted', async ({ page }) =
   await expect(card.locator('.thumb-badge')).toHaveText('Brouillon')
 
   await card.getByRole('button', { name: 'Supprimer' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Supprimer' }).click() // confirmation window
   await expect(card).toHaveCount(0)
 })
 

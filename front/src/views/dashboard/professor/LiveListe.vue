@@ -89,11 +89,14 @@
           <div class="session-card-left">
             <div class="session-status-indicator" :class="'status-' + session.status"></div>
             <div class="session-info">
-              <div class="d-flex align-items-center gap-2 mb-1">
+              <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
                 <h5 class="session-title mb-0">{{ session.title }}</h5>
                 <span class="status-badge" :class="'badge-' + session.status">
                   <i class="bi" :class="statusIcon(session.status)"></i>
                   {{ statusLabel(session.status) }}
+                </span>
+                <span v-if="isOverdue(session)" class="status-badge badge-overdue" title="L'heure prévue est passée et la session n'a pas été démarrée">
+                  <i class="bi bi-exclamation-triangle"></i> Date dépassée
                 </span>
               </div>
               <p class="session-desc mb-2" v-if="session.description">{{ session.description }}</p>
@@ -142,6 +145,8 @@
                 v-if="session.status !== 'ended'"
                 class="btn btn-sm btn-outline-custom"
                 @click="copySessionLink(session.id)"
+                title="Copier le lien à partager avec les étudiants"
+                aria-label="Copier le lien à partager avec les étudiants"
               >
                 <i class="bi bi-link-45deg"></i>
               </button>
@@ -157,6 +162,8 @@
                 v-if="session.status !== 'ended'"
                 :to="`/live-session/${session.id}`"
                 class="btn btn-sm btn-outline-custom"
+                title="Ouvrir / modifier la session"
+                aria-label="Ouvrir ou modifier la session"
               >
                 <i class="bi bi-pencil"></i>
               </RouterLink>
@@ -171,6 +178,8 @@
                 class="btn btn-sm btn-outline-danger-custom"
                 @click="deleteSession(session.id)"
                 :disabled="actionLoading === session.id"
+                title="Supprimer la session"
+                aria-label="Supprimer la session"
               >
                 <i class="bi bi-trash3"></i>
               </button>
@@ -210,7 +219,7 @@
           <div class="modal-body-custom">
             <div class="form-group mb-3">
               <label class="form-label-custom">Nouvelle date <span class="text-danger">*</span></label>
-              <input type="date" class="form-input-custom" v-model="rescheduleForm.date" required>
+              <input type="date" class="form-input-custom" v-model="rescheduleForm.date" :min="todayLocal" required>
             </div>
             <div class="form-group mb-3">
               <label class="form-label-custom">Nouvelle heure <span class="text-danger">*</span></label>
@@ -220,6 +229,8 @@
               <label class="form-label-custom">Durée (minutes) <span class="text-muted fw-normal">(optionnel)</span></label>
               <input type="number" class="form-input-custom" v-model.number="rescheduleForm.duration_minutes" min="15" max="480" placeholder="60">
             </div>
+            <div v-if="rescheduleError" class="field-error-text" role="alert"><i class="bi bi-exclamation-circle me-1"></i>{{ rescheduleError }}</div>
+            <small class="text-muted">Heure de votre appareil. Une nouvelle session est créée et les étudiants inscrits sont prévenus.</small>
           </div>
           <div class="modal-footer-custom">
             <button class="btn btn-outline-custom" @click="closeRescheduleModal">Annuler</button>
@@ -236,8 +247,19 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { getAllLiveSessions, updateLiveSessionStatus, deleteLiveSession as apiDeleteSession, rescheduleLiveSession } from '../../../services/api/liveSession'
-import type { LiveSession } from '../../../types/api/liveSessionTypes'
+import {
+  getAllLiveSessions,
+  updateLiveSessionStatus,
+  deleteLiveSession as apiDeleteSession,
+  rescheduleLiveSession,
+  localDateTimeToIso,
+  defaultLocalDateTime,
+  isPastLocalDateTime,
+  PAST_DATE_MESSAGE,
+} from '../../../services/api/liveSession'
+import type { LiveSession, LiveSessionReschedulePayload } from '../../../types/api/liveSessionTypes'
+import { confirmAction, notifyError, notifySuccess } from '../../../services/ui/feedback'
+import { getApiErrorMessage, getApiFieldErrors } from '../../../services/api/errors'
 
 const sessions = ref<LiveSession[]>([])
 const loading = ref(true)
@@ -285,16 +307,23 @@ const statusIcon = (status: string) => {
   }
 }
 
-const formatDate = (date: string) => {
-  const d = new Date(date)
-  return d.toLocaleDateString('fr-FR', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
-  })
+// A scheduled session whose time is over but that was never started.
+const isOverdue = (session: LiveSession) =>
+  session.status === 'scheduled' && new Date(session.scheduled_for).getTime() < Date.now()
+
+// ISO dates from the API (UTC) are displayed in the browser's local time.
+const formatDate = (date: string) => new Date(date).toLocaleString('fr-FR', {
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit'
+})
+
+const replaceSession = (updated: LiveSession) => {
+  const idx = sessions.value.findIndex(s => s.id === updated.id)
+  if (idx !== -1) sessions.value[idx] = updated
 }
 
 const fetchSessions = async () => {
@@ -302,8 +331,8 @@ const fetchSessions = async () => {
   error.value = ''
   try {
     sessions.value = await getAllLiveSessions()
-  } catch (err: any) {
-    error.value = err?.response?.data?.detail || 'Impossible de charger les sessions'
+  } catch (err) {
+    error.value = getApiErrorMessage(err, 'Impossible de charger les sessions.')
   } finally {
     loading.value = false
   }
@@ -312,69 +341,80 @@ const fetchSessions = async () => {
 const startSession = async (sessionId: number) => {
   actionLoading.value = sessionId
   try {
-    const updated = await updateLiveSessionStatus(sessionId, 'live')
-    const idx = sessions.value.findIndex(s => s.id === sessionId)
-    if (idx !== -1) sessions.value[idx] = updated
-  } catch (err: any) {
-    alert(err?.response?.data?.detail || 'Erreur lors du démarrage')
+    replaceSession(await updateLiveSessionStatus(sessionId, 'live'))
+    notifySuccess('Session démarrée : cliquez sur « Rejoindre » pour l’animer.')
+  } catch (err) {
+    notifyError(getApiErrorMessage(err, 'La session n’a pas pu être démarrée.'))
   } finally {
     actionLoading.value = null
   }
 }
 
 const endSession = async (sessionId: number) => {
-  if (!confirm('Êtes-vous sûr de vouloir terminer cette session ?')) return
+  const ok = await confirmAction({
+    title: 'Terminer cette session ?',
+    text: 'Elle ne pourra plus être rejointe ; vous pourrez la reprogrammer.',
+    confirmText: 'Terminer',
+    danger: true,
+  })
+  if (!ok) return
   actionLoading.value = sessionId
   try {
-    const updated = await updateLiveSessionStatus(sessionId, 'ended')
-    const idx = sessions.value.findIndex(s => s.id === sessionId)
-    if (idx !== -1) sessions.value[idx] = updated
-  } catch (err: any) {
-    alert(err?.response?.data?.detail || 'Erreur lors de la terminaison')
+    replaceSession(await updateLiveSessionStatus(sessionId, 'ended'))
+    notifySuccess('Session terminée.')
+  } catch (err) {
+    notifyError(getApiErrorMessage(err, 'La session n’a pas pu être terminée.'))
   } finally {
     actionLoading.value = null
   }
 }
 
 const deleteSession = async (sessionId: number) => {
-  if (!confirm('Supprimer cette session définitivement ?')) return
+  const ok = await confirmAction({
+    title: 'Supprimer cette session ?',
+    text: 'Elle sera supprimée définitivement, avec ses données de présence.',
+    confirmText: 'Supprimer',
+    danger: true,
+  })
+  if (!ok) return
   actionLoading.value = sessionId
   try {
     await apiDeleteSession(sessionId)
     sessions.value = sessions.value.filter(s => s.id !== sessionId)
-  } catch (err: any) {
-    alert(err?.response?.data?.detail || 'Erreur lors de la suppression')
+    notifySuccess('Session supprimée.')
+  } catch (err) {
+    notifyError(getApiErrorMessage(err, 'La session n’a pas pu être supprimée.'))
   } finally {
     actionLoading.value = null
   }
 }
 
-const copySessionLink = (sessionId: number) => {
-  const link = `${window.location.origin}/live-session/${sessionId}`
-  navigator.clipboard.writeText(link).then(() => {
-    toastMessage.value = 'Lien copié !'
-    setTimeout(() => { toastMessage.value = '' }, 2000)
-  })
-}
-
-const rescheduleSession = async (sessionId: number) => {
-  rescheduleTargetId.value = sessionId
-  const def = getDefaultDateTime()
-  rescheduleForm.value = { date: def.date, time: def.time, duration_minutes: null }
-  showRescheduleModal.value = true
+// The link shared with the participants opens the students' page, where they
+// join the session (the trainer's page /live-session/:id is not theirs).
+const copySessionLink = async (sessionId: number) => {
+  try {
+    await navigator.clipboard.writeText(`${window.location.origin}/my-live-sessions?session=${sessionId}`)
+    toastMessage.value = 'Lien copié : à partager avec les étudiants inscrits au cours.'
+    setTimeout(() => { toastMessage.value = '' }, 2500)
+  } catch {
+    notifyError('Le lien n’a pas pu être copié.')
+  }
 }
 
 // Modal state
 const showRescheduleModal = ref(false)
 const rescheduleTargetId = ref<number | null>(null)
 const rescheduleLoading = ref(false)
+const rescheduleError = ref('')
 const rescheduleForm = ref<{ date: string; time: string; duration_minutes: number | null }>({ date: '', time: '', duration_minutes: null })
+const todayLocal = computed(() => defaultLocalDateTime(0).date)
 
-const getDefaultDateTime = () => {
-  const d = new Date(Date.now() + 15 * 60 * 1000)
-  const date = d.toISOString().split('T')[0]
-  const time = d.toTimeString().slice(0, 5)
-  return { date, time }
+const rescheduleSession = (sessionId: number) => {
+  rescheduleTargetId.value = sessionId
+  const def = defaultLocalDateTime(60)
+  rescheduleForm.value = { date: def.date, time: def.time, duration_minutes: null }
+  rescheduleError.value = ''
+  showRescheduleModal.value = true
 }
 
 const closeRescheduleModal = () => {
@@ -384,19 +424,26 @@ const closeRescheduleModal = () => {
 
 const confirmReschedule = async () => {
   if (!rescheduleTargetId.value || !rescheduleForm.value.date || !rescheduleForm.value.time) return
+  rescheduleError.value = ''
+  if (isPastLocalDateTime(rescheduleForm.value.date, rescheduleForm.value.time)) {
+    rescheduleError.value = PAST_DATE_MESSAGE
+    return
+  }
   rescheduleLoading.value = true
   try {
-    const scheduled_for = `${rescheduleForm.value.date}T${rescheduleForm.value.time}:00`
-    const payload: any = { scheduled_for }
+    const payload: LiveSessionReschedulePayload = {
+      scheduled_for: localDateTimeToIso(rescheduleForm.value.date, rescheduleForm.value.time),
+    }
     if (rescheduleForm.value.duration_minutes) payload.duration_minutes = rescheduleForm.value.duration_minutes
-    const updated = await rescheduleLiveSession(rescheduleTargetId.value, payload)
-    const idx = sessions.value.findIndex(s => s.id === rescheduleTargetId.value)
-    if (idx !== -1) sessions.value[idx] = updated
-    toastMessage.value = 'Session reprogrammée !'
-    setTimeout(() => { toastMessage.value = '' }, 2000)
+    // The API creates a new session (the ended one stays in the history).
+    const created = await rescheduleLiveSession(rescheduleTargetId.value, payload)
+    sessions.value = [created, ...sessions.value]
+    toastMessage.value = 'Session reprogrammée : les étudiants inscrits sont prévenus.'
+    setTimeout(() => { toastMessage.value = '' }, 2500)
     closeRescheduleModal()
-  } catch (err: any) {
-    alert(err?.response?.data?.detail || 'Erreur lors de la reprogrammation')
+  } catch (err) {
+    rescheduleError.value = getApiFieldErrors(err).scheduled_for
+      || getApiErrorMessage(err, 'La session n’a pas pu être reprogrammée.')
   } finally {
     rescheduleLoading.value = false
   }
@@ -653,6 +700,10 @@ onMounted(fetchSessions)
     background: rgba(107,114,128,0.1);
     color: #6b7280;
   }
+  &.badge-overdue {
+    background: rgba(220,38,38,0.08);
+    color: #b42318;
+  }
 }
 
 .session-meta {
@@ -812,6 +863,13 @@ onMounted(fetchSessions)
   color: #1a2332;
   background: #fafbfd;
   &:focus { outline: none; border-color: #2453a7; box-shadow: 0 0 0 3px rgba(36,83,167,0.08); }
+}
+
+.field-error-text {
+  color: #b42318;
+  font-size: 0.82rem;
+  font-weight: 500;
+  margin-bottom: 0.5rem;
 }
 
 @keyframes fadeIn {

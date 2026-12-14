@@ -27,7 +27,7 @@ for (const format of ['pdf', 'audio', 'video'] as const) {
   test(`a professor creates a ${format} post with its file`, async ({ page }) => {
     await login(page)
     await page.goto('/content/editor')
-    await page.getByPlaceholder('Ex : Les fondamentaux de la comptabilité').fill(`Support ${format}`)
+    await page.locator('#content-title').fill(`Support ${format}`)
     await page.locator('label.format-chip', { has: page.locator(`input[value="${format}"]`) }).click()
     await page.locator('.btn-next').click()
     await uploadIn(page, FILES[format])

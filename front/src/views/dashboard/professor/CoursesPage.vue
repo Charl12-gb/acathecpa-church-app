@@ -12,6 +12,9 @@ import {
   updateCourse   // Added
 } from '../../../services/api/course'
 import type { Course, CourseStatus } from '../../../types/api' // Added CourseStatus
+import { confirmAction, notifySuccess } from '../../../services/ui/feedback'
+import { getApiErrorMessage } from '../../../services/api/errors'
+import { fallbackImage, imageOrPlaceholder } from '../../../services/ui/media'
 
 // ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, Title)
 
@@ -25,7 +28,8 @@ const error = ref<string | null>(null)
 // Action feedback (refused publication or deletion), shown above the list.
 const route = useRoute()
 const notice = ref<string | null>((route.query.notice as string) || null)
-const apiMessage = (err: any, fallback: string) => err.response?.data?.detail || fallback
+const apiMessage = (err: unknown, fallback: string) => getApiErrorMessage(err, fallback)
+const onImageError = fallbackImage('course')
 
 // Filters
 const filters = ref({
@@ -41,9 +45,9 @@ const fetchCourses = async () => {
     // Adjustments might be needed based on the actual API response structure.
     const fetchedCourses = await getInstructorCourses()
     courses.value = fetchedCourses || [];
-  } catch (err: any) {
+  } catch (err) {
     console.error('Failed to fetch courses:', err)
-    error.value = err.message || 'Erreur lors du chargement des cours.'
+    error.value = getApiErrorMessage(err, 'Impossible de charger vos cours. Vérifiez votre connexion puis réessayez.')
   } finally {
     isLoading.value = false
   }
@@ -148,15 +152,20 @@ const updateCourseStatus = async (courseId: number, newStatus: CourseStatus) => 
 };
 
 const deleteCourse = async (courseId: number) => {
-  if (confirm('Êtes-vous sûr de vouloir supprimer ce cours ?')) {
-    try {
-      await apiDeleteCourse(courseId) // Using aliased import
-      courses.value = courses.value.filter(course => course.id !== courseId)
-      // Optionally, show a success notification
-    } catch (err: any) {
-      console.error('Failed to delete course:', err)
-      notice.value = apiMessage(err, 'Erreur lors de la suppression du cours.')
-    }
+  const ok = await confirmAction({
+    title: 'Supprimer ce cours ?',
+    text: 'Ses sections, leçons et quiz seront supprimés définitivement.',
+    confirmText: 'Supprimer',
+    danger: true,
+  })
+  if (!ok) return
+  try {
+    await apiDeleteCourse(courseId) // Using aliased import
+    courses.value = courses.value.filter(course => course.id !== courseId)
+    notifySuccess('Cours supprimé.')
+  } catch (err) {
+    console.error('Failed to delete course:', err)
+    notice.value = apiMessage(err, 'Erreur lors de la suppression du cours.')
   }
 }
 </script>
@@ -244,8 +253,9 @@ const deleteCourse = async (courseId: number) => {
         <!-- Thumbnail -->
         <div class="card-thumb">
           <img
-            :src="course.image_url || 'https://placehold.co/400x220/e8eef7/2453a7?text=Cours'"
+            :src="imageOrPlaceholder(course.image_url, 'course')"
             :alt="course.title"
+            @error="onImageError"
           >
           <span
             class="thumb-badge"
@@ -259,14 +269,15 @@ const deleteCourse = async (courseId: number) => {
         <div class="card-body">
           <div class="card-header-row">
             <span v-if="course.is_free" class="price-badge free">Gratuit</span>
-            <span v-else-if="course.price != null" class="price-badge">{{ course.price }} XOF</span>
+            <span v-else-if="course.price != null && course.price > 0" class="price-badge">{{ course.price.toLocaleString('fr-FR') }} XOF</span>
+            <span v-else class="price-badge">Prix à définir</span>
             <span class="card-date">
               <i class="bi bi-clock"></i> {{ new Date(course.updated_at || course.created_at).toLocaleDateString('fr-FR') }}
             </span>
           </div>
 
           <h3 class="card-title">{{ course.title }}</h3>
-          <p class="card-desc">{{ course.short_description || course.description?.substring(0, 130) + '…' }}</p>
+          <p class="card-desc">{{ course.short_description || (course.description ? course.description.substring(0, 130) + '…' : 'Aucune description.') }}</p>
 
           <div class="card-info-row">
             <span v-if="course.category" class="info-tag">
@@ -527,7 +538,10 @@ $radius:      14px;
   background: #fff;
   border: 1px solid $border;
   border-radius: $radius;
-  overflow: hidden;
+  // Visible: the « Statut » menu opens over the card's edge instead of being cut.
+  overflow: visible;
+  position: relative;
+  &:focus-within { z-index: 2; }
   transition: box-shadow 0.25s ease, border-color 0.25s ease;
 
   &:hover {
@@ -543,6 +557,8 @@ $radius:      14px;
   width: 260px;
   height: 200px;
   overflow: hidden;
+  border-radius: $radius 0 0 $radius;
+  background: $gray-light;
 
   img {
     width: 100%;
@@ -686,6 +702,7 @@ $radius:      14px;
   gap: 0.55rem;
   border-left: 1px solid $border;
   background: $gray-light;
+  border-radius: 0 $radius $radius 0;
 }
 
 .notice-banner {
@@ -813,10 +830,12 @@ $radius:      14px;
   .card-thumb {
     width: 100%;
     height: 210px;
+    border-radius: $radius $radius 0 0;
   }
 
   .card-side {
     width: 100%;
+    border-radius: 0 0 $radius $radius;
     border-left: none;
     border-top: 1px solid $border;
     flex-direction: row;

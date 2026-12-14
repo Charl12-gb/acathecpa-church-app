@@ -5,7 +5,14 @@ import { countries } from '../../services/utils'
 import SearchableSelect from '../../components/ui/SearchableSelect.vue'
 import { getMyProfessorProfile, updateMyProfessorProfile } from '../../services/api/professor'
 import { UserRole } from '../../types/api/userTypes'
-import { changePassword } from '../../services/api/auth'
+import {
+  changePassword,
+  getNotificationPreferences,
+  updateNotificationPreferences,
+} from '../../services/api/auth'
+import type { NotificationPreferences } from '../../types/api/authTypes'
+import { getApiErrorMessage } from '../../services/api/errors'
+import { notifySuccess, notifyError } from '../../services/ui/feedback'
 
 const authStore = useAuthStore()
 const currentUser = computed(() => authStore.user)
@@ -25,7 +32,46 @@ const form = ref({
 const formSubmitted = ref(false)
 const loading = ref(false)
 const error = ref('')
+const fieldErrors = ref<Record<string, string>>({})
 const activeTab = ref<'personal' | 'security' | 'notifications'>('personal')
+
+// Email preferences (saved on the server).
+const prefs = ref<NotificationPreferences>({ notify_live_sessions: true, notify_newsletter: false })
+const prefsLoaded = ref(false)
+const prefsLoading = ref(false)
+const prefsSaving = ref(false)
+const prefsError = ref('')
+
+const loadPreferences = async () => {
+  if (prefsLoaded.value || prefsLoading.value) return
+  prefsLoading.value = true
+  prefsError.value = ''
+  try {
+    prefs.value = await getNotificationPreferences()
+    prefsLoaded.value = true
+  } catch (err) {
+    prefsError.value = getApiErrorMessage(err, 'Vos préférences n’ont pas pu être chargées.')
+  } finally {
+    prefsLoading.value = false
+  }
+}
+
+const openNotifications = () => {
+  activeTab.value = 'notifications'
+  loadPreferences()
+}
+
+const savePreferences = async () => {
+  prefsSaving.value = true
+  try {
+    prefs.value = await updateNotificationPreferences(prefs.value)
+    notifySuccess('Préférences de notification enregistrées.')
+  } catch (err) {
+    notifyError(getApiErrorMessage(err, 'Vos préférences n’ont pas pu être enregistrées.'))
+  } finally {
+    prefsSaving.value = false
+  }
+}
 
 // Professor's public profile (specialization, bio, skills)
 const isProfessor = computed(() => authStore.hasRole(UserRole.PROFESSOR))
@@ -78,6 +124,7 @@ onMounted(() => {
 const updateProfile = async () => {
   loading.value = true
   error.value = ''
+  fieldErrors.value = {}
   formSubmitted.value = false
 
   const result = await authStore.updateProfile({
@@ -92,6 +139,7 @@ const updateProfile = async () => {
     formSubmitted.value = true
   } else {
     error.value = result.error || 'Une erreur est survenue. Veuillez réessayer.'
+    fieldErrors.value = ('fieldErrors' in result && result.fieldErrors) || {}
   }
   loading.value = false
 }
@@ -101,6 +149,10 @@ const passwordSaved = ref(false)
 const updatePassword = async () => {
   error.value = ''
   passwordSaved.value = false
+  if (form.value.new_password.length < 8) {
+    error.value = 'Le nouveau mot de passe doit contenir au moins 8 caractères.'
+    return
+  }
   if (form.value.new_password !== form.value.confirm_password) {
     error.value = 'Les nouveaux mots de passe ne correspondent pas.'
     return
@@ -112,9 +164,8 @@ const updatePassword = async () => {
     form.value.current_password = ''
     form.value.new_password = ''
     form.value.confirm_password = ''
-  } catch (err: any) {
-    const data = err.response?.data
-    error.value = data?.detail || data?.new_password?.join(' ') || 'Le mot de passe n\'a pas pu être modifié.'
+  } catch (err: unknown) {
+    error.value = getApiErrorMessage(err, 'Le mot de passe n’a pas pu être modifié.')
   } finally {
     loading.value = false
   }
@@ -131,7 +182,7 @@ const updatePassword = async () => {
     </div>
 
     <div class="row">
-      <div class="col-lg-3 mb-4 mb-lg-0">
+      <div class="col-xl-3 mb-4 mb-xl-0">
         <!-- Profile Sidebar -->
         <div class="card border-0 shadow-sm mb-4">
           <div class="card-body text-center">
@@ -139,18 +190,15 @@ const updatePassword = async () => {
               <div class="avatar-placeholder rounded-circle mx-auto mb-3">
                 <span class="display-4">{{ currentUser?.name?.charAt(0).toUpperCase() }}</span>
               </div>
-              <h5 class="mb-1">{{ currentUser?.name }}</h5>
-              <p class="text-muted mb-0">{{ currentUser?.email }}</p>
-            </div>
-            <div class="d-grid">
-              <button class="btn btn-sm btn-outline-primary">Changer la photo</button>
+              <h5 class="mb-1 text-truncate" :title="currentUser?.name || ''">{{ currentUser?.name }}</h5>
+              <p class="text-muted mb-0 text-truncate profile-email" :title="currentUser?.email">{{ currentUser?.email }}</p>
             </div>
           </div>
         </div>
 
       </div>
 
-      <div class="col-lg-9">
+      <div class="col-xl-9">
         <div class="card border-0 shadow-sm mb-4 tabs-shell">
           <div class="card-body py-2 px-2">
             <div class="nav nav-pills profile-tabs" role="tablist" aria-label="Sections profil">
@@ -174,7 +222,7 @@ const updatePassword = async () => {
                 type="button"
                 class="nav-link"
                 :class="{ active: activeTab === 'notifications' }"
-                @click="activeTab = 'notifications'"
+                @click="openNotifications"
               >
                 <i class="bi bi-bell me-2"></i>Notifications
               </button>
@@ -185,13 +233,13 @@ const updatePassword = async () => {
         <!-- Success Message -->
         <div v-if="formSubmitted" class="alert alert-success alert-dismissible fade show" role="alert">
           Votre profil a été mis à jour avec succès.
-          <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close" @click="formSubmitted = false"></button>
+          <button type="button" class="btn-close" aria-label="Fermer" @click="formSubmitted = false"></button>
         </div>
 
         <!-- Error Message -->
-        <div v-if="error" class="alert alert-danger alert-dismissible fade show" role="alert">
+        <div v-if="error" class="alert alert-danger alert-dismissible fade show profile-error" role="alert">
           {{ error }}
-          <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close" @click="error = ''"></button>
+          <button type="button" class="btn-close" aria-label="Fermer" @click="error = ''"></button>
         </div>
 
         <!-- Personal Information -->
@@ -217,24 +265,31 @@ const updatePassword = async () => {
                 <!-- Email -->
                 <div class="col-md-6">
                   <label for="email" class="form-label">Email</label>
-                  <input 
-                    type="email" 
-                    class="form-control" 
-                    id="email" 
+                  <input
+                    type="email"
+                    class="form-control bg-light"
+                    id="email"
                     v-model="form.email"
-                    required
+                    readonly
+                    aria-describedby="email-help"
                   >
+                  <div id="email-help" class="form-text">L'adresse email sert d'identifiant : elle ne se modifie pas ici.</div>
                 </div>
 
                 <!-- Phone -->
                 <div class="col-md-6">
                   <label for="phone" class="form-label">Téléphone</label>
-                  <input 
-                    type="tel" 
-                    class="form-control" 
-                    id="phone" 
+                  <input
+                    type="tel"
+                    class="form-control"
+                    :class="{ 'is-invalid': fieldErrors.phone }"
+                    id="phone"
                     v-model="form.phone"
+                    placeholder="+229 01 90 00 00 00"
+                    inputmode="tel"
                   >
+                  <div v-if="fieldErrors.phone" class="invalid-feedback">{{ fieldErrors.phone }}</div>
+                  <div v-else class="form-text">Avec l'indicatif du pays.</div>
                 </div>
 
                 <!-- Country -->
@@ -355,7 +410,7 @@ const updatePassword = async () => {
                     required
                   >
                   <div class="form-text">
-                    Au moins 8 caractères, incluant lettres et chiffres
+                    Au moins 8 caractères.
                   </div>
                 </div>
 
@@ -372,7 +427,7 @@ const updatePassword = async () => {
                 </div>
 
                 <div class="col-12 mt-4">
-                  <button type="submit" class="btn btn-primary">
+                  <button type="submit" class="btn btn-primary" :disabled="loading">
                     Changer le mot de passe
                   </button>
                 </div>
@@ -385,46 +440,47 @@ const updatePassword = async () => {
         <div v-if="activeTab === 'notifications'" class="card border-0 shadow-sm">
           <div class="card-header bg-white py-3">
             <h5 class="mb-0">Préférences de notification</h5>
+            <small class="text-muted">
+              Les emails liés à votre compte (confirmation d'adresse, mot de passe) vous sont toujours envoyés.
+            </small>
           </div>
           <div class="card-body">
-            <form>
+            <div v-if="prefsLoading" class="text-center py-3">
+              <div class="spinner-border spinner-border-sm text-primary" role="status">
+                <span class="visually-hidden">Chargement…</span>
+              </div>
+            </div>
+            <div v-else-if="prefsError" class="alert alert-danger d-flex justify-content-between align-items-center gap-2 flex-wrap">
+              <span>{{ prefsError }}</span>
+              <button type="button" class="btn btn-sm btn-outline-danger" @click="loadPreferences">Réessayer</button>
+            </div>
+            <form v-else @submit.prevent="savePreferences">
               <div class="mb-3">
                 <div class="form-check form-switch">
-                  <input class="form-check-input" type="checkbox" id="email_notif" checked>
-                  <label class="form-check-label" for="email_notif">
-                    Notifications par email
+                  <input class="form-check-input" type="checkbox" id="notify_live_sessions" v-model="prefs.notify_live_sessions">
+                  <label class="form-check-label" for="notify_live_sessions">
+                    Sessions en direct
                   </label>
                 </div>
                 <div class="form-text ms-4 ps-1">
-                  Recevoir des emails concernant vos cours, commentaires et messages
+                  Recevoir un email quand une session en direct d'un de vos cours est programmée ou déplacée.
                 </div>
               </div>
 
               <div class="mb-3">
                 <div class="form-check form-switch">
-                  <input class="form-check-input" type="checkbox" id="course_update" checked>
-                  <label class="form-check-label" for="course_update">
-                    Mises à jour des cours
+                  <input class="form-check-input" type="checkbox" id="notify_newsletter" v-model="prefs.notify_newsletter">
+                  <label class="form-check-label" for="notify_newsletter">
+                    Actualités de l'académie
                   </label>
                 </div>
                 <div class="form-text ms-4 ps-1">
-                  Être notifié lorsqu'un cours que vous suivez est mis à jour
+                  Recevoir des informations sur les nouvelles formations et les événements d'ACATHECPA.
                 </div>
               </div>
 
-              <div class="mb-3">
-                <div class="form-check form-switch">
-                  <input class="form-check-input" type="checkbox" id="newsletter">
-                  <label class="form-check-label" for="newsletter">
-                    Newsletter
-                  </label>
-                </div>
-                <div class="form-text ms-4 ps-1">
-                  Recevoir des informations sur les nouveaux cours et offres spéciales
-                </div>
-              </div>
-
-              <button type="submit" class="btn btn-primary">
+              <button type="submit" class="btn btn-primary" :disabled="prefsSaving">
+                <span v-if="prefsSaving" class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
                 Enregistrer les préférences
               </button>
             </form>
@@ -472,6 +528,14 @@ const updatePassword = async () => {
 .form-check-input:checked {
   background-color: var(--bs-primary);
   border-color: var(--bs-primary);
+}
+
+.profile-email {
+  max-width: 100%;
+}
+
+.profile-error {
+  white-space: pre-line;
 }
 
 .visibility-box {

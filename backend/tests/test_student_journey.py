@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
+from django.core import mail
 from django.core.management import call_command
 from django.test import override_settings
 from django.utils import timezone
@@ -42,7 +43,7 @@ def roles(db):
 
 
 def _user(email, role, password="Password123!"):
-    user = User(email=email, name=email.split("@")[0].title(), role=role)
+    user = User(email=email, name=email.split("@")[0].title(), role=role, email_verified=True)
     user.set_password(password)
     user.save()
     return user
@@ -112,7 +113,7 @@ def test_full_student_journey(roles, paid_course):
 
     # 1. Sign-up: a role sent by the public form is ignored.
     resp = anon.post(f"{API}/auth/register", {
-        "email": "awa@acathecpa.test", "name": "Awa Koné",
+        "email": "awa@acathecpa.test", "name": "Awa Koné", "country": "Côte d'Ivoire",
         "password": "Password123!", "role_name": "super_admin",
     }, format="json")
     assert resp.status_code == 201, resp.data
@@ -137,8 +138,12 @@ def test_full_student_journey(roles, paid_course):
     # Not enrolled yet: no lesson content.
     assert student.get(f"{API}/courses/lessons/{l1.id}").status_code == 403
 
-    # 4. Paid course: enrollment needs a payment.
+    # 4. Paid course: enrollment needs a payment, and paying a confirmed email.
     assert student.post(f"{API}/courses/{course.id}/enroll").status_code == 402
+    resp = student.post(f"{API}/payments/", {"course_id": course.id}, format="json")
+    assert resp.status_code == 403 and "Confirmez" in resp.data["detail"]
+    token = mail.outbox[-1].body.split("verify-email?token=")[1].split()[0]
+    assert anon.post(f"{API}/auth/verify-email", {"token": token}, format="json").status_code == 200
 
     resp = student.post(f"{API}/payments/", {"course_id": course.id, "amount": 1}, format="json")
     assert resp.status_code == 201
@@ -149,8 +154,9 @@ def test_full_student_journey(roles, paid_course):
     resp = student.post(f"{API}/payments/{payment_id}/confirm")
     assert resp.status_code == 200 and resp.data["status"] == "completed"
 
-    resp = student.post(f"{API}/courses/{course.id}/enroll")
-    assert resp.status_code == 201
+    # The server enrols the student as soon as the payment is confirmed.
+    assert student.get(f"{API}/courses/{course.id}/me/progress").status_code == 200
+    assert student.post(f"{API}/courses/{course.id}/enroll").status_code == 400  # already enrolled
 
     # 5. Enrolled: lesson content is visible, quiz answers are not.
     resp = student.get(f"{API}/courses/{course.id}")
@@ -234,9 +240,14 @@ def test_simulated_payment_can_fail(roles, paid_course):
 
 @override_settings(PAYMENT_PROVIDER="fedapay")
 def test_self_confirmation_disabled_outside_simulation(roles, paid_course):
-    student = _client(_user("eleve@acathecpa.test", roles["student"]))
-    pid = student.post(f"{API}/payments/", {"course_id": paid_course["course"].id}, format="json").data["id"]
-    assert student.post(f"{API}/payments/{pid}/confirm").status_code == 403
+    from apps.payments.models import Payment
+
+    user = _user("eleve@acathecpa.test", roles["student"])
+    student = _client(user)
+    # Unknown provider: nothing can be paid, and nothing can be self-confirmed.
+    assert student.post(f"{API}/payments/", {"course_id": paid_course["course"].id}, format="json").status_code == 503
+    payment = Payment.objects.create(user=user, course=paid_course["course"], amount=15000, transaction_ref="TXN-T")
+    assert student.post(f"{API}/payments/{payment.id}/confirm").status_code == 403
 
 
 def test_draft_course_hidden_from_public(professor):
@@ -285,7 +296,8 @@ def test_several_students_can_sign_up_without_phone(roles):
     # The sign-up form sends phone="" when the field is left empty.
     for email in ("a@acathecpa.test", "b@acathecpa.test"):
         resp = APIClient().post(f"{API}/auth/register", {
-            "email": email, "name": "Sans Téléphone", "phone": "", "password": "Password123!",
+            "email": email, "name": "Sans Téléphone", "phone": "", "country": "Bénin",
+            "password": "Password123!",
         }, format="json")
         assert resp.status_code == 201, resp.data
     assert User.objects.filter(phone__isnull=True).count() == 2

@@ -5,6 +5,7 @@ import { storeToRefs } from 'pinia'
 import { useStudentDashboardStore } from '../../../stores/studentDashboardStore'
 import { Chart as ChartJS, ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, Title } from 'chart.js'
 import { Doughnut, Line } from 'vue-chartjs'
+import { imageOrPlaceholder, fallbackImage } from '../../../services/ui/media'
 
 // Register Chart.js components
 ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, Title)
@@ -39,22 +40,32 @@ const progressChartOptions = {
   },
 };
 
-const activityChartOptions = {
+const activityChartOptions = computed(() => ({
   responsive: true,
   maintainAspectRatio: false,
   plugins: {
-    legend: {
-      display: true,
-      position: 'bottom' as const,
-    },
+    legend: { display: false },
   },
   scales: {
     y: {
       beginAtZero: true,
-      max: Math.max(5, ... (weeklyActivity.value?.map(a => a.study_hours) || [5])) + 1, // Dynamic max based on data or 5
+      ticks: { precision: 0 },
+      suggestedMax: Math.max(3, ...(weeklyActivity.value?.map(a => a.activities) || [0])) + 1,
     },
   },
+}));
+
+/** « 1 h 20 », « 45 min » */
+const formatMinutes = (minutes: number | null | undefined): string => {
+  const total = Math.round(minutes || 0);
+  if (total < 60) return `${total} min`;
+  const hours = Math.floor(total / 60);
+  const rest = total % 60;
+  return rest ? `${hours} h ${String(rest).padStart(2, '0')}` : `${hours} h`;
 };
+
+const formatDate = (value: string | null | undefined): string =>
+  value ? new Date(value).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) : '—';
 
 // Computed properties for Chart Data
 const computedOverallProgressChartData = computed(() => {
@@ -79,19 +90,18 @@ const computedWeeklyActivityChartData = computed(() => {
   if (!weeklyActivity.value || weeklyActivity.value.length === 0) {
     return { labels: [], datasets: [{ data: [] }] };
   }
-  // Ensure consistent order of days for the chart
-  const dayOrder = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
-  const sortedActivity = [...weeklyActivity.value].sort((a, b) => dayOrder.indexOf(a.day_of_week) - dayOrder.indexOf(b.day_of_week));
+  // Les 7 derniers jours, du plus ancien à aujourd'hui (ordre envoyé par l'API).
+  const days = weeklyActivity.value;
 
   return {
-    labels: sortedActivity.map(item => item.day_of_week),
+    labels: days.map(item => item.day_of_week),
     datasets: [
       {
-        label: 'Heures d\'études',
+        label: 'Activités',
         backgroundColor: 'rgba(52, 152, 219, 0.2)',
         borderColor: '#3498db',
         borderWidth: 2,
-        data: sortedActivity.map(item => item.study_hours),
+        data: days.map(item => item.activities),
         tension: 0.4,
         fill: true,
       },
@@ -99,21 +109,16 @@ const computedWeeklyActivityChartData = computed(() => {
   };
 });
 
-const getRecommendedImage = (course: any): string => {
-  return course?.image_url || `https://picsum.photos/seed/reco-${course?.id || 'x'}/640/360`;
-};
-
-const getRecommendedCategory = (course: any): string => {
-  return course?.category || 'General';
-};
-
 const getRecommendedInstructor = (course: any): string => {
   return course?.instructor_name || 'Formateur';
 };
 
-const getRecommendedDuration = (course: any): string => {
-  const weeks = Number(course?.duration_weeks || 0);
-  return weeks > 0 ? `${weeks} semaines` : 'Duree flexible';
+/** « 4 leçons · 2 h 30 » d'après les leçons réelles du cours. */
+const getRecommendedLength = (course: any): string => {
+  const count = Number(course?.lessons_count || 0);
+  const parts = [`${count} leçon${count > 1 ? 's' : ''}`];
+  if (course?.duration_minutes) parts.push(formatMinutes(course.duration_minutes));
+  return parts.join(' · ');
 };
 
 </script>
@@ -133,63 +138,50 @@ export default {
     </div>
 
     <!-- Stats Cards -->
-    <div v-if="!isLoading && stats" class="row g-4 mb-4">
-      <div class="col-md-3">
-        <div class="card h-100 border-0 shadow-sm">
+    <div v-if="!isLoading && stats" class="row g-3 mb-4">
+      <div class="col-6 col-xl-3">
+        <div class="stat-card card h-100 border-0 shadow-sm">
           <div class="card-body">
-            <div class="d-flex align-items-center">
-              <div class="rounded-circle bg-primary bg-opacity-10 p-3 me-3">
-                <i class="bi bi-book text-primary fs-4"></i>
-              </div>
-              <div>
-                <h6 class="mb-0 text-muted">Cours</h6>
-                <h3 class="mb-0">{{ stats.enrolled_courses_count ?? 'N/A' }}</h3>
-              </div>
+            <div class="stat-icon bg-primary bg-opacity-10"><i class="bi bi-book text-primary"></i></div>
+            <div class="stat-text">
+              <div class="stat-label">Cours suivis</div>
+              <div class="stat-value">{{ stats.enrolled_courses_count ?? 0 }}</div>
             </div>
           </div>
         </div>
       </div>
-      <div class="col-md-3">
-        <div class="card h-100 border-0 shadow-sm">
+      <div class="col-6 col-xl-3">
+        <div class="stat-card card h-100 border-0 shadow-sm">
           <div class="card-body">
-            <div class="d-flex align-items-center">
-              <div class="rounded-circle bg-success bg-opacity-10 p-3 me-3">
-                <i class="bi bi-award text-success fs-4"></i>
-              </div>
-              <div>
-                <h6 class="mb-0 text-muted">Certificats</h6>
-                <h3 class="mb-0">{{ stats.certificates_count ?? 'N/A' }}</h3>
-              </div>
+            <div class="stat-icon bg-success bg-opacity-10"><i class="bi bi-award text-success"></i></div>
+            <div class="stat-text">
+              <div class="stat-label">Certificats</div>
+              <div class="stat-value">{{ stats.certificates_count ?? 0 }}</div>
             </div>
           </div>
         </div>
       </div>
-      <div class="col-md-3">
-        <div class="card h-100 border-0 shadow-sm">
+      <div class="col-6 col-xl-3">
+        <div class="stat-card card h-100 border-0 shadow-sm">
           <div class="card-body">
-            <div class="d-flex align-items-center">
-              <div class="rounded-circle bg-warning bg-opacity-10 p-3 me-3">
-                <i class="bi bi-clock-history text-warning fs-4"></i>
+            <div class="stat-icon bg-warning bg-opacity-10"><i class="bi bi-journal-check text-warning"></i></div>
+            <div class="stat-text">
+              <div class="stat-label">Leçons terminées</div>
+              <div class="stat-value">
+                {{ stats.completed_lessons_count ?? 0 }}<small class="text-muted"> / {{ stats.total_lessons_count ?? 0 }}</small>
               </div>
-              <div>
-                <h6 class="mb-0 text-muted">Heures d'étude</h6>
-                <h3 class="mb-0">{{ stats.total_study_hours ?? 'N/A' }}</h3>
-              </div>
+              <div v-if="stats.study_minutes" class="stat-hint">{{ formatMinutes(stats.study_minutes) }} de contenu</div>
             </div>
           </div>
         </div>
       </div>
-      <div class="col-md-3">
-        <div class="card h-100 border-0 shadow-sm">
+      <div class="col-6 col-xl-3">
+        <div class="stat-card card h-100 border-0 shadow-sm">
           <div class="card-body">
-            <div class="d-flex align-items-center">
-              <div class="rounded-circle bg-info bg-opacity-10 p-3 me-3">
-                <i class="bi bi-graph-up-arrow text-info fs-4"></i>
-              </div>
-              <div>
-                <h6 class="mb-0 text-muted">Progrès moyen</h6>
-                <h3 class="mb-0">{{ stats.average_progress?.toFixed(0) ?? '0' }}%</h3>
-              </div>
+            <div class="stat-icon bg-info bg-opacity-10"><i class="bi bi-graph-up-arrow text-info"></i></div>
+            <div class="stat-text">
+              <div class="stat-label">Progression moyenne</div>
+              <div class="stat-value">{{ stats.average_progress?.toFixed(0) ?? '0' }} %</div>
             </div>
           </div>
         </div>
@@ -221,8 +213,8 @@ export default {
             <div v-else class="list-group list-group-flush">
               <div v-for="course in enrolledCourses" :key="course.id" class="list-group-item px-0 py-3">
                 <div class="d-flex">
-                  <img :src="course.image_url || 'https://placehold.co/400x200?text=Cours'" :alt="course.title" class="rounded me-3" style="width: 100px; height: 60px; object-fit: cover;">
-                  <div class="flex-grow-1">
+                  <img :src="imageOrPlaceholder(course.image_url, 'course')" :alt="course.title" class="rounded me-3 flex-shrink-0" style="width: 100px; height: 60px; object-fit: cover;" @error="fallbackImage('course')($event)">
+                  <div class="flex-grow-1 min-w-0">
                     <h6 class="mb-1">{{ course.title }}</h6>
                     <div class="d-flex align-items-center mb-2">
                       <div class="progress flex-grow-1" style="height: 8px;">
@@ -237,8 +229,8 @@ export default {
                       </div>
                       <span class="ms-2 small text-muted">{{ course.progress }}%</span>
                     </div>
-                    <div class="d-flex justify-content-between align-items-center">
-                      <small class="text-muted">Dernière activité: {{ new Date(course.last_activity_timestamp).toLocaleDateString() }}</small>
+                    <div class="d-flex justify-content-between align-items-center gap-2">
+                      <small class="text-muted">Dernière activité : {{ formatDate(course.last_activity_timestamp) }}</small>
                       <router-link class="btn btn-sm btn-primary" :to="`/course/${course.id}`">
                         Continuer
                       </router-link>
@@ -267,17 +259,17 @@ export default {
             <div v-else class="row g-3">
               <div v-for="course in recommendedCourses" :key="course.id" class="col-md-6">
                 <div class="card h-100 shadow-sm recommended-card border-0">
-                  <img :src="getRecommendedImage(course)" class="card-img-top recommended-image" :alt="course.title">
+                  <img :src="imageOrPlaceholder(course.image_url, 'course')" class="card-img-top recommended-image" :alt="course.title" @error="fallbackImage('course')($event)">
                   <div class="card-body">
                     <div class="d-flex justify-content-between align-items-start mb-2">
                       <h6 class="card-title mb-0 pe-2">{{ course.title }}</h6>
-                      <span class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle">
-                        {{ getRecommendedCategory(course) }}
+                      <span v-if="course.category" class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle">
+                        {{ course.category }}
                       </span>
                     </div>
                     <p class="card-text small text-muted mb-3">
                       <i class="bi bi-person-circle me-1"></i> {{ getRecommendedInstructor(course) }}<br>
-                      <i class="bi bi-clock me-1"></i> {{ getRecommendedDuration(course) }}
+                      <i class="bi bi-journal-text me-1"></i> {{ getRecommendedLength(course) }}
                     </p>
                     <RouterLink :to="`/course/${course.id}`" class="btn btn-sm btn-outline-primary w-100">
                       Voir le cours
@@ -317,10 +309,11 @@ export default {
         <!-- Activity Chart -->
         <div class="card border-0 shadow-sm mb-4">
           <div class="card-header bg-white py-3">
-            <h5 class="mb-0">Activité hebdomadaire</h5>
+            <h5 class="mb-0">Activité des 7 derniers jours</h5>
+            <small class="text-muted">Inscriptions, quiz passés et cours terminés</small>
           </div>
           <div class="card-body">
-            <div v-if="weeklyActivity.length > 0" style="height: 200px;">
+            <div v-if="weeklyActivity.some(day => day.activities > 0)" style="height: 200px;">
               <Line 
                 :data="computedWeeklyActivityChartData"
                 :options="activityChartOptions"
@@ -353,7 +346,7 @@ export default {
                 </div>
                 <div>
                   <h6 class="mb-1">{{ certificate.course_name }}</h6>
-                  <p class="mb-0 small text-muted">Obtenu le {{ new Date(certificate.date_obtained).toLocaleDateString() }}</p>
+                  <p class="mb-0 small text-muted">Obtenu le {{ formatDate(certificate.date_obtained) }}</p>
                 </div>
               </div>
             </div>
@@ -365,13 +358,36 @@ export default {
 </template>
 
 <style scoped>
-.rounded-circle {
-  width: 50px;
-  height: 50px;
+.stat-card .card-body {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 1rem;
+}
+.stat-icon {
+  flex-shrink: 0;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
+  font-size: 1.25rem;
 }
+.stat-text { min-width: 0; }
+.stat-label {
+  color: #6b7280;
+  font-size: 0.85rem;
+  line-height: 1.25;
+}
+.stat-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.stat-value small { font-size: 0.9rem; font-weight: 500; }
+.stat-hint { font-size: 0.75rem; color: #6b7280; }
+.min-w-0 { min-width: 0; }
 
 .progress {
   background-color: #e9ecef;

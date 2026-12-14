@@ -159,7 +159,8 @@ def test_sensitive_account_actions_are_logged_for_super_admins(sup, roles):
     a.patch(f"{API}/users/{student.id}", {"is_active": False, "password": "Nouveau123!"}, format="json")
     _client(sup).delete(f"{API}/users/{prof.id}")
 
-    assert a.get(f"{API}/audit-logs").status_code == 403
+    # Admins read the journal too (read only).
+    assert a.get(f"{API}/audit-logs").status_code == 200
     entries = _client(sup).get(f"{API}/audit-logs").data
     summary = [(e["actor_email"], e["action"], e["target_label"]) for e in reversed(entries)]
     assert summary == [

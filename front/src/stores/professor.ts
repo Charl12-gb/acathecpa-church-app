@@ -20,8 +20,11 @@ import {
 
 import {
   deleteUser as apiDeleteUser,
-  updateUser as apiUpdateUser
+  updateUser as apiUpdateUser,
+  getUserDeletionImpact as apiGetUserDeletionImpact,
 } from '../services/api/user';
+import { getApiErrorMessage } from '../services/api/errors';
+import { confirmAction, notifyError, notifySuccess } from '../services/ui/feedback';
 
 export interface ProfessorState {
   professors: Professor[];
@@ -237,6 +240,66 @@ export const useProfessorStore = defineStore('professor', {
         throw error;
       } finally {
         this.isLoadingItem = false;
+      }
+    },
+
+    /**
+     * Deletion asked from the back office, with the same rules as the server:
+     * an account with history (courses, students…) is deactivated instead,
+     * except by a super admin, who deletes it permanently with its courses.
+     * Returns true when the professor was deleted or deactivated.
+     */
+    async confirmAndDeleteProfessor(professor: { id: number; name?: string | null; email?: string; is_active?: boolean }): Promise<boolean> {
+      const who = professor.name || professor.email || 'ce professeur';
+      let impact;
+      try {
+        impact = await apiGetUserDeletionImpact(professor.id);
+      } catch (err) {
+        notifyError(getApiErrorMessage(err, 'Impossible de vérifier ce compte.'));
+        return false;
+      }
+      const h = impact.history;
+      const historyText = `${h.courses} cours, ${h.course_enrollments} inscription(s) d’étudiants, `
+        + `${h.contents} contenu(s) et ${h.live_sessions} session(s) en direct`;
+
+      if (!impact.can_delete) {
+        if (professor.is_active === false) {
+          notifyError(`${who} a un historique (${historyText}) : seul un super administrateur peut le supprimer définitivement.`);
+          return false;
+        }
+        const deactivate = await confirmAction({
+          title: 'Suppression impossible',
+          text: `${who} a un historique (${historyText}). Seul un super administrateur peut le supprimer `
+            + 'définitivement. Voulez-vous plutôt désactiver son compte ? Il ne pourra plus se connecter.',
+          confirmText: 'Désactiver le compte',
+        });
+        if (!deactivate) return false;
+        try {
+          await this.toggleProfessorStatus(professor.id, true);
+          notifySuccess('Compte du professeur désactivé.');
+          return true;
+        } catch (err) {
+          notifyError(getApiErrorMessage(err, 'Le compte n’a pas pu être désactivé.'));
+          return false;
+        }
+      }
+
+      const confirmed = await confirmAction({
+        title: `Supprimer ${who} ?`,
+        text: impact.has_history
+          ? `Suppression définitive : ${historyText} seront effacés, avec les paiements et certificats liés.`
+          : 'Ce professeur n’a aucun historique. Son compte sera supprimé.',
+        confirmText: impact.has_history ? 'Supprimer définitivement' : 'Supprimer',
+        danger: true,
+      });
+      if (!confirmed) return false;
+      try {
+        await this.deleteProfessor(professor.id);
+        notifySuccess('Professeur supprimé.');
+        return true;
+      } catch (err) {
+        notifyError(getApiErrorMessage(err, 'Le professeur n’a pas pu être supprimé.'));
+        return false;
       }
     },
 

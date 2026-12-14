@@ -13,7 +13,7 @@
 
     <h2>2. Données collectées</h2>
     <ul>
-      <li><strong>Compte</strong> : nom, adresse email, mot de passe (enregistré chiffré, jamais lisible), et si vous les indiquez : téléphone, pays, date de naissance.</li>
+      <li><strong>Compte</strong> : nom, adresse email, pays, mot de passe (enregistré chiffré, jamais lisible), et si vous les indiquez : téléphone, date de naissance.</li>
       <li><strong>Parcours de formation</strong> : cours suivis, leçons terminées, réponses et résultats aux quiz, certificats obtenus.</li>
       <li><strong>Paiements</strong> : montant, formation ou contenu acheté, date, statut et référence de la transaction. Vos coordonnées bancaires ou Mobile Money sont traitées par le prestataire de paiement et ne sont pas conservées par {{ org.name }}.</li>
       <li><strong>Sessions en direct</strong> : heures d'arrivée et de départ, pour le suivi de présence par le formateur.</li>
@@ -27,7 +27,7 @@
       <li>Fournir le service : accès aux formations, suivi de progression, correction des quiz, délivrance des certificats.</li>
       <li>Gérer les paiements et en garder la trace comptable.</li>
       <li>Permettre au formateur de suivre ses étudiants (progression, résultats, présence aux sessions).</li>
-      <li>Vous écrire : confirmation de compte, réinitialisation du mot de passe, sessions en direct programmées, réponses à vos messages.</li>
+      <li>Vous écrire : confirmation de compte, réinitialisation du mot de passe, réponses à vos messages, et selon vos choix (profil, onglet « Notifications ») : sessions en direct programmées, actualités de l'académie.</li>
       <li>Protéger la plateforme contre la fraude et les attaques.</li>
     </ul>
 

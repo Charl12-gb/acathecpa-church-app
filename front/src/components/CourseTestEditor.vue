@@ -1,15 +1,28 @@
 <template>
-  <div class="modal fade" :id="modalId" tabindex="-1" aria-labelledby="testModalLabel" aria-hidden="true" ref="modalElement">
-    <div class="modal-dialog modal-xl">
+  <!-- Displayed by Vue (no Bootstrap JS): closing it always restores the page
+       (no leftover backdrop, body padding or horizontal scroll). -->
+  <Teleport to="body">
+  <div
+    class="modal fade show d-block course-test-modal"
+    :id="modalId"
+    ref="modalElement"
+    tabindex="-1"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="testModalLabel"
+    @click.self="close"
+    @keydown.esc="close"
+  >
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
       <div class="modal-content">
         <div class="modal-header">
           <h5 class="modal-title" id="testModalLabel">
-            {{ test.id ? 'Modifier le Test' : 'Créer un Test' }}
+            {{ test.id ? 'Modifier le quiz' : 'Créer un quiz' }}
           </h5>
-          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          <button type="button" class="btn-close" aria-label="Fermer" @click="close"></button>
         </div>
         
-        <div class="modal-body" style="max-height: 70vh; overflow-y: auto;">
+        <div class="modal-body">
           <div v-if="isLoading && !test.id" class="text-center py-5">
             <div class="spinner-border text-primary" role="status">
               <span class="visually-hidden">Chargement du test...</span>
@@ -29,12 +42,12 @@
                 </div>
                 <div class="card-body">
                   <div class="mb-3">
-                    <label class="form-label">Titre du test</label>
-                    <input type="text" class="form-control" v-model="test.title" placeholder="Ex: Examen final" required>
+                    <label class="form-label">Titre du quiz</label>
+                    <input type="text" class="form-control" v-model="test.title" placeholder="Ex : Quiz sur le livre de la Genèse" required>
                   </div>
                   <div class="mb-3">
                     <label class="form-label">Description</label>
-                    <textarea class="form-control" v-model="test.description" rows="3" placeholder="Instructions et description du test"></textarea>
+                    <textarea class="form-control" v-model="test.description" rows="3" placeholder="Consignes données aux étudiants"></textarea>
                   </div>
                   <div class="mb-3">
                     <label class="form-label">Durée (minutes)</label>
@@ -174,7 +187,7 @@
         </div>
 
         <div class="modal-footer">
-          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" :disabled="isLoading">
+          <button type="button" class="btn btn-secondary" :disabled="saving" @click="close">
             Annuler
           </button>
           <button type="button" class="btn btn-primary" @click="saveTest" :disabled="isLoading">
@@ -186,6 +199,8 @@
       </div>
     </div>
   </div>
+  <div class="modal-backdrop fade show"></div>
+  </Teleport>
 </template>
 
 <script lang="ts">
@@ -195,7 +210,7 @@ export default {
 </script>
 
 <script setup lang="ts">
-import { ref, onMounted, computed, nextTick, watch } from 'vue';
+import { ref, onMounted, onBeforeUnmount, computed, nextTick, watch } from 'vue';
 import {
   getCourseTestBySectionId,
   createCourseTest,
@@ -209,6 +224,8 @@ import type {
   TestQuestion,
   CourseTestCreatePayload,
 } from '../types/api';
+import { confirmAction, notifyError, notifySuccess } from '../services/ui/feedback';
+import { getApiErrorMessage } from '../services/api/errors';
 
 // Props
 interface Props {
@@ -220,8 +237,15 @@ const props = withDefaults(defineProps<Props>(), {
   modalId: 'testEditorModal'
 });
 
-// Lets the course editor refresh its summary of this section's quiz.
-const emit = defineEmits<{ (e: 'saved', test: CourseTest): void }>();
+// `saved` lets the course editor refresh its summary of this section's quiz;
+// `close` asks it to remove the window.
+const emit = defineEmits<{ (e: 'saved', test: CourseTest): void; (e: 'close'): void }>();
+
+// Closing is always possible, except while the quiz is being saved.
+const saving = ref(false);
+const close = () => {
+  if (!saving.value) emit('close');
+};
 
 // Reactive state
 const isLoading = ref(false);
@@ -323,17 +347,16 @@ const loadTest = async () => {
         return formQuestion;
       }),
     };
-  } catch (err: any) {
+  } catch (err) {
     console.error('Error loading test:', err);
-    error.value = err?.message || 'Failed to load test data.';
+    error.value = getApiErrorMessage(err, 'Le quiz n’a pas pu être chargé. Fermez la fenêtre puis réessayez.');
   } finally {
     isLoading.value = false;
   }
 };
 
 // Watch pour surveiller les changements de sectionId
-watch(() => props.sectionId, (newSectionId) => {
-  console.log('sectionId changed to:', newSectionId);
+watch(() => props.sectionId, () => {
   loadTest();
 }, { immediate: true });
 
@@ -367,19 +390,24 @@ const addQuestion = (type: 'multiple_choice' | 'true-false' | 'essay') => {
   test.value.questions.push(newQuestion);
 };
 
-const removeQuestion = (index: number, questionId: number | null = null) => {
-  if (questionId) {
-    // Confirmation de suppression
-    const confirmed = confirm('Êtes-vous sûr de vouloir supprimer cette question ?');
-    if (!confirmed) {
-      return;
-    }
-
-    // Suppression
+const removeQuestion = async (index: number, questionId: number | null = null) => {
+  if (!questionId) {
     test.value.questions.splice(index, 1);
-    deleteTestQuestion(questionId as number);
-  }else{
-    test.value.questions.splice(index, 1);
+    return;
+  }
+  const confirmed = await confirmAction({
+    title: 'Supprimer cette question ?',
+    text: 'Elle est retirée du quiz immédiatement.',
+    confirmText: 'Supprimer',
+    danger: true,
+  });
+  if (!confirmed) return;
+  try {
+    await deleteTestQuestion(questionId);
+    const current = test.value.questions.findIndex(q => q.id === questionId);
+    if (current !== -1) test.value.questions.splice(current, 1);
+  } catch (err) {
+    notifyError(getApiErrorMessage(err, 'La question n’a pas pu être supprimée.'));
   }
 };
 
@@ -432,16 +460,19 @@ const prepareQuestionForAPI = (question: FormTestQuestion) => {
 
 const saveTest = async () => {
   if (!props.sectionId) {
-    error.value = 'Section ID manquant';
+    error.value = 'Enregistrez d’abord le cours pour pouvoir créer le quiz de cette section.';
     return;
   }
 
   if (!isFormValid.value) {
-    error.value = 'Veuillez remplir tous les champs requis.';
+    error.value = test.value.questions.length === 0
+      ? 'Ajoutez au moins une question.'
+      : 'Complétez le titre et chaque question (texte, options et au moins une bonne réponse).';
     return;
   }
 
   isLoading.value = true;
+  saving.value = true;
   error.value = null;
 
   try {
@@ -498,25 +529,33 @@ const saveTest = async () => {
     }
 
     emit('saved', { ...savedTest, questions: test.value.questions as any });
-    (window as any).$('#testEditorModal').modal('toggle');
+    notifySuccess('Quiz enregistré.');
+    isLoading.value = false;
+    saving.value = false;
+    emit('close');
 
-  } catch (err: any) {
+  } catch (err) {
     console.error('Error saving test:', err);
-    const data = err.response?.data;
-    error.value = data?.detail
-      || (data && typeof data === 'object' ? Object.values(data).flat().join(' ') : null)
-      || err.message || "Erreur lors de l'enregistrement du test.";
+    error.value = getApiErrorMessage(err, "Le quiz n'a pas pu être enregistré.", {
+      question_text: 'Question', options: 'Options', passing_score: 'Score minimum',
+      max_attempts: 'Tentatives', duration_minutes: 'Durée',
+    });
   } finally {
     isLoading.value = false;
+    saving.value = false;
   }
 };
 
-// Initialize modal when component is mounted
+// The page behind does not scroll while the window is open; restored on close.
+let previousOverflow = '';
 onMounted(async () => {
-  console.log('Component mounted with sectionId:', props.sectionId);
-  
-  // Initialize Bootstrap modal
+  previousOverflow = document.body.style.overflow;
+  document.body.style.overflow = 'hidden';
   await nextTick();
+  modalElement.value?.focus();
+});
+onBeforeUnmount(() => {
+  document.body.style.overflow = previousOverflow;
 });
 </script>
 

@@ -5,7 +5,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.hierarchy import is_super_admin
+from apps.accounts.hierarchy import ADMIN, is_super_admin, role_name
 
 from .models import AuditLog
 
@@ -19,18 +19,27 @@ class AuditLogSerializer(serializers.ModelSerializer):
                   "target_type", "target_id", "target_label", "details")
 
 
+def can_read_audit_log(user) -> bool:
+    """Admins and super admins read the journal; nobody edits it."""
+    return is_super_admin(user) or role_name(user) == ADMIN
+
+
 class AuditLogListView(APIView):
-    """GET /audit-logs?action=&q=&limit= (super admins only)."""
+    """GET /audit-logs?action=&q=&limit= (admins and super admins, read only)."""
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        if not is_super_admin(request.user):
-            raise PermissionDenied("Journal réservé aux super administrateurs.")
+        if not can_read_audit_log(request.user):
+            raise PermissionDenied("Journal réservé à l'administration.")
         qs = AuditLog.objects.all()
         if action := request.query_params.get("action"):
             qs = qs.filter(action=action)
         if q := request.query_params.get("q"):
             qs = qs.filter(Q(actor_email__icontains=q) | Q(target_label__icontains=q))
-        limit = min(int(request.query_params.get("limit", 200)), 1000)
+        try:
+            limit = int(request.query_params.get("limit", 200))
+        except (TypeError, ValueError):
+            limit = 200
+        limit = max(1, min(limit, 1000))
         return Response(AuditLogSerializer(qs[:limit], many=True).data)

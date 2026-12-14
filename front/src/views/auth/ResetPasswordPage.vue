@@ -1,137 +1,138 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onBeforeMount, onMounted } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
-import { useRoute, RouterLink } from 'vue-router'
+import AuthShell from './AuthShell.vue'
+
+const PASSWORD_MIN_LENGTH = 8 // same rule as the server
 
 const authStore = useAuthStore()
 const route = useRoute()
+const router = useRouter()
+
+// Already signed in: the password is changed from the profile instead.
+onBeforeMount(() => {
+  if (authStore.isAuthenticated) router.replace('/dashboard')
+})
+
+// Link of the invitation email sent when an administrator creates the account.
+const isInvitation = computed(() => route.query.invitation === '1')
 
 const token = ref('')
 const password = ref('')
 const confirmPassword = ref('')
-
-const message = ref('') // For success messages
-const customError = ref('') // For client-side validation errors like password mismatch
-
-// Use computed properties for loading and error to automatically react to store changes
+const message = ref('')
+const customError = ref('')
 const loading = computed(() => authStore.loading)
-const storeError = computed(() => authStore.error) // Renamed to avoid conflict with a local 'error' ref if any
+const storeError = computed(() => authStore.error)
 
 onMounted(() => {
+  authStore.error = ''
   const queryToken = route.query.token
   if (queryToken && typeof queryToken === 'string') {
     token.value = queryToken
   } else {
-    customError.value = "Invalid or missing password reset token. Please request a new link."
-    // Optionally, redirect if token is absolutely necessary and missing
-    // router.push('/forgot-password')
-  }
-  // Clear any previous store errors when component mounts
-  if (authStore.error) {
-    authStore.error = ''
+    customError.value = 'Ce lien est incomplet. Ouvrez à nouveau le lien reçu par email, ou demandez-en un nouveau.'
   }
 })
 
 const handleSubmit = async () => {
   message.value = ''
   customError.value = ''
-  if (authStore.error) {
-    authStore.error = ''
-  }
+  authStore.error = ''
 
   if (!token.value) {
-    customError.value = "Invalid or missing reset token. Please try the reset link again or request a new one."
+    customError.value = 'Ce lien est incomplet. Ouvrez à nouveau le lien reçu par email, ou demandez-en un nouveau.'
     return
   }
-
+  if (password.value.length < PASSWORD_MIN_LENGTH) {
+    customError.value = `Le mot de passe doit contenir au moins ${PASSWORD_MIN_LENGTH} caractères.`
+    return
+  }
   if (password.value !== confirmPassword.value) {
-    customError.value = "Passwords do not match."
-    return
-  }
-
-  if (password.value.length < 8) { // Basic password length validation
-    customError.value = "Password must be at least 8 characters long."
+    customError.value = 'Les mots de passe ne correspondent pas.'
     return
   }
 
   const result = await authStore.resetPassword(token.value, password.value)
-
   if (result.success) {
-    message.value = result.message || "Password has been reset successfully!"
+    message.value = result.message || 'Mot de passe enregistré. Vous pouvez maintenant vous connecter.'
+    password.value = ''
+    confirmPassword.value = ''
   }
-  // If result.success is false, the storeError computed property will display the error from the store.
 }
 </script>
 
 <template>
-  <div class="container mt-5">
-    <div class="row justify-content-center">
-      <div class="col-md-6 col-lg-5">
-        <div class="card shadow-sm">
-          <div class="card-body p-4">
-            <h2 class="card-title text-center mb-4">Réinitialiser le mot de passe</h2>
+  <AuthShell
+    :headline="isInvitation ? 'Bienvenue !' : 'Nouveau mot de passe'"
+    :text="isInvitation
+      ? 'Votre compte a été créé par l’équipe. Choisissez votre mot de passe pour y accéder.'
+      : 'Choisissez un nouveau mot de passe pour retrouver l’accès à votre espace.'"
+  >
+    <div class="mb-4">
+      <h2 class="fw-bold mb-2 text-dark-blue">{{ isInvitation ? 'Choisissez votre mot de passe' : 'Nouveau mot de passe' }}</h2>
+      <p class="text-muted mb-0">Au moins {{ PASSWORD_MIN_LENGTH }} caractères.</p>
+    </div>
 
-            <form @submit.prevent="handleSubmit">
-              <div class="mb-3">
-                <label for="password" class="form-label">Nouveau mot de passe</label>
-                <input
-                  type="password"
-                  class="form-control"
-                  id="password"
-                  v-model="password"
-                  placeholder="Entrez le nouveau mot de passe"
-                  required
-                />
-              </div>
-
-              <div class="mb-3">
-                <label for="confirmPassword" class="form-label">Confirmer le nouveau mot de passe</label>
-                <input
-                  type="password"
-                  class="form-control"
-                  id="confirmPassword"
-                  v-model="confirmPassword"
-                  placeholder="Confirmez le nouveau mot de passe"
-                  required
-                />
-              </div>
-
-              <div v-if="storeError" class="alert alert-danger py-2" role="alert">
-                {{ storeError }}
-              </div>
-
-              <div v-if="customError" class="alert alert-danger py-2" role="alert">
-                {{ customError }}
-              </div>
-
-              <div v-if="message" class="alert alert-success py-2" role="alert">
-                {{ message }}
-              </div>
-
-              <button
-                type="submit"
-                class="btn btn-primary w-100"
-                :disabled="loading"
-              >
-                <span v-if="loading" class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
-                <span v-if="loading"> Réinitialisation en cours...</span>
-                <span v-else>Réinitialiser le mot de passe</span>
-              </button>
-            </form>
-
-            <div class="text-center mt-3" v-if="!message"> <RouterLink to="/login">Retour à la connexion</RouterLink>
-            </div>
-          </div>
-        </div>
+    <div v-if="storeError || customError" class="alert alert-danger custom-alert" role="alert">
+      <i class="bi bi-exclamation-triangle-fill me-2"></i>{{ storeError || customError }}
+      <div v-if="storeError" class="mt-2">
+        <RouterLink to="/forgot-password" class="auth-link fw-semibold">Demander un nouveau lien</RouterLink>
       </div>
     </div>
-  </div>
+
+    <div v-if="message" class="alert alert-success custom-alert" role="status">
+      <i class="bi bi-check-circle-fill me-2"></i>{{ message }}
+      <div class="mt-3 d-grid">
+        <RouterLink to="/login" class="btn btn-primary custom-btn">Se connecter</RouterLink>
+      </div>
+    </div>
+
+    <form v-else @submit.prevent="handleSubmit">
+      <div class="mb-3">
+        <label for="password" class="form-label fw-semibold">Mot de passe</label>
+        <div class="input-group custom-input-group">
+          <span class="input-group-text"><i class="bi bi-lock"></i></span>
+          <input
+            type="password"
+            class="form-control"
+            id="password"
+            v-model="password"
+            placeholder="8 caractères minimum"
+            autocomplete="new-password"
+            required
+          />
+        </div>
+      </div>
+
+      <div class="mb-4">
+        <label for="confirmPassword" class="form-label fw-semibold">Confirmation</label>
+        <div class="input-group custom-input-group">
+          <span class="input-group-text"><i class="bi bi-shield-check"></i></span>
+          <input
+            type="password"
+            class="form-control"
+            id="confirmPassword"
+            v-model="confirmPassword"
+            placeholder="Mot de passe à nouveau"
+            autocomplete="new-password"
+            required
+          />
+        </div>
+      </div>
+
+      <div class="d-grid mb-4">
+        <button type="submit" class="btn btn-primary btn-lg custom-btn" :disabled="loading">
+          <span v-if="loading" class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+          <span v-if="loading">Enregistrement…</span>
+          <span v-else>Enregistrer le mot de passe</span>
+        </button>
+      </div>
+    </form>
+
+    <div v-if="!message" class="text-center">
+      <RouterLink to="/login" class="auth-link fw-bold text-decoration-none">Retour à la connexion</RouterLink>
+    </div>
+  </AuthShell>
 </template>
-
-
-<style scoped>
-/* Add any component-specific styles here */
-.card {
-  border: none;
-}
-</style>

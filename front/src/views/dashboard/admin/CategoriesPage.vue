@@ -2,12 +2,12 @@
   <div class="categories-page">
     <!-- Header -->
     <div class="page-header mb-4">
-      <div class="d-flex justify-content-between align-items-start">
+      <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
         <div>
           <h1 class="page-title mb-1">Catégories de cours</h1>
           <p class="page-subtitle mb-0">Gérez les catégories disponibles pour les cours</p>
         </div>
-        <button class="btn btn-primary-custom" @click="openCreate">
+        <button type="button" class="btn btn-primary-custom" @click="openCreate">
           <i class="bi bi-plus-lg me-2"></i>Nouvelle catégorie
         </button>
       </div>
@@ -18,7 +18,8 @@
       <div class="card-body">
         <div class="input-group">
           <span class="input-group-text bg-transparent"><i class="bi bi-search"></i></span>
-          <input type="text" class="form-control" v-model="search" placeholder="Rechercher une catégorie…">
+          <input type="text" class="form-control" v-model="search" placeholder="Rechercher une catégorie…"
+            aria-label="Rechercher une catégorie">
         </div>
       </div>
     </div>
@@ -30,30 +31,36 @@
           <div class="spinner-border spinner-border-sm me-2"></div> Chargement…
         </div>
         <div v-else class="table-responsive">
+          <div v-if="loadError" class="alert alert-danger">{{ loadError }}</div>
           <table class="table table-hover align-middle">
             <thead>
               <tr>
-                <th>Nom</th>
-                <th>Description</th>
-                <th>Statut</th>
-                <th class="text-end">Actions</th>
+                <th scope="col">Nom</th>
+                <th scope="col" class="d-none d-md-table-cell">Description</th>
+                <th scope="col">Statut</th>
+                <th scope="col" class="text-end">Actions</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="cat in filtered" :key="cat.id">
-                <td class="fw-semibold">{{ cat.name }}</td>
-                <td class="text-muted">{{ cat.description || '—' }}</td>
-                <td>
+                <td class="fw-semibold text-break">
+                  {{ cat.name }}
+                  <small v-if="cat.description" class="d-block d-md-none fw-normal text-muted">{{ cat.description }}</small>
+                </td>
+                <td class="text-muted d-none d-md-table-cell">{{ cat.description || '—' }}</td>
+                <td class="text-nowrap">
                   <span class="badge" :class="cat.is_active ? 'bg-success' : 'bg-secondary'">
                     {{ cat.is_active ? 'Active' : 'Inactive' }}
                   </span>
                 </td>
-                <td class="text-end">
-                  <div class="btn-group">
-                    <button class="btn btn-sm btn-outline-custom" @click="openEdit(cat)" title="Modifier">
+                <td class="text-end text-nowrap">
+                  <div class="action-group">
+                    <button type="button" class="btn btn-sm btn-outline-custom" @click="openEdit(cat)" title="Modifier"
+                      :aria-label="`Modifier la catégorie ${cat.name}`">
                       <i class="bi bi-pencil"></i>
                     </button>
-                    <button class="btn btn-sm btn-outline-danger-custom" @click="removeCategory(cat)" title="Supprimer">
+                    <button type="button" class="btn btn-sm btn-outline-danger-custom" @click="removeCategory(cat)" title="Supprimer"
+                      :aria-label="`Supprimer la catégorie ${cat.name}`">
                       <i class="bi bi-trash"></i>
                     </button>
                   </div>
@@ -72,20 +79,24 @@
 
     <!-- Modal -->
     <div v-if="showModal" class="modal-backdrop-custom" @click.self="closeModal">
-      <div class="modal-card">
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="category-modal-title">
         <div class="modal-head">
-          <h5>{{ editing ? 'Modifier la catégorie' : 'Nouvelle catégorie' }}</h5>
-          <button class="btn-close" @click="closeModal"></button>
+          <h5 id="category-modal-title">{{ editing ? 'Modifier la catégorie' : 'Nouvelle catégorie' }}</h5>
+          <button type="button" class="btn-close" aria-label="Fermer" @click="closeModal"></button>
         </div>
         <div class="modal-body-custom">
           <div v-if="formError" class="alert alert-danger py-2">{{ formError }}</div>
           <div class="mb-3">
-            <label class="form-label">Nom <span class="text-danger">*</span></label>
-            <input type="text" class="form-control" v-model="form.name" placeholder="Ex : Théologie & Doctrine">
+            <label class="form-label" for="cat_name">Nom <span class="text-danger">*</span></label>
+            <input id="cat_name" type="text" class="form-control" v-model="form.name" placeholder="Ex : Théologie & Doctrine"
+              :class="{ 'is-invalid': fieldErrors.name }" @input="fieldErrors.name = ''">
+            <div v-if="fieldErrors.name" class="invalid-feedback">{{ fieldErrors.name }}</div>
           </div>
           <div class="mb-3">
-            <label class="form-label">Description</label>
-            <textarea class="form-control" rows="2" v-model="form.description" placeholder="Optionnelle"></textarea>
+            <label class="form-label" for="cat_description">Description</label>
+            <textarea id="cat_description" class="form-control" rows="2" v-model="form.description" placeholder="Optionnelle"
+              :class="{ 'is-invalid': fieldErrors.description }"></textarea>
+            <div v-if="fieldErrors.description" class="invalid-feedback">{{ fieldErrors.description }}</div>
           </div>
           <div class="form-check form-switch">
             <input class="form-check-input" type="checkbox" id="cat_active" v-model="form.is_active">
@@ -93,8 +104,8 @@
           </div>
         </div>
         <div class="modal-foot">
-          <button class="btn btn-light" @click="closeModal">Annuler</button>
-          <button class="btn btn-primary-custom" @click="save" :disabled="saving">
+          <button type="button" class="btn btn-light" @click="closeModal">Annuler</button>
+          <button type="button" class="btn btn-primary-custom" @click="save" :disabled="saving">
             <span v-if="saving" class="spinner-border spinner-border-sm me-2"></span>
             {{ editing ? 'Enregistrer' : 'Créer' }}
           </button>
@@ -108,6 +119,8 @@
 import { ref, computed, onMounted } from 'vue'
 import { getCategories, createCategory, updateCategory, deleteCategory } from '../../../services/api/category'
 import type { Category } from '../../../types/api'
+import { getApiErrorMessage, getApiFieldErrors } from '../../../services/api/errors'
+import { confirmAction, notifyError, notifySuccess } from '../../../services/ui/feedback'
 
 const categories = ref<Category[]>([])
 const isLoading = ref(false)
@@ -117,6 +130,8 @@ const showModal = ref(false)
 const editing = ref<Category | null>(null)
 const saving = ref(false)
 const formError = ref('')
+const fieldErrors = ref<Record<string, string>>({})
+const loadError = ref('')
 const form = ref<{ name: string; description: string; is_active: boolean }>({
   name: '', description: '', is_active: true,
 })
@@ -129,8 +144,11 @@ const filtered = computed(() => {
 
 const fetchCategories = async () => {
   isLoading.value = true
+  loadError.value = ''
   try {
     categories.value = await getCategories()
+  } catch (err) {
+    loadError.value = getApiErrorMessage(err, 'Impossible de charger les catégories.')
   } finally {
     isLoading.value = false
   }
@@ -141,6 +159,7 @@ const openCreate = () => {
   editing.value = null
   form.value = { name: '', description: '', is_active: true }
   formError.value = ''
+  fieldErrors.value = {}
   showModal.value = true
 }
 
@@ -148,6 +167,7 @@ const openEdit = (cat: Category) => {
   editing.value = cat
   form.value = { name: cat.name, description: cat.description || '', is_active: cat.is_active }
   formError.value = ''
+  fieldErrors.value = {}
   showModal.value = true
 }
 
@@ -155,36 +175,50 @@ const closeModal = () => { showModal.value = false }
 
 const save = async () => {
   formError.value = ''
+  fieldErrors.value = {}
   if (!form.value.name.trim()) {
-    formError.value = 'Le nom est requis.'
+    fieldErrors.value = { name: 'Le nom est requis.' }
     return
   }
   saving.value = true
   try {
     if (editing.value) {
-      const updated = await updateCategory(editing.value.id, { ...form.value })
+      const updated = await updateCategory(editing.value.id, { ...form.value, name: form.value.name.trim() })
       const idx = categories.value.findIndex(c => c.id === editing.value!.id)
       if (idx !== -1) categories.value[idx] = updated
+      notifySuccess('Catégorie enregistrée.')
     } else {
-      const created = await createCategory({ ...form.value })
+      const created = await createCategory({ ...form.value, name: form.value.name.trim() })
       categories.value.push(created)
-      categories.value.sort((a, b) => a.name.localeCompare(b.name))
+      categories.value.sort((a, b) => a.name.localeCompare(b.name, 'fr'))
+      notifySuccess('Catégorie créée.')
     }
     showModal.value = false
-  } catch (err: any) {
-    formError.value = err.response?.data?.name?.[0] || err.response?.data?.detail || 'Erreur lors de l’enregistrement.'
+  } catch (err) {
+    // "Un objet category avec ce champ name existe déjà." → « Cette catégorie existe déjà. »
+    fieldErrors.value = getApiFieldErrors(err)
+    if (!Object.keys(fieldErrors.value).length) {
+      formError.value = getApiErrorMessage(err, 'La catégorie n’a pas pu être enregistrée.')
+    }
   } finally {
     saving.value = false
   }
 }
 
 const removeCategory = async (cat: Category) => {
-  if (!confirm(`Supprimer la catégorie « ${cat.name} » ?`)) return
+  const confirmed = await confirmAction({
+    title: `Supprimer la catégorie « ${cat.name} » ?`,
+    text: 'Une catégorie utilisée par des cours ne peut pas être supprimée : désactivez-la plutôt.',
+    confirmText: 'Supprimer',
+    danger: true,
+  })
+  if (!confirmed) return
   try {
     await deleteCategory(cat.id)
     categories.value = categories.value.filter(c => c.id !== cat.id)
-  } catch (err: any) {
-    alert(err.response?.data?.detail || 'Erreur lors de la suppression.')
+    notifySuccess('Catégorie supprimée.')
+  } catch (err) {
+    notifyError(getApiErrorMessage(err, 'La catégorie n’a pas pu être supprimée.'))
   }
 }
 </script>
@@ -199,12 +233,20 @@ const removeCategory = async (cat: Category) => {
   &:hover { background: #1a3f8a; color: #fff; }
 }
 .btn-outline-custom {
-  background: transparent; border: 1px solid #e7edf5; color: #4b5563; border-radius: 6px; font-size: 0.8rem;
+  background: #fff; border: 1px solid #e7edf5; color: #4b5563; border-radius: 6px; font-size: 0.8rem;
   &:hover { background: #f6f8fc; border-color: #2453a7; color: #2453a7; }
 }
 .btn-outline-danger-custom {
-  background: transparent; border: 1px solid #fecaca; color: #dc2626; border-radius: 6px; font-size: 0.8rem;
-  &:hover { background: #fef2f2; }
+  background: #fff; border: 1px solid #fecaca; color: #dc2626; border-radius: 6px; font-size: 0.8rem;
+  &:hover { background: #fef2f2; color: #dc2626; }
+}
+/* Compact icon buttons (the global .btn style is too large for a table). */
+.action-group { display: inline-flex; gap: 4px; }
+.btn.btn-outline-custom,
+.btn.btn-outline-danger-custom {
+  width: 32px; height: 32px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 0.85rem; box-shadow: none; transform: none;
 }
 .app-card { border: 1px solid #e7edf5; border-radius: 12px; box-shadow: none; }
 .table { margin-bottom: 0; }

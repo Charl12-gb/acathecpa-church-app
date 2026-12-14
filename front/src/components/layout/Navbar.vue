@@ -3,6 +3,7 @@ import { ref, computed, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
 import { APP_NAME } from '../../config'
+import logoMark from '../../assets/logo-mark.png'
 import Swal from 'sweetalert2'
 
 const route = useRoute()
@@ -10,6 +11,8 @@ const authStore = useAuthStore()
 const isAuthenticated = computed(() => authStore.isAuthenticated)
 const currentUser = computed(() => authStore.user)
 const mobileOpen = ref(false)
+// Sur la page d'accueil, le menu prend la couleur du bandeau d'ouverture.
+const isHome = computed(() => route.path === '/')
 
 watch(() => route.path, () => { mobileOpen.value = false })
 
@@ -38,11 +41,14 @@ export default {
 </script>
 
 <template>
-  <nav class="site-navbar">
+  <nav class="site-navbar" :class="{ 'site-navbar--dark': isHome }">
     <div class="container">
       <div class="navbar-inner">
         <!-- Brand -->
-        <RouterLink class="navbar-brand" to="/">{{ APP_NAME }}</RouterLink>
+        <RouterLink class="navbar-brand" to="/">
+          <img :src="logoMark" alt="" class="brand-logo" width="54" height="36" />
+          <span>{{ APP_NAME }}</span>
+        </RouterLink>
 
         <!-- Public links (desktop) -->
         <ul class="nav-links">
@@ -61,20 +67,20 @@ export default {
             <RouterLink to="/register" class="btn-register">Inscription</RouterLink>
           </template>
           <template v-else>
-            <RouterLink to="/dashboard" class="btn-dashboard">
+            <RouterLink to="/dashboard" class="btn-dashboard" :title="currentUser?.name ? `Tableau de bord de ${currentUser.name}` : 'Tableau de bord'">
               <i class="bi bi-grid-1x2-fill"></i>
-              Tableau de bord
+              <span>Tableau de bord</span>
             </RouterLink>
             <div class="user-sep"></div>
-            <span class="user-name-display">{{ currentUser?.name }}</span>
-            <button class="btn-logout" @click="handleLogout" title="Déconnexion">
+            <RouterLink to="/profile" class="user-name-display" :title="currentUser?.name || 'Mon profil'">{{ currentUser?.name }}</RouterLink>
+            <button class="btn-logout" @click="handleLogout" title="Déconnexion" aria-label="Déconnexion">
               <i class="bi bi-box-arrow-right"></i>
             </button>
           </template>
         </div>
 
         <!-- Hamburger (mobile) -->
-        <button class="hamburger" :class="{ open: mobileOpen }" @click="mobileOpen = !mobileOpen" aria-label="Menu">
+        <button class="hamburger" :class="{ open: mobileOpen }" @click="mobileOpen = !mobileOpen" aria-label="Menu" :aria-expanded="mobileOpen">
           <span></span><span></span><span></span>
         </button>
       </div>
@@ -97,7 +103,7 @@ export default {
             <RouterLink to="/register" class="btn-mobile btn-mobile-register">Inscription</RouterLink>
           </template>
           <template v-else>
-            <span class="mobile-user"><i class="bi bi-person-circle"></i> {{ currentUser?.name }}</span>
+            <span class="mobile-user" :title="currentUser?.name || ''"><i class="bi bi-person-circle"></i> <span class="text-truncate">{{ currentUser?.name }}</span></span>
             <RouterLink to="/dashboard" class="btn-mobile btn-mobile-register">
               <i class="bi bi-grid-1x2-fill"></i> Tableau de bord
             </RouterLink>
@@ -129,14 +135,24 @@ export default {
 }
 
 .navbar-brand {
-  font-size: 1.2rem;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-family: 'Bricolage Grotesque Variable', 'Bricolage Grotesque', Inter, system-ui, sans-serif;
+  font-size: 1.25rem;
   font-weight: 800;
   color: #1a2332;
   text-decoration: none;
-  letter-spacing: -0.02em;
+  letter-spacing: 0.04em;
   flex-shrink: 0;
 
   &:hover { color: #2453a7; }
+}
+
+.brand-logo {
+  width: 54px;
+  height: 36px;
+  object-fit: contain;
 }
 
 .nav-links {
@@ -147,6 +163,7 @@ export default {
   padding: 0;
   gap: 0.25rem;
   flex: 1;
+  min-width: 0;
 
   li a {
     display: block;
@@ -170,6 +187,7 @@ export default {
   align-items: center;
   gap: 0.6rem;
   flex-shrink: 0;
+  min-width: 0;
 }
 
 .btn-login {
@@ -222,6 +240,12 @@ export default {
   background: #e7edf5;
 }
 
+.btn-dashboard span,
+.btn-login,
+.btn-register {
+  white-space: nowrap;
+}
+
 .user-name-display {
   font-size: 0.875rem;
   font-weight: 500;
@@ -230,6 +254,9 @@ export default {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-decoration: none;
+
+  &:hover { color: #2453a7; }
 }
 
 .btn-logout {
@@ -296,10 +323,16 @@ export default {
   padding: 16px 20px 24px;
 }
 
-@media (max-width: 767.98px) {
+/* Moyens écrans : liens plus serrés, nom de l'utilisateur masqué (visible dans le menu mobile). */
+@media (max-width: 1199.98px) {
+  .navbar-inner { gap: 1rem; }
+  .nav-links li a { padding: 0.4rem 0.55rem; }
+  .user-name-display, .user-sep { display: none; }
+}
+
+@media (max-width: 991.98px) {
   .nav-links { display: none; }
   .nav-auth { display: none; }
-  .navbar-inner { gap: 1rem; }
   .hamburger { display: flex; }
 }
 .drawer-enter-active,
@@ -344,6 +377,7 @@ export default {
 .mobile-user {
   display: flex;
   align-items: center;
+  min-width: 0;
   gap: 8px;
   font-size: .88rem;
   font-weight: 600;
@@ -382,5 +416,77 @@ export default {
   color: #dc3545;
   border: 1.5px solid #f5c6cb;
   &:hover { background: #fce4e4; }
+}
+
+/* ═══════ PAGE D'ACCUEIL : MENU SOMBRE ═══════ */
+.site-navbar--dark {
+  background: #0b231d;
+  border-bottom-color: rgba(255, 248, 238, 0.08);
+  box-shadow: none;
+
+  .navbar-brand {
+    color: #fff8ee;
+    &:hover { color: #f4c542; }
+  }
+  .nav-links li a {
+    color: rgba(255, 248, 238, 0.82);
+    &:hover, &.router-link-active {
+      color: #f4c542;
+      background: rgba(255, 248, 238, 0.06);
+    }
+  }
+  .btn-login {
+    border-color: rgba(255, 248, 238, 0.28);
+    color: #fff8ee;
+    &:hover { border-color: #f4c542; color: #f4c542; background: transparent; }
+  }
+  .btn-register,
+  .btn-dashboard {
+    background: #f4c542;
+    color: #13211d;
+    &:hover { background: #ffd966; color: #13211d; }
+  }
+  .user-sep { background: rgba(255, 248, 238, 0.15); }
+  .user-name-display {
+    color: rgba(255, 248, 238, 0.82);
+    &:hover { color: #f4c542; }
+  }
+  .btn-logout {
+    border-color: rgba(255, 248, 238, 0.2);
+    color: rgba(255, 248, 238, 0.8);
+    &:hover { border-color: #f5c6cb; color: #fca5a5; background: rgba(220, 53, 69, 0.12); }
+  }
+  .hamburger {
+    &:hover { background: rgba(255, 248, 238, 0.08); }
+    span { background: #fff8ee; }
+  }
+  .mobile-menu {
+    background: #0b231d;
+    border-top-color: rgba(255, 248, 238, 0.08);
+  }
+  .mobile-links li a {
+    color: rgba(255, 248, 238, 0.85);
+    i { color: #f4c542; }
+    &:hover, &.router-link-active {
+      color: #f4c542;
+      background: rgba(255, 248, 238, 0.06);
+    }
+  }
+  .mobile-auth { border-top-color: rgba(255, 248, 238, 0.1); }
+  .mobile-user {
+    color: #fff8ee;
+    i { color: #f4c542; }
+  }
+  .btn-mobile-login {
+    background: transparent;
+    border-color: rgba(255, 248, 238, 0.28);
+    color: #fff8ee;
+    &:hover { border-color: #f4c542; color: #f4c542; }
+  }
+  .btn-mobile-register {
+    background: #f4c542;
+    color: #13211d;
+    &:hover { background: #ffd966; }
+  }
 }
 </style>

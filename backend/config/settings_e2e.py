@@ -19,7 +19,10 @@ MEDIA_ROOT = E2E_DIR / "media"
 
 DEBUG = True
 CORS_ALLOWED_ORIGINS = ["http://localhost:5174", "http://127.0.0.1:5174"]
-EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+# Emails written to files: the Playwright tests read the confirmation link there.
+EMAIL_BACKEND = "django.core.mail.backends.filebased.EmailBackend"
+EMAIL_FILE_PATH = E2E_DIR / "mail"
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 PAYMENT_PROVIDER = "simulation"
+PAYMENT_SIMULATION_ALLOWED = True
 JITSI_APP_ID = ""

@@ -5,6 +5,7 @@ import { getMyEnrolledCourses, getMyCourseEnrollmentProgress, getMyCertificateFo
 import type { Course, CertificateDisplay } from '../../../types/api';
 import { useAuthStore } from '../../../stores/auth';
 import SearchableSelect from '../../../components/ui/SearchableSelect.vue';
+import { imageOrPlaceholder, fallbackImage } from '../../../services/ui/media';
 
 // Define an extended type for courses with their specific progress
 type CourseWithProgress = Course & { studentProgressPercentage?: number };
@@ -246,8 +247,10 @@ const filteredCourses = computed(() => {
         <!-- Thumbnail -->
         <RouterLink :to="{ name: 'course-detail', params: { id: course.id } }" class="card-thumb">
           <img
-            :src="course.image_url || 'https://placehold.co/400x220/e8eef7/2453a7?text=Cours'"
+            :src="imageOrPlaceholder(course.image_url, 'course')"
             :alt="course.title"
+            loading="lazy"
+            @error="fallbackImage('course')($event)"
           >
           <span
             class="thumb-badge"

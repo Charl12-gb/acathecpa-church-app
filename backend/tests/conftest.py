@@ -53,6 +53,8 @@ def role_student(db):
 # Users
 # --------------------------------------------------------------------------- #
 def _make_user(email: str, role=None, **extra) -> User:
+    # Purchases and certificates need a confirmed address: test users have one.
+    extra.setdefault("email_verified", True)
     user = User(email=email, name=extra.pop("name", email.split("@")[0]), **extra)
     user.set_password("Password123!")
     if role is not None:

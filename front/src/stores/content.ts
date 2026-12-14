@@ -77,7 +77,8 @@ export const useContentStore = defineStore('content', () => {
       return response.data
     } catch (err: any) {
       error.value = err.message || 'Failed to save content'
-      throw error.value
+      // The original error is rethrown: pages explain it with getApiErrorMessage.
+      throw err
     } finally {
       loading.value = false
     }
@@ -92,7 +93,8 @@ export const useContentStore = defineStore('content', () => {
       await apiClient.delete(`/contents/${contentId}`)
     } catch (err: any) {
       error.value = err.message || 'Failed to delete content'
-      throw error.value
+      // The original error is rethrown: pages explain it with getApiErrorMessage.
+      throw err
     } finally {
       loading.value = false
     }
@@ -125,7 +127,8 @@ export const useContentStore = defineStore('content', () => {
       return response.data
     } catch (err: any) {
       error.value = err.message || 'Failed to publish content'
-      throw error.value
+      // The original error is rethrown: pages explain it with getApiErrorMessage.
+      throw err
     } finally {
       loading.value = false
     }

@@ -53,9 +53,12 @@ test('a professor creates a course with an image, a video, rich text and a table
   await expectUploadOk(page, () => sections.nth(1).locator('.file-uploader__input').setInputFiles(MP4))
 
   await page.getByRole('button', { name: 'Enregistrer le cours' }).click()
-  await expect(page).toHaveURL(/\/manage-courses$/)
+  // A new course stays open in the editor (its quizzes can be created right away).
+  await expect(page).toHaveURL(/\/course-editor\/\d+$/)
+  await expect(page.locator('.section-block').first().getByRole('button', { name: /Quiz/ })).toBeVisible()
 
-  // Reopen: everything is loaded back.
+  // Reopen from the list: everything is loaded back.
+  await page.goto('/manage-courses')
   await page.locator('.course-card', { hasText: TITLE }).getByRole('link', { name: 'Modifier' }).click()
   await expect(page.locator('#course-title')).toHaveValue(TITLE)
   await expect(page.locator('.file-uploader').first()).toHaveClass(/has-file/)

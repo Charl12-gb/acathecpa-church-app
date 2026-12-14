@@ -2,6 +2,9 @@
 import { ref, onMounted, computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import { getMyCertificates } from '../../../services/api/course';
+import { getCertificatePdf, certificateVerifyUrl } from '../../../services/api/certificates';
+import { getApiErrorMessage } from '../../../services/api/errors';
+import { notifyError, notifySuccess } from '../../../services/ui/feedback';
 import type { CertificateDisplay } from '../../../types/api';
 import { useAuthStore } from '../../../stores/auth';
 
@@ -10,6 +13,7 @@ const certificates = ref<CertificateDisplay[]>([]);
 const isLoading = ref(false);
 const error = ref<string | null>(null);
 const previewCert = ref<CertificateDisplay | null>(null);
+const pdfLoading = ref<'download' | 'print' | null>(null);
 
 const studentName = computed(() => authStore.user?.name || 'Étudiant');
 
@@ -18,9 +22,8 @@ const fetchCertificates = async () => {
   error.value = null;
   try {
     certificates.value = await getMyCertificates();
-  } catch (err: any) {
-    console.error('Failed to fetch certificates:', err);
-    error.value = err.message || 'Erreur lors du chargement des certificats.';
+  } catch (err) {
+    error.value = getApiErrorMessage(err, 'Erreur lors du chargement des certificats.');
   } finally {
     isLoading.value = false;
   }
@@ -33,6 +36,13 @@ onMounted(() => {
 const formatDate = (d: string) =>
   new Date(d).toLocaleDateString('fr-FR', { year: 'numeric', month: 'long', day: 'numeric' });
 
+// Valeurs affichées : celles du serveur, avec des valeurs de repli.
+const holderName = (cert: CertificateDisplay) => cert.holder_name || studentName.value;
+const institution = (cert: CertificateDisplay) => cert.institution || 'ACATHECPA';
+const verifyUrl = (cert: CertificateDisplay) =>
+  cert.verification_url || (cert.verification_code ? certificateVerifyUrl(cert.verification_code) : '');
+const signatoryTitle = (cert: CertificateDisplay) => cert.signatory_title || 'Directeur académique';
+
 const openPreview = (cert: CertificateDisplay) => {
   previewCert.value = cert;
 };
@@ -40,103 +50,57 @@ const closePreview = () => {
   previewCert.value = null;
 };
 
-const certHtml = (cert: CertificateDisplay, name: string, autoPrint = true) => {
-  const issueDate = formatDate(cert.issue_date);
-  const courseTitle = cert.course_title || `Cours ID ${cert.course_id}`;
-  return `<!DOCTYPE html>
-<html lang="fr">
-<head>
-<meta charset="UTF-8">
-<title>Certificat - ${courseTitle}</title>
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700&family=Lato:wght@300;400;700&display=swap');
-@page { size: A4 landscape; margin: 0; }
-* { margin: 0; padding: 0; box-sizing: border-box; }
-body { font-family: 'Lato', sans-serif; background: #f0f0f0; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
-.cert-page { width: 297mm; height: 210mm; background: #fff; position: relative; overflow: hidden; }
-.cert-border { position: absolute; inset: 8mm; border: 2px solid #b8860b; }
-.cert-border-inner { position: absolute; inset: 11mm; border: 1px solid #d4a843; }
-.cert-corner { position: absolute; width: 60px; height: 60px; }
-.cert-corner svg { width: 100%; height: 100%; }
-.corner-tl { top: 12mm; left: 12mm; }
-.corner-tr { top: 12mm; right: 12mm; transform: scaleX(-1); }
-.corner-bl { bottom: 12mm; left: 12mm; transform: scaleY(-1); }
-.corner-br { bottom: 12mm; right: 12mm; transform: scale(-1); }
-.cert-content { position: absolute; inset: 20mm; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; z-index: 2; }
-.cert-watermark { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); font-size: 140px; font-family: 'Playfair Display', serif; color: rgba(180,160,100,0.04); font-weight: 700; pointer-events: none; white-space: nowrap; z-index: 1; }
-.cert-institution { font-size: 14px; text-transform: uppercase; letter-spacing: 6px; color: #b8860b; font-weight: 700; margin-bottom: 8px; }
-.cert-title { font-family: 'Playfair Display', serif; font-size: 42px; font-weight: 700; color: #1a2332; margin-bottom: 4px; }
-.cert-subtitle { font-size: 13px; color: #6b7280; text-transform: uppercase; letter-spacing: 3px; margin-bottom: 28px; }
-.cert-divider { width: 100px; height: 2px; background: linear-gradient(90deg, transparent, #b8860b, transparent); margin: 0 auto 24px; }
-.cert-label { font-size: 13px; color: #9ca3af; margin-bottom: 8px; }
-.cert-name { font-family: 'Playfair Display', serif; font-size: 34px; color: #1a2332; font-weight: 700; margin-bottom: 24px; }
-.cert-for-label { font-size: 13px; color: #9ca3af; margin-bottom: 6px; }
-.cert-course { font-size: 22px; font-weight: 700; color: #2453a7; margin-bottom: 28px; }
-.cert-date { font-size: 13px; color: #6b7280; }
-.cert-footer { position: absolute; bottom: 16mm; left: 20mm; right: 20mm; display: flex; justify-content: space-between; align-items: flex-end; z-index: 2; }
-.cert-signature { text-align: center; min-width: 160px; }
-.cert-sig-line { width: 160px; border-top: 1px solid #ccc; margin-bottom: 4px; }
-.cert-sig-label { font-size: 11px; color: #9ca3af; }
-.cert-code { font-size: 10px; color: #b0b0b0; letter-spacing: 1px; text-align: center; }
-.cert-seal { width: 64px; height: 64px; border-radius: 50%; border: 2px solid #b8860b; display: flex; align-items: center; justify-content: center; font-size: 28px; color: #b8860b; background: rgba(184,134,11,0.05); }
-@media print { body { background: #fff; } .cert-page { box-shadow: none; } body { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
-</style>
-</head>
-<body>
-<div class="cert-page">
-  <div class="cert-border"></div>
-  <div class="cert-border-inner"></div>
-  <div class="cert-corner corner-tl"><svg viewBox="0 0 60 60"><path d="M0,60 Q0,0 60,0" fill="none" stroke="#b8860b" stroke-width="1.5"/><path d="M10,60 Q10,10 60,10" fill="none" stroke="#d4a843" stroke-width="0.8"/></svg></div>
-  <div class="cert-corner corner-tr"><svg viewBox="0 0 60 60"><path d="M0,60 Q0,0 60,0" fill="none" stroke="#b8860b" stroke-width="1.5"/><path d="M10,60 Q10,10 60,10" fill="none" stroke="#d4a843" stroke-width="0.8"/></svg></div>
-  <div class="cert-corner corner-bl"><svg viewBox="0 0 60 60"><path d="M0,60 Q0,0 60,0" fill="none" stroke="#b8860b" stroke-width="1.5"/><path d="M10,60 Q10,10 60,10" fill="none" stroke="#d4a843" stroke-width="0.8"/></svg></div>
-  <div class="cert-corner corner-br"><svg viewBox="0 0 60 60"><path d="M0,60 Q0,0 60,0" fill="none" stroke="#b8860b" stroke-width="1.5"/><path d="M10,60 Q10,10 60,10" fill="none" stroke="#d4a843" stroke-width="0.8"/></svg></div>
-  <div class="cert-watermark">CERTIFICAT</div>
-  <div class="cert-content">
-    <div class="cert-institution">ACATHE CPA</div>
-    <div class="cert-title">Certificat de Réussite</div>
-    <div class="cert-subtitle">Certificate of Achievement</div>
-    <div class="cert-divider"></div>
-    <div class="cert-label">Ce certificat est fièrement décerné à</div>
-    <div class="cert-name">${name}</div>
-    <div class="cert-for-label">Pour avoir complété avec succès le cours</div>
-    <div class="cert-course">${courseTitle}</div>
-    <div class="cert-date">Délivré le ${issueDate}</div>
-  </div>
-  <div class="cert-footer">
-    <div class="cert-signature">
-      <div class="cert-sig-line"></div>
-      <div class="cert-sig-label">Directeur Académique</div>
-    </div>
-    <div class="cert-code">${cert.verification_code ? 'Vérification : ' + cert.verification_code + ' · ' + window.location.origin + '/certificates/verify/' + cert.verification_code : ''}</div>
-    <div class="cert-seal">✦</div>
-  </div>
-</div>
-${autoPrint ? '<script>window.onload=function(){window.print()}<\/script>' : ''}
-</body>
-</html>`;
+// Le PDF est généré par le serveur : rien n'est écrit dans une fenêtre du site,
+// un nom ou un titre contenant du code ne peut donc rien exécuter.
+const handleDownloadCertificate = async (cert: CertificateDisplay) => {
+  pdfLoading.value = 'download';
+  try {
+    const blob = await getCertificatePdf(cert.id);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `certificat-${cert.verification_code || cert.id}.pdf`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  } catch (err) {
+    notifyError(getApiErrorMessage(err, 'Le téléchargement du certificat a échoué.'));
+  } finally {
+    pdfLoading.value = null;
+  }
 };
 
-const handleDownloadCertificate = (cert: CertificateDisplay) => {
+const handlePrintCertificate = async (cert: CertificateDisplay) => {
+  // Ouverte tout de suite (sinon le navigateur bloque la fenêtre), remplie quand le PDF arrive.
   const w = window.open('', '_blank');
-  if (!w) return;
-  w.document.write(certHtml(cert, studentName.value, true));
-  w.document.close();
+  pdfLoading.value = 'print';
+  try {
+    const blob = await getCertificatePdf(cert.id);
+    const url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+    if (w) w.location.href = url;
+    else window.location.href = url;
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  } catch (err) {
+    w?.close();
+    notifyError(getApiErrorMessage(err, "Le certificat n'a pas pu être ouvert."));
+  } finally {
+    pdfLoading.value = null;
+  }
 };
 
-const handlePrintCertificate = (cert: CertificateDisplay) => {
-  const w = window.open('', '_blank');
-  if (!w) return;
-  w.document.write(certHtml(cert, studentName.value, true));
-  w.document.close();
-};
-
-const handleShareCertificate = (cert: CertificateDisplay) => {
-  const text = cert.verification_code
-    ? `Certificat ACATHE CPA — ${cert.course_title || 'Cours'} décerné à ${studentName.value} | Code : ${cert.verification_code}`
-    : `Certificat ACATHE CPA — ${cert.course_title || 'Cours'} décerné à ${studentName.value}`;
-  navigator.clipboard.writeText(text)
-    .then(() => alert('Informations du certificat copiées dans le presse-papiers !'))
-    .catch(() => alert('Impossible de copier dans le presse-papiers.'));
+const handleShareCertificate = async (cert: CertificateDisplay) => {
+  const url = verifyUrl(cert);
+  if (!url) {
+    notifyError("Ce certificat n'a pas de code de vérification.");
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    notifySuccess('Lien de vérification copié : vous pouvez le coller dans un message ou sur votre CV.');
+  } catch {
+    notifyError(`Copie impossible. Voici le lien : ${url}`);
+  }
 };
 </script>
 
@@ -180,8 +144,11 @@ const handleShareCertificate = (cert: CertificateDisplay) => {
           <button class="btn btn-primary-custom btn-sm" @click="openPreview(cert)">
             <i class="bi bi-eye me-1"></i>Prévisualiser
           </button>
-          <button class="btn btn-outline-custom btn-sm" @click="handleShareCertificate(cert)" title="Partager le code de vérification">
-            <i class="bi bi-share"></i>
+          <button class="btn btn-outline-custom btn-sm" @click="handleDownloadCertificate(cert)" :disabled="pdfLoading !== null" title="Télécharger le PDF">
+            <i class="bi bi-file-earmark-pdf"></i><span class="d-none d-md-inline ms-1">PDF</span>
+          </button>
+          <button class="btn btn-outline-custom btn-sm" @click="handleShareCertificate(cert)" title="Copier le lien de vérification">
+            <i class="bi bi-link-45deg"></i><span class="d-none d-md-inline ms-1">Partager</span>
           </button>
         </div>
       </div>
@@ -206,11 +173,16 @@ const handleShareCertificate = (cert: CertificateDisplay) => {
           <div class="cert-modal-header">
             <h5 class="mb-0"><i class="bi bi-award me-2"></i>Aperçu du certificat</h5>
             <div class="d-flex gap-2">
-              <button class="btn btn-sm btn-success" @click="handleDownloadCertificate(previewCert)">
-                <i class="bi bi-file-earmark-pdf me-1"></i>Télécharger PDF
+              <button class="btn btn-sm btn-success" @click="handleDownloadCertificate(previewCert)" :disabled="pdfLoading !== null">
+                <span v-if="pdfLoading === 'download'" class="spinner-border spinner-border-sm me-1"></span>
+                <i v-else class="bi bi-file-earmark-pdf me-1"></i>Télécharger le PDF
               </button>
-              <button class="btn btn-sm btn-outline-light" @click="handlePrintCertificate(previewCert)">
-                <i class="bi bi-printer me-1"></i>Imprimer
+              <button class="btn btn-sm btn-outline-light" @click="handlePrintCertificate(previewCert)" :disabled="pdfLoading !== null">
+                <span v-if="pdfLoading === 'print'" class="spinner-border spinner-border-sm me-1"></span>
+                <i v-else class="bi bi-printer me-1"></i>Imprimer
+              </button>
+              <button class="btn btn-sm btn-outline-light" @click="handleShareCertificate(previewCert)" title="Copier le lien de vérification">
+                <i class="bi bi-link-45deg"></i>
               </button>
               <button class="btn btn-sm btn-outline-light" @click="closePreview" title="Fermer">
                 <i class="bi bi-x-lg"></i>
@@ -230,13 +202,12 @@ const handleShareCertificate = (cert: CertificateDisplay) => {
               <div class="cert-full-watermark">CERTIFICAT</div>
               <!-- Content -->
               <div class="cert-full-content">
-                <div class="cert-full-institution">ACATHE CPA</div>
-                <h2 class="cert-full-title">Certificat de Réussite</h2>
-                <div class="cert-full-subtitle">Certificate of Achievement</div>
+                <div class="cert-full-institution">{{ institution(previewCert) }}</div>
+                <h2 class="cert-full-title">Certificat de réussite</h2>
                 <div class="cert-full-divider"></div>
-                <div class="cert-full-label">Ce certificat est fièrement décerné à</div>
-                <div class="cert-full-name">{{ studentName }}</div>
-                <div class="cert-full-for">Pour avoir complété avec succès le cours</div>
+                <div class="cert-full-label">Ce certificat est décerné à</div>
+                <div class="cert-full-name">{{ holderName(previewCert) }}</div>
+                <div class="cert-full-for">pour avoir suivi avec succès le cours</div>
                 <div class="cert-full-course">{{ previewCert.course_title }}</div>
                 <div class="cert-full-date">Délivré le {{ formatDate(previewCert.issue_date) }}</div>
               </div>
@@ -244,12 +215,14 @@ const handleShareCertificate = (cert: CertificateDisplay) => {
               <div class="cert-full-footer">
                 <div class="cert-full-sig">
                   <div class="cert-full-sig-line"></div>
-                  <div class="cert-full-sig-label">Directeur Académique</div>
+                  <div v-if="previewCert.signatory_name" class="cert-full-sig-name">{{ previewCert.signatory_name }}</div>
+                  <div class="cert-full-sig-label">{{ signatoryTitle(previewCert) }}, {{ institution(previewCert) }}</div>
                 </div>
                 <div class="cert-full-code" v-if="previewCert.verification_code">
-                  Vérification : {{ previewCert.verification_code }}
+                  <div>Code de vérification : {{ previewCert.verification_code }}</div>
+                  <a :href="verifyUrl(previewCert)" target="_blank" rel="noopener">{{ verifyUrl(previewCert) }}</a>
                 </div>
-                <div class="cert-full-seal">✦</div>
+                <div class="cert-full-seal" title="Le PDF contient un QR code de vérification"><i class="bi bi-qr-code"></i></div>
               </div>
             </div>
           </div>
@@ -335,12 +308,11 @@ const handleShareCertificate = (cert: CertificateDisplay) => {
   font-weight: 700; pointer-events: none; white-space: nowrap;
 }
 .cert-full-content {
-  position: absolute; inset: 8%; display: flex; flex-direction: column;
+  position: absolute; top: 10%; left: 8%; right: 8%; bottom: 22%; display: flex; flex-direction: column;
   align-items: center; justify-content: center; text-align: center; z-index: 2;
 }
 .cert-full-institution { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 5px; color: #b8860b; font-weight: 700; margin-bottom: 4px; }
-.cert-full-title { font-family: 'Playfair Display', serif; font-size: 2rem; font-weight: 700; color: #1a2332; margin-bottom: 2px; }
-.cert-full-subtitle { font-size: 0.65rem; color: #6b7280; text-transform: uppercase; letter-spacing: 2px; margin-bottom: 16px; }
+.cert-full-title { font-family: 'Playfair Display', serif; font-size: 2rem; font-weight: 700; color: #1a2332; margin-bottom: 12px; }
 .cert-full-divider { width: 60px; height: 2px; background: linear-gradient(90deg, transparent, #b8860b, transparent); margin: 0 auto 14px; }
 .cert-full-label { font-size: 0.65rem; color: #9ca3af; margin-bottom: 4px; }
 .cert-full-name { font-family: 'Playfair Display', serif; font-size: 1.6rem; color: #1a2332; font-weight: 700; margin-bottom: 14px; }
@@ -354,8 +326,12 @@ const handleShareCertificate = (cert: CertificateDisplay) => {
 }
 .cert-full-sig { text-align: center; }
 .cert-full-sig-line { width: 100px; border-top: 1px solid #ccc; margin-bottom: 2px; }
-.cert-full-sig-label { font-size: 0.55rem; color: #9ca3af; }
-.cert-full-code { font-size: 0.5rem; color: #b0b0b0; letter-spacing: 1px; }
+.cert-full-sig-name { font-size: 0.65rem; color: #1a2332; font-weight: 700; }
+.cert-full-sig-label { font-size: 0.55rem; color: #6b7280; }
+.cert-full-code {
+  font-size: 0.55rem; color: #6b7280; text-align: center;
+  a { color: #2453a7; text-decoration: none; word-break: break-all; }
+}
 .cert-full-seal {
   width: 40px; height: 40px; border-radius: 50%; border: 2px solid #b8860b;
   display: flex; align-items: center; justify-content: center;

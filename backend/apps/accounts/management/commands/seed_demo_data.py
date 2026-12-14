@@ -76,7 +76,8 @@ class Command(BaseCommand):
             email = f"prof{i}@example.com"
             user = User.objects.filter(email=email).first()
             if not user:
-                user = User(email=email, name=f"Professeur {i}", role=role, is_active=True)
+                user = User(email=email, name=f"Professeur {i}", role=role, is_active=True,
+                            email_verified=True)
                 user.set_password("password123")
                 user.save()
                 ProfessorProfile.objects.create(
@@ -93,6 +94,9 @@ class Command(BaseCommand):
                     },
                 )
                 self.stdout.write(f"  + Created professor {email}")
+            elif not user.email_verified:
+                # Demo accounts must be able to buy and get certificates (confirmed email required).
+                User.objects.filter(pk=user.pk).update(email_verified=True)
             professors.append(user)
         return professors
 
@@ -204,11 +208,14 @@ class Command(BaseCommand):
         student = User.objects.filter(email=email).first()
         if not student:
             student = User(
-                email=email, name="Étudiant de Test", role=role, is_active=True
+                email=email, name="Étudiant de Test", role=role, is_active=True,
+                email_verified=True,
             )
             student.set_password("password123")
             student.save()
             self.stdout.write(f"  + Created student {email}")
+        elif not student.email_verified:
+            User.objects.filter(pk=student.pk).update(email_verified=True)
 
         progressions = [100.0, 75.0, 50.0, 25.0, 0.0]
         for i, course in enumerate(Course.objects.all()[:5]):

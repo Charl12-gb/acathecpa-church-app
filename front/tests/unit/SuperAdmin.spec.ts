@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import RolesPermissionsPage from '../../src/views/dashboard/admin/RolesPermissionsPage.vue'
@@ -13,7 +13,10 @@ vi.mock('../../src/services/api/permissions', () => ({
   getUserOverrides: vi.fn(), addUserOverride: vi.fn(), removeUserOverride: vi.fn(),
 }))
 vi.mock('../../src/services/api/user', () => ({ getUsers: vi.fn() }))
-vi.mock('../../src/services/api/audit', () => ({ getAuditLogs: vi.fn() }))
+vi.mock('../../src/services/api/audit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/services/api/audit')>()),
+  getAuditLogs: vi.fn(),
+}))
 const perm = vi.mocked(permApi)
 const audit = vi.mocked(auditApi)
 
@@ -25,7 +28,17 @@ const permissions = [
   P('create_role', 'Create Role', 'Role Management'),
 ]
 
+/** Logs in a user with this role (the page reads it from the auth store). */
+function loginAs(role: string) {
+  localStorage.setItem('user', JSON.stringify({ id: 1, email: `${role}@test`, role: { name: role } }))
+  localStorage.setItem('token', 'x')
+  setActivePinia(createPinia())
+}
+
+afterEach(() => localStorage.clear())
+
 beforeEach(() => {
+  loginAs('super_admin')
   perm.getRoles.mockResolvedValue(roles)
   perm.getPermissionDefinitions.mockResolvedValue(permissions)
   perm.getRolePermissions.mockResolvedValue([
@@ -58,12 +71,26 @@ describe('RolesPermissionsPage', () => {
   })
 
   it('shows the server refusal instead of failing silently', async () => {
-    perm.grantRolePermission.mockRejectedValue({ response: { data: { detail: 'Refusé.' } } })
+    perm.grantRolePermission.mockRejectedValue({ isAxiosError: true, response: { status: 403, data: { detail: 'Refusé.' } } })
     const wrapper = mount(RolesPermissionsPage)
     await flushPromises()
     await wrapper.get('#p-student-create_content').trigger('change')
     await flushPromises()
     expect(wrapper.get('.alert-danger').text()).toContain('Refusé.')
+  })
+
+  it('is read only for an admin', async () => {
+    loginAs('admin')
+    perm.grantRolePermission.mockClear()
+    const wrapper = mount(RolesPermissionsPage)
+    await flushPromises()
+    expect(wrapper.get('.read-only-notice').text()).toContain('Consultation seule')
+    const box = wrapper.get('#p-professor-create_content')
+    expect(box.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('#ov-user').exists()).toBe(false) // no override form
+    await box.trigger('change')
+    await flushPromises()
+    expect(perm.grantRolePermission).not.toHaveBeenCalled()
   })
 })
 
@@ -81,7 +108,7 @@ describe('AuditLogPage', () => {
     await flushPromises()
     const rows = wrapper.findAll('tbody tr').map(r => r.text())
     expect(rows[0]).toContain('1 cours, 3 inscription(s) à ses cours')
-    expect(rows[1]).toContain('student → professor')
+    expect(rows[1]).toContain('Étudiant → Professeur')
 
     await wrapper.get('#audit-action').setValue('user.role_changed')
     await flushPromises()

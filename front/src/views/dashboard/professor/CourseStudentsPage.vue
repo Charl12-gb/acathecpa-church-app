@@ -1,5 +1,5 @@
 <template>
-  <div class="container-fluid py-4">
+  <div class="container-fluid py-4 course-students-page">
     <RouterLink to="/manage-courses" class="small text-decoration-none">
       <i class="bi bi-arrow-left me-1"></i>Mes cours
     </RouterLink>
@@ -26,9 +26,9 @@
 
       <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
         <label for="student-search" class="visually-hidden">Rechercher un étudiant</label>
-        <input id="student-search" v-model.trim="search" class="form-control" style="max-width: 280px"
+        <input id="student-search" v-model.trim="search" class="form-control filter-input"
           placeholder="Rechercher un nom ou un email">
-        <select id="student-filter" v-model="status" class="form-select" style="max-width: 220px" aria-label="Filtrer par état">
+        <select id="student-filter" v-model="status" class="form-select filter-select" aria-label="Filtrer par état">
           <option value="all">Tous les étudiants</option>
           <option value="not_started">Pas encore commencé</option>
           <option value="in_progress">En cours</option>
@@ -36,13 +36,16 @@
         </select>
       </div>
 
-      <div class="table-responsive card border-0 shadow-sm">
-        <table class="table align-middle mb-0">
+      <!-- Wide screens: a table (scrolls inside its card if needed);
+           phones: one card per student (see the styles below). -->
+      <div class="card border-0 shadow-sm students-card">
+       <div class="table-responsive">
+        <table class="table align-middle mb-0 students-table">
           <thead class="table-light">
             <tr>
               <th>Étudiant</th>
               <th>Inscrit le</th>
-              <th style="min-width: 160px">Progression</th>
+              <th class="col-progress">Progression</th>
               <th v-for="q in quizTitles" :key="q.id">{{ q.title }}</th>
               <th>Dernière activité</th>
               <th>Certificat</th>
@@ -50,25 +53,25 @@
           </thead>
           <tbody>
             <tr v-for="s in visible" :key="s.user_id">
-              <td>
+              <td data-label="Étudiant">
                 <div class="fw-semibold">{{ s.name }}</div>
-                <small class="text-muted">{{ s.email }}</small>
+                <small class="text-muted text-break">{{ s.email }}</small>
               </td>
-              <td class="text-nowrap">{{ formatDate(s.enrolled_at) }}</td>
-              <td>
+              <td data-label="Inscrit le" class="text-nowrap">{{ formatDate(s.enrolled_at) }}</td>
+              <td data-label="Progression">
                 <div class="progress" style="height: 8px" role="progressbar" :aria-valuenow="s.progress_percentage" aria-valuemin="0" aria-valuemax="100">
                   <div class="progress-bar" :class="s.progress_percentage >= 100 ? 'bg-success' : ''" :style="{ width: s.progress_percentage + '%' }"></div>
                 </div>
                 <small class="text-muted">{{ Math.round(s.progress_percentage) }} % · {{ s.completed_lessons }} leçon(s)</small>
               </td>
-              <td v-for="q in s.quizzes" :key="q.test_id" class="text-nowrap">
+              <td v-for="q in s.quizzes" :key="q.test_id" :data-label="q.title" class="text-nowrap">
                 <span v-if="!q.attempts" class="text-muted">—</span>
                 <span v-else :class="q.passed ? 'text-success' : 'text-danger'">
                   {{ q.best_score }} % <small class="text-muted">({{ q.attempts }} essai{{ q.attempts > 1 ? 's' : '' }})</small>
                 </span>
               </td>
-              <td class="text-nowrap">{{ formatDate(s.last_activity) }}</td>
-              <td>
+              <td data-label="Dernière activité" class="text-nowrap">{{ formatDate(s.last_activity) }}</td>
+              <td data-label="Certificat">
                 <RouterLink v-if="s.certificate_code" :to="`/certificates/verify/${s.certificate_code}`" class="small">
                   <i class="bi bi-patch-check-fill text-success me-1"></i>{{ s.certificate_code }}
                 </RouterLink>
@@ -77,6 +80,7 @@
             </tr>
           </tbody>
         </table>
+       </div>
       </div>
       <p v-if="!visible.length" class="text-muted mt-3">Aucun étudiant ne correspond à ces critères.</p>
     </template>
@@ -88,6 +92,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { getCourseById, getCourseStudents } from '../../../services/api/course';
 import type { Course, CourseStudentRow } from '../../../types/api';
+import { getApiErrorMessage } from '../../../services/api/errors';
 
 const route = useRoute();
 const courseId = Number(route.params.id);
@@ -128,10 +133,49 @@ const formatDate = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { 
 onMounted(async () => {
   try {
     [course.value, students.value] = await Promise.all([getCourseById(courseId), getCourseStudents(courseId)]);
-  } catch (err: any) {
-    error.value = err.response?.data?.detail || 'Impossible de charger les étudiants de ce cours.';
+  } catch (err) {
+    error.value = getApiErrorMessage(err, 'Impossible de charger les étudiants de ce cours.');
   } finally {
     loading.value = false;
   }
 });
 </script>
+
+<style scoped>
+.course-students-page { min-width: 0; }
+.filter-input { max-width: 280px; }
+.filter-select { max-width: 220px; }
+.students-card { max-width: 100%; overflow: hidden; }
+.col-progress { min-width: 150px; }
+
+/* Phones and small tablets: each student becomes a small card with labels. */
+@media (max-width: 767.98px) {
+  .filter-input, .filter-select { max-width: none; }
+  .students-table thead { display: none; }
+  .students-table, .students-table tbody, .students-table tr, .students-table td { display: block; width: 100%; }
+  .students-table tr { padding: 0.75rem 1rem; border-bottom: 1px solid #e7edf5; }
+  .students-table tr:last-child { border-bottom: 0; }
+  .students-table td {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 1rem;
+    border: 0;
+    padding: 0.3rem 0;
+    white-space: normal;
+    text-align: right;
+  }
+  .students-table td::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    max-width: 45%;
+    font-weight: 600;
+    color: #6b7280;
+    font-size: 0.8rem;
+    text-align: left;
+  }
+  .students-table td:first-child { display: block; text-align: left; }
+  .students-table td:first-child::before { content: none; }
+  .students-table td .progress { width: 140px; margin-left: auto; }
+}
+</style>

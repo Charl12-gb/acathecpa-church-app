@@ -10,9 +10,10 @@ from drf_spectacular.views import (
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.enrollments.views import CertificateDetailView, CertificateVerifyView
+from apps.enrollments.views import CertificateDetailView, CertificatePdfView, CertificateVerifyView
 from apps.accounts.views_alumni import AlumniListView
 from apps.accounts.views_contact import ContactView
+from apps.accounts.views_stats import PublicStatsView
 
 
 class RootView(APIView):
@@ -21,7 +22,7 @@ class RootView(APIView):
 
     def get(self, request):
         return Response(
-            {"message": f"Welcome to {settings.PROJECT_NAME} - Version {settings.PROJECT_VERSION}"}
+            {"message": f"Bienvenue sur l'API {settings.PROJECT_NAME} - version {settings.PROJECT_VERSION}"}
         )
 
 
@@ -41,6 +42,11 @@ api_v1_patterns = [
         name="certificate-verify",
     ),
     path(
+        "certificates/<int:certificate_id>/pdf",
+        CertificatePdfView.as_view(),
+        name="certificate-pdf",
+    ),
+    path(
         "certificates/<int:certificate_id>",
         CertificateDetailView.as_view(),
         name="certificate-detail-toplevel",
@@ -57,6 +63,7 @@ api_v1_patterns = [
     path("audit-logs", include("apps.audit.urls")),
     path("alumni", AlumniListView.as_view(), name="alumni"),
     path("contact", ContactView.as_view(), name="contact"),
+    path("stats", PublicStatsView.as_view(), name="public-stats"),
 ]
 
 urlpatterns = [

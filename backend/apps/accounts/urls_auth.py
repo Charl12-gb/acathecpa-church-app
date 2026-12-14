@@ -7,6 +7,7 @@ from .views_auth import (
     ForgotPasswordView,
     LoginView,
     MeView,
+    NotificationPreferencesView,
     RefreshTokenView,
     RegisterView,
     ResetPasswordView,
@@ -24,5 +25,6 @@ urlpatterns = [
     path("verify-email", VerifyEmailView.as_view(), name="auth-verify-email"),
     path("resend-verification", ResendVerificationView.as_view(), name="auth-resend-verification"),
     path("users/me", MeView.as_view(), name="auth-me"),
+    path("notification-preferences", NotificationPreferencesView.as_view(), name="auth-notification-preferences"),
     path("validate-username/<str:username>", ValidateUsernameView.as_view(), name="auth-validate-username"),
 ]

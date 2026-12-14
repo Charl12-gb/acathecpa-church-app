@@ -4,6 +4,10 @@ from rest_framework import serializers
 class StudentDashboardStatsSerializer(serializers.Serializer):
     enrolled_courses_count = serializers.IntegerField()
     certificates_count = serializers.IntegerField()
+    completed_lessons_count = serializers.IntegerField()
+    total_lessons_count = serializers.IntegerField()
+    # Durée des leçons terminées, d'après la durée indiquée par le formateur.
+    study_minutes = serializers.IntegerField()
     total_study_hours = serializers.FloatField()
     average_progress = serializers.FloatField()
 
@@ -13,7 +17,7 @@ class EnrolledCourseSerializer(serializers.Serializer):
     title = serializers.CharField()
     progress = serializers.FloatField()
     last_activity_timestamp = serializers.CharField(allow_null=True)
-    image_url = serializers.CharField()
+    image_url = serializers.CharField(allow_null=True)
 
 
 class OverallProgressSerializer(serializers.Serializer):
@@ -23,7 +27,9 @@ class OverallProgressSerializer(serializers.Serializer):
 
 class WeeklyActivitySerializer(serializers.Serializer):
     day_of_week = serializers.CharField()
-    study_hours = serializers.FloatField()
+    date = serializers.CharField()
+    # Inscriptions, cours terminés et quiz passés ce jour-là.
+    activities = serializers.IntegerField()
 
 
 class RecommendedCourseSerializer(serializers.Serializer):
@@ -31,8 +37,10 @@ class RecommendedCourseSerializer(serializers.Serializer):
     title = serializers.CharField()
     category = serializers.CharField(allow_null=True)
     instructor_name = serializers.CharField()
-    duration_weeks = serializers.IntegerField()
-    image_url = serializers.CharField()
+    lessons_count = serializers.IntegerField()
+    # Somme des durées des leçons (None si aucune durée n'est indiquée).
+    duration_minutes = serializers.IntegerField(allow_null=True)
+    image_url = serializers.CharField(allow_null=True)
 
 
 class RecentCertificateSerializer(serializers.Serializer):

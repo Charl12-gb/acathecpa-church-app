@@ -44,7 +44,7 @@ from rest_framework.exceptions import NotFound
 def _require(request, view, permission_name: str) -> None:
     """Raise PermissionDenied if `request.user` lacks `permission_name`."""
     if not HasPermission.with_name(permission_name)().has_permission(request, view):
-        view.permission_denied(request, message=f"Requires permission: {permission_name}")
+        view.permission_denied(request, message="Vous n'avez pas les droits nécessaires pour cette action.")
 
 
 from .models import (
@@ -187,6 +187,9 @@ class CourseViewSet(viewsets.ModelViewSet):
             error = course_services.publish_error(course)
             if error:
                 return Response({"detail": error}, status=status.HTTP_400_BAD_REQUEST)
+        # PUT is treated as a partial update: the course list sends only the
+        # new status (« Brouillon »), the editor sends every field anyway.
+        kwargs["partial"] = True
         return super().update(request, *args, **kwargs)
 
     def destroy(self, request, *args, **kwargs):
@@ -240,7 +243,7 @@ class CourseViewSet(viewsets.ModelViewSet):
         self.action = "create_section"
         self.check_permissions(request)
         perm_helpers.assert_can_edit_course(request.user, course)
-        serializer = CourseSectionWriteSerializer(data=request.data)
+        serializer = CourseSectionWriteSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         section = serializer.save(course=course)
         return Response(
@@ -305,7 +308,7 @@ class CourseSectionViewSet(
         # POST -> create lesson
         _require(request, self, "create_course_lesson")
         perm_helpers.assert_can_edit_section(request.user, section)
-        serializer = CourseLessonSerializer(data=request.data)
+        serializer = CourseLessonSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         lesson = serializer.save(section=section)
         return Response(CourseLessonSerializer(lesson).data, status=status.HTTP_201_CREATED)
@@ -378,7 +381,7 @@ def _test_level(user, test_obj) -> str:
     if test_obj.section_id is None:
         if user.is_superuser or access._is_admin(user):
             return access.FULL
-        raise PermissionDenied("Not authorized to view this test.")
+        raise PermissionDenied("Vous n'êtes pas autorisé à consulter ce quiz.")
     return access.assert_can_view_content(user, test_obj.section.course)
 
 

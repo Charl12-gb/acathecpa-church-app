@@ -48,7 +48,7 @@
 
       <div class="row">
         <!-- Step Content -->
-        <div class="col-lg-9">
+        <div class="col-lg-8 col-xxl-9">
           <div class="card border-0 shadow-sm mb-4">
             <div class="card-body">
               <p class="text-muted small mb-1">{{ currentStep.section.title }}</p>
@@ -56,9 +56,7 @@
               <!-- Section introduction (its own text or video) -->
               <template v-if="currentStep.kind === 'intro'">
                 <h2 class="mb-4">{{ currentStep.section.title }}</h2>
-                <div v-if="currentStep.section.video_url" class="ratio ratio-16x9 mb-4">
-                  <iframe :src="embedVideoUrl(currentStep.section.video_url)" allowfullscreen></iframe>
-                </div>
+                <LessonVideo v-if="currentStep.section.video_url" :url="currentStep.section.video_url" :title="currentStep.section.title" />
                 <div v-if="currentStep.section.text_content" class="lesson-content" v-html="currentStep.section.text_content"></div>
                 <div class="mt-5 pt-4 border-top text-center">
                   <button class="btn btn-primary btn-lg" @click="goToStep(stepIndex + 1)" :disabled="stepIndex >= steps.length - 1">
@@ -70,9 +68,7 @@
               <!-- Lesson -->
               <template v-else-if="currentStep.kind === 'lesson' && currentStep.lesson">
                 <h2 class="mb-4">{{ currentStep.lesson.title }}</h2>
-                <div v-if="currentStep.lesson.video_url" class="ratio ratio-16x9 mb-4">
-                  <iframe :src="embedVideoUrl(currentStep.lesson.video_url)" allowfullscreen></iframe>
-                </div>
+                <LessonVideo v-if="currentStep.lesson.video_url" :url="currentStep.lesson.video_url" :title="currentStep.lesson.title" />
                 <div v-if="currentStep.lesson.content_body" class="lesson-content" v-html="currentStep.lesson.content_body"></div>
                 <p v-if="!currentStep.lesson.video_url && !currentStep.lesson.content_body" class="text-muted">
                   Cette leçon n'a pas encore de contenu.
@@ -107,7 +103,8 @@
 
                 <template v-else-if="quiz">
                   <ul class="list-unstyled text-muted small mb-4">
-                    <li>{{ quiz.questions?.length || 0 }} question(s)</li>
+                    <li>{{ quiz.questions?.length || 0 }} question{{ (quiz.questions?.length || 0) > 1 ? 's' : '' }}</li>
+                    <li v-if="quiz.duration_minutes">Durée : {{ quiz.duration_minutes }} min</li>
                     <li>Score requis : {{ quiz.passing_score ?? 70 }} %</li>
                     <li v-if="quiz.max_attempts">Tentatives : {{ quizAttempts.length }} / {{ quiz.max_attempts }}</li>
                   </ul>
@@ -121,9 +118,35 @@
                     </p>
                   </div>
 
+                  <!-- Correction de la dernière tentative -->
+                  <div v-if="lastAttempt && !quizInProgress && quiz.questions?.length" class="quiz-correction mb-4">
+                    <h5 class="mb-3">Correction</h5>
+                    <p v-if="!correction" class="small text-muted">
+                      Les bonnes réponses s'afficheront une fois le quiz réussi ou toutes vos tentatives utilisées.
+                    </p>
+                    <div v-for="(question, qIndex) in quiz.questions" :key="question.id" class="quiz-question">
+                      <p class="mb-2">
+                        <i v-if="questionResult(question.id) === true" class="bi bi-check-circle-fill text-success me-1" aria-label="Bonne réponse"></i>
+                        <i v-else-if="questionResult(question.id) === false" class="bi bi-x-circle-fill text-danger me-1" aria-label="Mauvaise réponse"></i>
+                        <strong>{{ qIndex + 1 }}. {{ question.question_text }}</strong>
+                      </p>
+                      <ul v-if="question.options?.length" class="list-unstyled mb-0 small">
+                        <li v-for="(option, optIndex) in question.options" :key="optIndex" class="correction-option"
+                          :class="optionClass(question.id, optIndex)">
+                          <i class="bi me-1" :class="optionIcon(question.id, optIndex)"></i>{{ option.text }}
+                          <span v-if="submittedAnswers[question.id] === optIndex" class="text-muted"> (votre réponse)</span>
+                        </li>
+                      </ul>
+                      <p v-else class="text-muted small mb-0">Question ouverte : elle n'est pas notée automatiquement.</p>
+                    </div>
+                  </div>
+
                   <div v-if="quizError" class="alert alert-warning">{{ quizError }}</div>
 
                   <!-- Questions -->
+                  <div v-if="quizInProgress && remainingSeconds !== null" class="quiz-timer" :class="{ urgent: remainingSeconds <= 60 }" role="timer" aria-live="polite">
+                    <i class="bi bi-stopwatch me-1"></i>Temps restant : <strong>{{ remainingLabel }}</strong>
+                  </div>
                   <form v-if="quizInProgress" @submit.prevent="handleQuizSubmit">
                     <div v-for="(question, qIndex) in quiz.questions" :key="question.id" class="quiz-question">
                       <p><strong>{{ qIndex + 1 }}. {{ question.question_text }}</strong> ({{ question.points }} point{{ question.points > 1 ? 's' : '' }})</p>
@@ -141,14 +164,15 @@
                       <span v-if="isSubmittingQuiz" class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
                       Soumettre mes réponses
                     </button>
-                    <button type="button" class="btn btn-link" @click="quizInProgress = false">Annuler</button>
+                    <button type="button" class="btn btn-link" @click="cancelQuiz">Annuler</button>
                   </form>
 
                   <template v-else>
-                    <button v-if="canAttemptQuiz" class="btn btn-primary" @click="startQuiz">
+                    <button v-if="canAttemptQuiz && !quizPassed" class="btn btn-primary" @click="startQuiz">
                       <i class="bi bi-play-circle me-2"></i>{{ quizAttempts.length ? 'Repasser le quiz' : 'Commencer le quiz' }}
                     </button>
                     <p v-else-if="!quizPassed" class="text-muted">Nombre maximum de tentatives atteint.</p>
+                    <p v-else class="text-success mb-2"><i class="bi bi-check-circle-fill me-1"></i>Quiz réussi.</p>
                     <button v-if="quizPassed && stepIndex < steps.length - 1" class="btn btn-outline-primary ms-2" @click="goToStep(stepIndex + 1)">
                       Étape suivante
                     </button>
@@ -157,17 +181,24 @@
               </template>
 
               <!-- End of course -->
-              <div v-if="progressPercent >= 100" class="alert alert-success mt-4 mb-0">
-                <i class="bi bi-trophy me-2"></i>Vous avez terminé ce cours.
-                <RouterLink :to="`/course/${course.id}`" class="alert-link">Obtenir mon certificat</RouterLink>
+              <div v-if="progressPercent >= 100" class="alert alert-success mt-4 mb-0 d-flex flex-wrap align-items-center gap-2">
+                <span class="me-auto"><i class="bi bi-trophy me-2"></i>Félicitations, vous avez terminé ce cours !</span>
+                <RouterLink v-if="certificateReady" to="/certificates" class="btn btn-success btn-sm">
+                  <i class="bi bi-award me-1"></i>Voir mon certificat
+                </RouterLink>
+                <button v-else class="btn btn-success btn-sm" :disabled="claimingCertificate" @click="claimCertificate">
+                  <span v-if="claimingCertificate" class="spinner-border spinner-border-sm me-1" role="status"></span>
+                  <i v-else class="bi bi-award me-1"></i>Obtenir mon certificat
+                </button>
+                <div v-if="certificateError" class="w-100 small text-danger">{{ certificateError }}</div>
               </div>
             </div>
           </div>
         </div>
 
         <!-- Course Outline -->
-        <div class="col-lg-3">
-          <div class="card border-0 shadow-sm">
+        <div class="col-lg-4 col-xxl-3">
+          <div class="card border-0 shadow-sm course-outline">
             <div class="card-header bg-white py-3">
               <h5 class="mb-0">Plan du cours</h5>
             </div>
@@ -177,7 +208,10 @@
                   <div class="list-group-item bg-light">
                     <strong>{{ section.title }}</strong>
                     <small class="text-muted d-block">
-                      {{ completedLessonsIn(section) }}/{{ section.lessons.length }} leçons
+                      <template v-if="section.lessons.length">
+                        {{ completedLessonsIn(section) }}/{{ section.lessons.length }} leçon{{ section.lessons.length > 1 ? 's' : '' }}
+                      </template>
+                      <template v-if="hasQuiz(section)">{{ section.lessons.length ? ' · ' : '' }}quiz</template>
                       <span v-if="isSectionDone(section)" class="text-success"> · terminée</span>
                     </small>
                   </div>
@@ -206,7 +240,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
     getCourseById,
@@ -214,7 +248,13 @@ import {
     submitStudentTestAttempt,
     markStudentLessonCompleted,
     getMyCourseEnrollmentProgress,
+    getMyCertificateForCourse,
+    triggerStudentCertificateCheck,
 } from '../../../services/api/course';
+import { getTestCorrection, type TestCorrection } from '../../../services/api/quiz';
+import { getApiErrorMessage } from '../../../services/api/errors';
+import { notifySuccess } from '../../../services/ui/feedback';
+import LessonVideo from '../../../components/course/LessonVideo.vue';
 import type {
     Course, CourseSection, CourseLesson,
     CourseTest, EnrollmentProgress, TestAttemptResult,
@@ -254,6 +294,18 @@ const quizInProgress = ref(false);
 const isSubmittingQuiz = ref(false);
 const quizError = ref<string | null>(null);
 const userAnswers = ref<Record<number, number | undefined>>({});
+// Réponses de la dernière tentative envoyée (pour la correction).
+const submittedAnswers = ref<Record<number, number | undefined>>({});
+const correction = ref<TestCorrection | null>(null);
+
+// Chrono du quiz (durée fixée par le formateur)
+const remainingSeconds = ref<number | null>(null);
+let timerHandle: ReturnType<typeof setInterval> | undefined;
+
+// Certificat
+const certificateReady = ref(false);
+const claimingCertificate = ref(false);
+const certificateError = ref<string | null>(null);
 
 // --------------------------------------------------------------------------- //
 // Steps
@@ -339,8 +391,82 @@ const canAttemptQuiz = computed(() =>
 const unansweredCount = computed(() =>
   (quiz.value?.questions ?? []).filter(q => q.options?.length && userAnswers.value[q.id] === undefined).length);
 
+const stopTimer = () => {
+  clearInterval(timerHandle);
+  timerHandle = undefined;
+  remainingSeconds.value = null;
+};
+
+const remainingLabel = computed(() => {
+  const total = Math.max(0, remainingSeconds.value ?? 0);
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+});
+
+const startTimer = () => {
+  stopTimer();
+  const minutes = quiz.value?.duration_minutes;
+  if (!minutes || minutes <= 0) return;
+  remainingSeconds.value = minutes * 60;
+  timerHandle = setInterval(() => {
+    if (remainingSeconds.value === null) return;
+    remainingSeconds.value -= 1;
+    if (remainingSeconds.value <= 0) {
+      stopTimer();
+      quizError.value = 'Temps écoulé : vos réponses ont été envoyées automatiquement.';
+      void handleQuizSubmit();
+    }
+  }, 1000);
+};
+
+const cancelQuiz = () => {
+  stopTimer();
+  quizInProgress.value = false;
+};
+
+const quizExhausted = computed(() =>
+  !!quiz.value?.max_attempts && quizAttempts.value.length >= quiz.value.max_attempts);
+
+/** Charge les bonnes réponses quand le serveur les donne (quiz réussi ou tentatives épuisées). */
+const loadCorrection = async () => {
+  correction.value = null;
+  if (!course.value || !quiz.value || !(quizPassed.value || quizExhausted.value)) return;
+  try {
+    correction.value = await getTestCorrection(course.value.id, quiz.value.id);
+  } catch {
+    correction.value = null;
+  }
+};
+
+const questionResult = (questionId: number): boolean | null => {
+  const row = lastAttempt.value?.questions_summary?.find(q => q.question_id === questionId);
+  return row ? row.is_correct : null;
+};
+
+const correctOptions = (questionId: number) =>
+  correction.value?.questions.find(q => q.question_id === questionId)?.correct_options ?? [];
+
+const optionClass = (questionId: number, optIndex: number) => {
+  if (correctOptions(questionId).includes(optIndex)) return 'is-correct';
+  if (submittedAnswers.value[questionId] === optIndex) {
+    return questionResult(questionId) === true ? 'is-correct' : 'is-wrong';
+  }
+  return '';
+};
+
+const optionIcon = (questionId: number, optIndex: number) => {
+  const cls = optionClass(questionId, optIndex);
+  if (cls === 'is-correct') return 'bi-check-lg text-success';
+  if (cls === 'is-wrong') return 'bi-x-lg text-danger';
+  return 'bi-dot text-muted';
+};
+
 const loadQuiz = async () => {
+  stopTimer();
   quiz.value = null;
+  correction.value = null;
+  submittedAnswers.value = {};
   quizInProgress.value = false;
   quizError.value = null;
   const testId = currentStep.value?.kind === 'quiz' ? currentStep.value.section.test?.id : undefined;
@@ -348,23 +474,29 @@ const loadQuiz = async () => {
   isLoadingQuiz.value = true;
   try {
     quiz.value = await fetchFullCourseTest(testId);
-  } catch (err: any) {
-    quizError.value = err.response?.data?.detail || 'Impossible de charger le quiz.';
+  } catch (err) {
+    quizError.value = getApiErrorMessage(err, 'Impossible de charger le quiz.');
   } finally {
     isLoadingQuiz.value = false;
   }
+  await loadCorrection();
 };
 
 const startQuiz = () => {
   userAnswers.value = {};
   quizError.value = null;
   quizInProgress.value = true;
+  startTimer();
 };
 
 const handleQuizSubmit = async () => {
   if (!quiz.value || !course.value) return;
+  if (isSubmittingQuiz.value) return;
+  stopTimer();
   isSubmittingQuiz.value = true;
-  quizError.value = null;
+  const timedOut = quizError.value?.startsWith('Temps écoulé') ?? false;
+  if (!timedOut) quizError.value = null;
+  const answers = { ...userAnswers.value };
   try {
     progress.value = await submitStudentTestAttempt(course.value.id, quiz.value.id, {
       answers: (quiz.value.questions ?? []).map(q => ({
@@ -372,11 +504,45 @@ const handleQuizSubmit = async () => {
         answer: userAnswers.value[q.id] ?? null,
       })),
     });
+    submittedAnswers.value = answers;
     quizInProgress.value = false;
-  } catch (err: any) {
-    quizError.value = err.response?.data?.detail || 'Erreur lors de la soumission du quiz.';
+    await loadCorrection();
+  } catch (err) {
+    quizError.value = getApiErrorMessage(err, 'Erreur lors de la soumission du quiz.');
   } finally {
     isSubmittingQuiz.value = false;
+  }
+};
+
+// --------------------------------------------------------------------------- //
+// Certificate (directly from the last step)
+// --------------------------------------------------------------------------- //
+const checkExistingCertificate = async () => {
+  certificateReady.value = false;
+  if (!course.value || progressPercent.value < 100) return;
+  try {
+    certificateReady.value = !!(await getMyCertificateForCourse(course.value.id));
+  } catch {
+    certificateReady.value = false;
+  }
+};
+
+const claimCertificate = async () => {
+  if (!course.value) return;
+  claimingCertificate.value = true;
+  certificateError.value = null;
+  try {
+    const result = await triggerStudentCertificateCheck(course.value.id);
+    if (result && typeof result === 'object') {
+      certificateReady.value = true;
+      notifySuccess('Votre certificat est prêt.');
+    } else {
+      certificateError.value = "Les conditions pour obtenir le certificat ne sont pas encore remplies.";
+    }
+  } catch (err) {
+    certificateError.value = getApiErrorMessage(err, "Le certificat n'a pas pu être délivré.");
+  } finally {
+    claimingCertificate.value = false;
   }
 };
 
@@ -391,25 +557,12 @@ const completeLesson = async () => {
     progress.value = await markStudentLessonCompleted(course.value.id, step.lesson.id);
     if (stepIndex.value < steps.value.length - 1) goToStep(stepIndex.value + 1);
   } catch (err: any) {
-    error.value = err.response?.data?.detail || 'Impossible d\'enregistrer la leçon.';
+    error.value = getApiErrorMessage(err, "Impossible d'enregistrer la leçon.");
   } finally {
     isCompleting.value = false;
   }
 };
 
-const embedVideoUrl = (url: string | null | undefined): string => {
-  if (!url) return '';
-  if (url.includes('youtube.com/watch?v=')) {
-    return `https://www.youtube.com/embed/${url.split('v=')[1].split('&')[0]}`;
-  }
-  if (url.includes('youtu.be/')) {
-    return `https://www.youtube.com/embed/${url.split('youtu.be/')[1].split('?')[0]}`;
-  }
-  if (url.includes('vimeo.com/') && !url.includes('player.vimeo.com')) {
-    return `https://player.vimeo.com/video/${url.split('/').pop()}`;
-  }
-  return url;
-};
 
 // --------------------------------------------------------------------------- //
 // Loading
@@ -432,18 +585,21 @@ const loadCourse = async () => {
       notEnrolled.value = true;
       error.value = "Vous n'êtes pas inscrit à ce cours.";
     }
-  } catch (err: any) {
-    error.value = err.response?.data?.detail || 'Erreur lors du chargement du cours.';
+  } catch (err) {
+    error.value = getApiErrorMessage(err, 'Erreur lors du chargement du cours.');
   } finally {
     loading.value = false;
   }
-  await loadQuiz();
+  await Promise.all([loadQuiz(), checkExistingCertificate()]);
 };
 
 watch(() => route.params.courseId, (id, oldId) => { if (id && id !== oldId) loadCourse(); });
 watch(currentKey, () => loadQuiz());
 
+watch(progressPercent, (value, old) => { if (value >= 100 && old < 100) checkExistingCertificate(); });
+
 onMounted(loadCourse);
+onBeforeUnmount(stopTimer);
 </script>
 
 <style scoped>
@@ -452,6 +608,36 @@ onMounted(loadCourse);
   padding: 1rem;
   background-color: #f8f9fa;
   border-radius: 0.25rem;
+}
+.quiz-timer {
+  position: sticky;
+  top: 0.5rem;
+  z-index: 2;
+  display: inline-block;
+  margin-bottom: 1rem;
+  padding: 0.4rem 0.9rem;
+  border-radius: 999px;
+  background: #eaf2ff;
+  color: #1a3f8a;
+  font-size: 0.9rem;
+}
+.quiz-timer.urgent {
+  background: #fdecea;
+  color: #b42318;
+}
+.correction-option {
+  padding: 0.25rem 0.5rem;
+  border-radius: 6px;
+}
+.correction-option.is-correct { background: #e8f6ee; }
+.correction-option.is-wrong { background: #fdecea; }
+@media (min-width: 992px) {
+  .course-outline {
+    position: sticky;
+    top: 1rem;
+    max-height: calc(100vh - 2rem);
+    overflow-y: auto;
+  }
 }
 .quiz-results {
   padding: 1rem;

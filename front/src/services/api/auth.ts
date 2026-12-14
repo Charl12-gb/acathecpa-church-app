@@ -1,5 +1,6 @@
 import apiClient from './index';
-import { User, UserCreatePayload, TokenResponse, LoginPayload, MeUpdatePayload } from '../../types/api'; // Adjust path if necessary
+import { User, UserCreatePayload, TokenResponse, LoginPayload, MeUpdatePayload } from '../../types/api';
+import type { NotificationPreferences, PublicStats } from '../../types/api/authTypes';
 
 export const register = async (userData: UserCreatePayload): Promise<User> => {
   const response = await apiClient.post<User>('/auth/register', userData);
@@ -68,3 +69,16 @@ export const verifyEmail = async (token: string): Promise<{ message: string }> =
 /** Sends the confirmation link again to the logged-in user. */
 export const resendVerification = async (): Promise<{ message: string }> =>
   (await apiClient.post<{ message: string }>('/auth/resend-verification')).data;
+
+/** Email preferences of the logged-in user. */
+export const getNotificationPreferences = async (): Promise<NotificationPreferences> =>
+  (await apiClient.get<NotificationPreferences>('/auth/notification-preferences')).data;
+
+export const updateNotificationPreferences = async (
+  data: Partial<NotificationPreferences>,
+): Promise<NotificationPreferences> =>
+  (await apiClient.patch<NotificationPreferences>('/auth/notification-preferences', data)).data;
+
+/** Public figures of the home page (published courses, professors, students…). */
+export const getPublicStats = async (): Promise<PublicStats> =>
+  (await apiClient.get<PublicStats>('/stats')).data;

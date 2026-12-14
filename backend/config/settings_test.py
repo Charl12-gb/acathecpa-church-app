@@ -35,3 +35,13 @@ JITSI_DOMAIN = "8x8.test"
 JITSI_JWT = ""
 JITSI_KID = ""
 JITSI_PRIVATE_KEY = ""
+
+# Payments: the API tests use the simulated checkout; FeexPay calls are mocked.
+PAYMENT_PROVIDER = "simulation"
+PAYMENT_SIMULATION_ALLOWED = True
+FEEXPAY_BASE_URL = "https://sandbox-api.feexpay.test"
+FEEXPAY_API_KEY = "test_key_unit"
+FEEXPAY_SHOP_ID = "shop-unit"
+FEEXPAY_WEBHOOK_SECRET = ""
+FEEXPAY_WEBHOOK_TOKEN = ""
+FEEXPAY_SANDBOX = True

@@ -12,7 +12,8 @@ async function login(page: Page, email: string, password = 'Password123!') {
 test('a super admin adjusts a role permission and finds it in the audit log', async ({ page }) => {
   await login(page, 'super.e2e@acathecpa.test')
   await page.locator('.nav-item', { hasText: 'Rôles et permissions' }).click()
-  await expect(page.getByRole('heading', { name: 'Rôles et permissions' })).toBeVisible()
+  // The top bar repeats the page title: look at the page itself.
+  await expect(page.getByRole('main').getByRole('heading', { name: 'Rôles et permissions' })).toBeVisible()
 
   const box = page.locator('#p-student-create_content')
   await expect(box).not.toBeChecked()
@@ -27,11 +28,17 @@ test('a super admin adjusts a role permission and finds it in the audit log', as
   await expect(row).toContainText('create_content')
 })
 
-test('an admin has no access to the super admin screens', async ({ page }) => {
+test('an admin reads the roles and the audit log without changing them', async ({ page }) => {
   await login(page, 'admin.e2e@acathecpa.test')
-  await expect(page.locator('.nav-item', { hasText: 'Rôles et permissions' })).toHaveCount(0)
-  await page.goto('/roles-permissions')
-  await expect(page).toHaveURL(/\/dashboard$/)
+  await page.locator('.nav-item', { hasText: 'Rôles et permissions' }).click()
+  await expect(page).toHaveURL(/\/roles-permissions$/)
+  await expect(page.getByText('Consultation seule.')).toBeVisible()
+  await expect(page.locator('#p-student-create_content')).toBeDisabled()
+  await expect(page.locator('#ov-user')).toHaveCount(0)
+
+  await page.locator('.nav-item', { hasText: "Journal d'audit" }).click()
+  await expect(page).toHaveURL(/\/audit-log$/)
+  await expect(page.locator('#audit-action')).toBeVisible()
 })
 
 test('a user changes their own password from the profile', async ({ page }) => {

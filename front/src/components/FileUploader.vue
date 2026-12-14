@@ -62,6 +62,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
 import { uploadFile, resolveMediaUrl, type UploadCategory } from '../services/api/upload';
+import { getApiErrorMessage } from '../services/api/errors';
 
 interface Props {
   modelValue: string | null | undefined;
@@ -132,11 +133,9 @@ const onFileSelected = async (e: Event) => {
     const result = await uploadFile(file, props.category, (p) => (progress.value = p));
     emit('update:modelValue', result.url);
     emit('uploaded', { url: result.url, filename: result.filename });
-  } catch (err: any) {
-    const message =
-      err?.response?.data?.detail ||
-      err?.message ||
-      'Échec du téléversement.';
+  } catch (err) {
+    // Never axios' « Request failed with status code … ».
+    const message = getApiErrorMessage(err, 'Échec du téléversement. Réessayez dans un instant.');
     error.value = message;
     emit('error', message);
   } finally {

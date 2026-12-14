@@ -4,12 +4,19 @@ import { RouterView, useRoute } from 'vue-router'
 import Navbar from './components/layout/Navbar.vue'
 import Footer from './components/layout/Footer.vue'
 import DashboardLayout from './components/layout/DashboardLayout.vue'
+import { useAuthStore } from './stores/auth'
 
 const route = useRoute()
+const authStore = useAuthStore()
 
 const hideLayoutRoutes = ['/login', '/register', '/forgot-password', '/reset-password']
 
-const isDashboard = computed(() => route.meta.layout === 'dashboard')
+// 'auto' : pages publiques qui s'ouvrent dans l'espace privé quand on est connecté.
+const isDashboard = computed(
+  () =>
+    route.meta.layout === 'dashboard' ||
+    (route.meta.layout === 'auto' && authStore.isAuthenticated),
+)
 const isAuthPage = computed(() => hideLayoutRoutes.includes(route.path))
 </script>
 

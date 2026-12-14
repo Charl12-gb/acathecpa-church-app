@@ -28,45 +28,64 @@
       </div>
 
       <template v-else>
-        <div v-for="group in groups" :key="group.label" class="mb-4">
-          <h5 v-if="group.items.length" class="mb-3">{{ group.label }}</h5>
-          <div class="list-group">
-            <div v-for="s in group.items" :key="s.id" class="list-group-item d-flex flex-wrap gap-3 align-items-center">
-              <div class="flex-grow-1">
-                <div class="fw-semibold">
-                  {{ s.title }}
-                  <span v-if="s.status === LiveSessionStatus.LIVE" class="badge bg-danger ms-2">En direct</span>
+        <div v-if="joinError" class="alert alert-warning" role="alert">{{ joinError }}</div>
+        <section v-for="group in groups" :key="group.key" class="mb-4" :class="`group-${group.key}`">
+          <template v-if="group.items.length">
+            <h5 class="mb-3">{{ group.label }}</h5>
+            <div class="list-group">
+              <div
+                v-for="s in group.items"
+                :id="`session-${s.id}`"
+                :key="s.id"
+                class="list-group-item d-flex flex-wrap gap-3 align-items-center"
+                :class="{ 'is-highlighted': highlightedId === s.id }"
+              >
+                <div class="flex-grow-1">
+                  <div class="fw-semibold">
+                    {{ s.title }}
+                    <span v-if="group.key === 'live'" class="badge bg-danger ms-2">En direct</span>
+                    <span v-else-if="group.key === 'past'" class="badge bg-secondary-subtle text-secondary-emphasis ms-2">
+                      {{ s.status === LiveSessionStatus.SCHEDULED ? 'Non tenue' : 'Terminée' }}
+                    </span>
+                  </div>
+                  <small class="text-muted">
+                    <template v-if="group.key === 'live' && s.actual_started_at">Commencée à {{ formatTime(s.actual_started_at) }}</template>
+                    <template v-else>{{ formatDate(s.scheduled_for) }}</template>
+                    <template v-if="s.duration_minutes"> · {{ s.duration_minutes }} min</template>
+                    <template v-if="s.host?.name"> · {{ s.host.name }}</template>
+                  </small>
+                  <p v-if="s.description" class="small mb-0 mt-1">{{ s.description }}</p>
                 </div>
-                <small class="text-muted">
-                  {{ formatDate(s.scheduled_for) }}
-                  <template v-if="s.duration_minutes"> · {{ s.duration_minutes }} min</template>
-                  <template v-if="s.host?.name"> · {{ s.host.name }}</template>
+                <button v-if="group.key === 'live'" class="btn btn-primary btn-sm"
+                  :disabled="joiningId === s.id" @click="join(s)">
+                  <span v-if="joiningId === s.id" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+                  Rejoindre
+                </button>
+                <small v-else-if="group.key === 'upcoming'" class="text-muted waiting-hint">
+                  <i class="bi bi-hourglass-split me-1"></i>Le bouton « Rejoindre » apparaîtra quand le formateur aura démarré la session.
                 </small>
-                <p v-if="s.description" class="small mb-0 mt-1">{{ s.description }}</p>
               </div>
-              <button v-if="s.status !== LiveSessionStatus.ENDED" class="btn btn-primary btn-sm"
-                :disabled="joiningId === s.id" @click="join(s)">
-                <span v-if="joiningId === s.id" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
-                Rejoindre
-              </button>
             </div>
-          </div>
-        </div>
-        <div v-if="joinError" class="alert alert-warning">{{ joinError }}</div>
+          </template>
+        </section>
       </template>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
-import { getAllLiveSessions } from '../../../services/api/liveSession';
+import { computed, nextTick, onMounted, onBeforeUnmount, ref } from 'vue';
+import { useRoute } from 'vue-router';
+import axios from 'axios';
+import { getAllLiveSessions, liveSessionPhase, type LiveSessionPhase } from '../../../services/api/liveSession';
+import { getApiErrorMessage } from '../../../services/api/errors';
 import { useVideoConferenceStore } from '../../../stores/videoConference';
 import { useAuthStore } from '../../../stores/auth';
 import { LiveSessionStatus, type LiveSession } from '../../../types/api/liveSessionTypes';
 
 const videoStore = useVideoConferenceStore();
 const authStore = useAuthStore();
+const route = useRoute();
 
 const sessions = ref<LiveSession[]>([]);
 const loading = ref(true);
@@ -74,16 +93,30 @@ const error = ref<string | null>(null);
 const joinError = ref<string | null>(null);
 const joiningId = ref<number | null>(null);
 const activeSession = ref<LiveSession | null>(null);
+// A link shared by the trainer (/my-live-sessions?session=12) points at one session.
+const highlightedId = ref<number | null>(Number(route?.query?.session) || null);
 
-// The API returns only the sessions of the courses the student is enrolled in.
-const groups = computed(() => [
-  { label: 'À venir', items: sessions.value.filter(s => s.status !== LiveSessionStatus.ENDED)
-      .sort((a, b) => a.scheduled_for.localeCompare(b.scheduled_for)) },
-  { label: 'Terminées', items: sessions.value.filter(s => s.status === LiveSessionStatus.ENDED) },
-]);
+// Neutral message: the technical setup of the video conference is the staff's business.
+const UNAVAILABLE = 'Session indisponible pour le moment, contactez le formateur.';
 
+// Classified by status AND time: a session forgotten « live » or never started ends up in the past.
+const now = ref(Date.now());
+const byTime = (a: LiveSession, b: LiveSession) => a.scheduled_for.localeCompare(b.scheduled_for);
+const groups = computed(() => {
+  const phaseOf = (s: LiveSession): LiveSessionPhase => liveSessionPhase(s, now.value);
+  const of = (phase: LiveSessionPhase) => sessions.value.filter(s => phaseOf(s) === phase);
+  return [
+    { key: 'live', label: 'En cours', items: of('live').sort(byTime) },
+    { key: 'upcoming', label: 'À venir', items: of('upcoming').sort(byTime) },
+    { key: 'past', label: 'Passées', items: of('past').sort((a, b) => byTime(b, a)) },
+  ];
+});
+
+// API dates are in UTC: displayed in the browser's local time.
 const formatDate = (iso: string) =>
   new Date(iso).toLocaleString('fr-FR', { dateStyle: 'full', timeStyle: 'short' });
+const formatTime = (iso: string) =>
+  new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 
 const join = async (session: LiveSession) => {
   joinError.value = null;
@@ -91,8 +124,10 @@ const join = async (session: LiveSession) => {
   try {
     await videoStore.joinMeeting(session.id, authStore.user?.name || authStore.user?.email || 'Étudiant');
     activeSession.value = session;
-  } catch {
-    joinError.value = videoStore.error || 'Impossible de rejoindre la session.';
+  } catch (err) {
+    joinError.value = axios.isAxiosError(err) && err.response?.status === 503
+      ? UNAVAILABLE
+      : getApiErrorMessage(err, UNAVAILABLE);
   } finally {
     joiningId.value = null;
   }
@@ -103,17 +138,26 @@ const leave = async () => {
   activeSession.value = null;
 };
 
+let timer: ReturnType<typeof setInterval> | null = null;
+
 onMounted(async () => {
   try {
     sessions.value = await getAllLiveSessions();
-  } catch (err: any) {
-    error.value = err.response?.data?.detail || 'Impossible de charger les sessions.';
+  } catch (err) {
+    error.value = getApiErrorMessage(err, 'Impossible de charger les sessions.');
   } finally {
     loading.value = false;
+  }
+  // Sessions move from « À venir » to « En cours » / « Passées » while the page is open.
+  timer = setInterval(() => { now.value = Date.now(); }, 60_000);
+  if (highlightedId.value) {
+    await nextTick();
+    document.getElementById(`session-${highlightedId.value}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
   }
 });
 
 onBeforeUnmount(() => {
+  if (timer) clearInterval(timer);
   if (videoStore.activeMeetingUrl) videoStore.leaveMeeting();
 });
 </script>
@@ -125,5 +169,12 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 8px;
   background: #000;
+}
+.is-highlighted {
+  border-left: 4px solid #2453a7;
+  background: #f4f8ff;
+}
+.waiting-hint {
+  max-width: 320px;
 }
 </style>

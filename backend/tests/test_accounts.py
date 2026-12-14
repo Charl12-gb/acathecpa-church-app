@@ -12,6 +12,7 @@ def test_register_creates_user(api_client, role_student):
         "password": "Password123!",
         "name": "New User",
         "phone": "+22500000001",
+        "country": "Côte d'Ivoire",
     }
     resp = api_client.post("/api/v1/auth/register", payload, format="json")
     assert resp.status_code in (200, 201), resp.content

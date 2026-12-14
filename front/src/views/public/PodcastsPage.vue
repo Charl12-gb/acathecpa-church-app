@@ -37,7 +37,7 @@
             <label class="filter-label">Format</label>
             <SearchableSelect
               v-model="filters.format"
-              style="min-width: 150px"
+              class="filter-select"
               :searchable="false"
               :options="[
                 { value: '', label: 'Tous' },
@@ -50,7 +50,7 @@
             <label class="filter-label">Trier par</label>
             <SearchableSelect
               v-model="filters.sort"
-              style="min-width: 150px"
+              class="filter-select"
               :searchable="false"
               :options="[
                 { value: 'recent', label: 'Plus récents' },
@@ -67,6 +67,15 @@
         <p>Chargement des podcasts…</p>
       </div>
 
+      <!-- ════════ ERREUR ════════ -->
+      <div v-else-if="error" class="empty-state">
+        <div class="empty-icon"><i class="bi bi-wifi-off"></i></div>
+        <h3>{{ error }}</h3>
+        <button class="btn-reset" @click="loadPodcasts">
+          <i class="bi bi-arrow-clockwise"></i> Réessayer
+        </button>
+      </div>
+
       <!-- ════════ PODCASTS GRID ════════ -->
       <div v-else-if="filteredPodcasts.length" class="podcasts-grid">
         <RouterLink
@@ -78,8 +87,10 @@
           <!-- Thumbnail -->
           <div class="card-thumb">
             <img
-              :src="podcast.mediaUrl || 'https://placehold.co/400x400?text=Podcast'"
+              :src="coverOf(podcast)"
               :alt="podcast.title"
+              loading="lazy"
+              @error="onImageError"
             />
             <div class="play-overlay">
               <i class="bi" :class="podcast.format === 'video' ? 'bi-play-circle-fill' : 'bi-headphones'"></i>
@@ -91,9 +102,9 @@
             >
               <i class="bi bi-star-fill"></i> Premium · {{ podcast.price }} XOF
             </span>
-            <span class="card-format" :class="podcast.format">
-              <i :class="podcast.format === 'audio' ? 'bi bi-soundwave' : 'bi bi-camera-video-fill'"></i>
-              {{ podcast.format === 'audio' ? 'Audio' : 'Vidéo' }}
+            <span v-if="podcast.format" class="card-format" :class="podcast.format">
+              <i :class="podcast.format === 'video' ? 'bi bi-camera-video-fill' : 'bi bi-soundwave'"></i>
+              {{ formatLabel(podcast.format) }}
             </span>
           </div>
           <!-- Body -->
@@ -109,8 +120,8 @@
             </div>
             <h3 class="card-title">{{ podcast.title }}</h3>
             <p class="card-desc">{{ podcast.description }}</p>
-            <div class="card-tags" v-if="podcast.tags?.length">
-              <span v-for="tag in podcast.tags.slice(0, 3)" :key="tag" class="tag">{{ tag }}</span>
+            <div class="card-tags" v-if="visibleTags(podcast).length">
+              <span v-for="tag in visibleTags(podcast).slice(0, 3)" :key="tag" class="tag">{{ tag }}</span>
             </div>
             <span class="card-link">
               <i class="bi bi-play-fill"></i> Écouter maintenant
@@ -139,8 +150,21 @@ import { ref, computed, onMounted } from 'vue'
 import { useContentStore } from '../../stores/content'
 import type { Content } from '../../stores/content'
 import SearchableSelect from '../../components/ui/SearchableSelect.vue'
+import { imageOrPlaceholder, fallbackImage, formatLabel } from '../../services/ui/media'
+import { resolveMediaUrl } from '../../services/api/upload'
 
 const contentStore = useContentStore()
+const onImageError = fallbackImage('podcast')
+
+// media_url est le fichier audio/vidéo, jamais une image : couverture locale par défaut.
+const coverOf = (item: Content) => {
+  const raw = item as unknown as Record<string, string | null | undefined>
+  return imageOrPlaceholder(resolveMediaUrl(raw.image_url || raw.cover_url || raw.thumbnail_url), 'podcast')
+}
+
+// « Premium » est déjà signalé par le badge : pas de doublon dans les mots-clés.
+const visibleTags = (item: Content) =>
+  (item.tags || []).filter(tag => tag && tag.trim().toLowerCase() !== 'premium')
 
 const podcasts = ref<Content[]>([])
 const loading = ref(false)
@@ -163,7 +187,7 @@ const loadPodcasts = async () => {
     const data = await contentStore.getContents('podcast')
     podcasts.value = data
   } catch (err: any) {
-    error.value = err.message
+    error.value = typeof err === 'string' ? err : 'Les podcasts n’ont pas pu être chargés.'
   } finally {
     loading.value = false
   }
@@ -175,7 +199,7 @@ const filteredPodcasts = computed(() => {
     const search = filters.value.search.toLowerCase()
     filtered = filtered.filter(p =>
       p.title.toLowerCase().includes(search) ||
-      p.description.toLowerCase().includes(search)
+      (p.description || '').toLowerCase().includes(search)
     )
   }
   if (filters.value.format) {
@@ -335,12 +359,15 @@ $shadow-lg:  0 8px 40px rgba(0,0,0,.10);
 }
 .toolbar-right {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
+  min-width: 0;
 }
 .filter-group {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 .filter-label {
   font-size: .78rem;
@@ -349,17 +376,8 @@ $shadow-lg:  0 8px 40px rgba(0,0,0,.10);
   white-space: nowrap;
 }
 .filter-select {
-  padding: 8px 32px 8px 12px;
-  border-radius: 8px;
-  border: 1px solid $border;
-  background: #fff;
-  font-size: .85rem;
-  color: $text;
-  cursor: pointer;
-  outline: none;
-  appearance: auto;
-  transition: border-color .2s;
-  &:focus { border-color: $primary; }
+  width: 170px;
+  min-width: 0;
 }
 
 /* ═══════ LOADING ═══════ */
@@ -576,9 +594,10 @@ $shadow-lg:  0 8px 40px rgba(0,0,0,.10);
   .hero-title { font-size: 1.8rem; }
   .podcast-card { grid-template-columns: 1fr; }
   .card-thumb { min-height: 180px; }
-  .toolbar { flex-direction: column; align-items: flex-start; }
-  .toolbar-right { width: 100%; }
-  .filter-group { flex: 1; }
-  .filter-select { width: 100%; }
+  .toolbar { flex-direction: column; align-items: stretch; }
+  .toolbar-right { width: 100%; flex-direction: column; }
+  .filter-group { flex: 1 1 auto; width: 100%; }
+  .filter-label { min-width: 64px; }
+  .filter-select { flex: 1; width: auto; }
 }
 </style>

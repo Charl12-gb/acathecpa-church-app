@@ -9,6 +9,7 @@ import {
   resetPassword as apiResetPassword
 } from '../services/api/auth'
 import type { User as ApiUser, UserRole, MeUpdatePayload } from '../types/api/userTypes'
+import { getApiErrorMessage, getApiFieldErrors } from '../services/api/errors'
 import router from '../router'
 
 export type User = Omit<ApiUser, 'role'> & {
@@ -100,10 +101,11 @@ export const useAuthStore = defineStore('auth', () => {
       // The API client interceptor handles setting the Authorization header
       router.push(safeRedirect(redirect))
     } catch (err: any) {
-      // 429: too many attempts, the server explains when to retry.
-      error.value = err.response?.status === 429
+      // 429: too many attempts, the server says how long to wait.
+      // Otherwise its French message (wrong credentials, disabled account…).
+      error.value = err?.response?.status === 429 && err.response.data?.detail
         ? err.response.data.detail
-        : "Mot de passe ou identifiant incorrect"
+        : getApiErrorMessage(err, 'Identifiant ou mot de passe incorrect.')
     } finally {
       loading.value = false
     }
@@ -114,32 +116,25 @@ export const useAuthStore = defineStore('auth', () => {
     email: string
     phone: string
     country: string
-    birthdate: string
+    birthdate?: string | null
     password: string
-  }, redirect?: unknown) => {
+  }, redirect?: unknown): Promise<{ success: boolean; fieldErrors: Record<string, string> }> => {
     loading.value = true
-    error.value = '' // Ensure error is cleared at the start
-    
-    try {
-      // Call apiRegister - Note: apiRegister in services returns User
-      await apiRegister(userData as any)
-      
-      // Registration successful, redirect to login page (keeping where the visitor was going)
-      router.push(redirect ? { path: '/login', query: { redirect: String(redirect) } } : '/login')
-      // Optionally, set a success message here for the login page to display
-      // e.g., someStore.setSuccessMessage('Registration successful! Please log in.')
+    error.value = ''
 
-    } catch (err: any) {
-      // Ensure error.value is set appropriately from the caught error
-      if (err.response && err.response.data && err.response.data.detail) {
-        error.value = err.response.data.detail;
-      } else if (err.message) {
-        error.value = err.message;
-      } else {
-        error.value = 'Registration failed due to an unknown error.';
-      }
+    try {
+      await apiRegister(userData as any)
+      // Login page shows "Compte créé, vérifiez votre email" (keeps where the visitor was going).
+      const query: Record<string, string> = { registered: '1' }
+      if (redirect) query.redirect = String(redirect)
+      router.push({ path: '/login', query })
+      return { success: true, fieldErrors: {} }
+    } catch (err: unknown) {
+      const fieldErrors = getApiFieldErrors(err)
+      error.value = getApiErrorMessage(err, "L'inscription n'a pas pu aboutir. Réessayez dans un instant.")
+      return { success: false, fieldErrors }
     } finally {
-      loading.value = false // Ensure loading is set to false in finally block
+      loading.value = false
     }
   }
 
@@ -161,8 +156,8 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const response = await apiRequestPasswordReset(email)
       return { success: true, message: response.message }
-    } catch (err: any) {
-      error.value = err.response?.data?.detail || 'Failed to request password reset'
+    } catch (err: unknown) {
+      error.value = getApiErrorMessage(err, "La demande n'a pas pu être envoyée. Réessayez dans un instant.")
       return { success: false }
     } finally {
       loading.value = false
@@ -175,8 +170,8 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const response = await apiResetPassword(token, newPassword)
       return { success: true, message: response.message }
-    } catch (err: any) {
-      error.value = err.response?.data?.detail || 'Failed to reset password'
+    } catch (err: unknown) {
+      error.value = getApiErrorMessage(err, "Le mot de passe n'a pas pu être enregistré. Réessayez dans un instant.")
       return { success: false }
     } finally {
       loading.value = false
@@ -199,9 +194,9 @@ export const useAuthStore = defineStore('auth', () => {
       user.value = updated as User
       localStorage.setItem('user', JSON.stringify(updated))
       return { success: true }
-    } catch (err: any) {
-      error.value = err.response?.data?.detail || 'Échec de la mise à jour du profil'
-      return { success: false, error: error.value }
+    } catch (err: unknown) {
+      error.value = getApiErrorMessage(err, 'Échec de la mise à jour du profil.')
+      return { success: false, error: error.value, fieldErrors: getApiFieldErrors(err) }
     } finally {
       loading.value = false
     }

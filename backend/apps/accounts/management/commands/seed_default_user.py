@@ -37,6 +37,8 @@ class Command(BaseCommand):
             user.name = name
             user.role = role
             user.is_active = True
+            # The address is set by whoever runs the command: no confirmation banner.
+            user.email_verified = True
             user.set_password(password)
             user.save()
             self.stdout.write(self.style.WARNING(
@@ -44,7 +46,7 @@ class Command(BaseCommand):
             ))
             return
 
-        user = User(email=email, name=name, role=role, is_active=True)
+        user = User(email=email, name=name, role=role, is_active=True, email_verified=True)
         user.set_password(password)
         user.save()
 

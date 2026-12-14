@@ -55,19 +55,28 @@ def _is_admin(user) -> bool:
     return bool(role and role.name in ("admin", "super_admin"))
 
 
+SESSION_NOT_FOUND = "Session introuvable."
+# Shown to students: the configuration is the staff's business.
+UNAVAILABLE_FOR_STUDENTS = "Session indisponible pour le moment, contactez le formateur."
+UNCONFIGURED_FOR_STAFF = (
+    "La visioconférence n'est pas configurée sur le serveur (identifiants Jitsi / JaaS "
+    "manquants : JITSI_APP_ID). Contactez l'administrateur technique."
+)
+
+
 def _string_to_response(result):
     """Translate a service-layer sentinel string to an HTTP error."""
     mapping = {
         "NotAuthorized": (
             status.HTTP_403_FORBIDDEN,
-            "Not authorized for this live session.",
+            "Seul l'animateur de la session ou un administrateur peut la gérer.",
         ),
         "NotAuthorizedToHost": (
             status.HTTP_403_FORBIDDEN,
-            "User not authorized to host sessions for this course.",
+            "Vous ne pouvez programmer des sessions que pour vos propres cours.",
         ),
-        "CourseNotFound": (status.HTTP_404_NOT_FOUND, "Course not found."),
-        "HostUserNotFound": (status.HTTP_404_NOT_FOUND, "Host user not found."),
+        "CourseNotFound": (status.HTTP_404_NOT_FOUND, "Cours introuvable."),
+        "HostUserNotFound": (status.HTTP_404_NOT_FOUND, "Animateur introuvable."),
     }
     code, msg = mapping.get(result, (status.HTTP_400_BAD_REQUEST, result))
     return Response({"detail": msg}, status=code)
@@ -119,7 +128,7 @@ class LiveSessionsForCourseView(APIView):
         course = Course.objects.filter(pk=course_id).first()
         if not course:
             return Response(
-                {"detail": "Course not found."},
+                {"detail": "Cours introuvable."},
                 status=status.HTTP_404_NOT_FOUND,
             )
         if not can_manage_course(request.user, course) and not Enrollment.objects.filter(
@@ -144,21 +153,24 @@ class LiveSessionDetailView(APIView):
         session = services.get_live_session(session_id)
         if not session or not _can_attend(request.user, session):
             return Response(
-                {"detail": "Live session not found."},
+                {"detail": SESSION_NOT_FOUND},
                 status=status.HTTP_404_NOT_FOUND,
             )
         return Response(LiveSessionSerializer(session).data)
 
     def put(self, request, session_id: int):
         self._check_perm(request, "edit_live_session")
-        serializer = LiveSessionUpdateSerializer(data=request.data, partial=True)
+        serializer = LiveSessionUpdateSerializer(
+            data=request.data, partial=True,
+            context={"session": services.get_live_session(session_id)},
+        )
         serializer.is_valid(raise_exception=True)
         result = services.update_live_session(
             session_id, serializer.validated_data, request.user
         )
         if result is None:
             return Response(
-                {"detail": "Live session not found."},
+                {"detail": SESSION_NOT_FOUND},
                 status=status.HTTP_404_NOT_FOUND,
             )
         if isinstance(result, str):
@@ -170,7 +182,7 @@ class LiveSessionDetailView(APIView):
         result = services.delete_live_session(session_id, request.user)
         if result is None:
             return Response(
-                {"detail": "Live session not found."},
+                {"detail": SESSION_NOT_FOUND},
                 status=status.HTTP_404_NOT_FOUND,
             )
         if isinstance(result, str):
@@ -192,7 +204,7 @@ class LiveSessionStatusView(APIView):
         )
         if result is None:
             return Response(
-                {"detail": "Live session not found."},
+                {"detail": SESSION_NOT_FOUND},
                 status=status.HTTP_404_NOT_FOUND,
             )
         if isinstance(result, str):
@@ -214,7 +226,7 @@ class LiveSessionRescheduleView(APIView):
         )
         if result is None:
             return Response(
-                {"detail": "Live session not found."},
+                {"detail": SESSION_NOT_FOUND},
                 status=status.HTTP_404_NOT_FOUND,
             )
         if isinstance(result, str):
@@ -238,7 +250,7 @@ class LiveSessionAttendanceView(APIView):
         summary = services.get_attendance_summary(session_id)
         if summary is None:
             return Response(
-                {"detail": "Live session not found."},
+                {"detail": SESSION_NOT_FOUND},
                 status=status.HTTP_404_NOT_FOUND,
             )
         return Response(summary)
@@ -254,7 +266,7 @@ class LiveSessionJoinView(APIView):
         session = services.get_live_session(session_id)
         if not session:
             return Response(
-                {"detail": "Live session not found."},
+                {"detail": SESSION_NOT_FOUND},
                 status=status.HTTP_404_NOT_FOUND,
             )
         if not _can_attend(request.user, session):
@@ -267,13 +279,9 @@ class LiveSessionJoinView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         if not dj_settings.JITSI_APP_ID:
+            staff = _can_manage(request.user, session)
             return Response(
-                {
-                    "detail": (
-                        "La visioconférence n'est pas configurée. "
-                        "Veuillez définir JITSI_APP_ID."
-                    )
-                },
+                {"detail": UNCONFIGURED_FOR_STAFF if staff else UNAVAILABLE_FOR_STUDENTS},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
@@ -301,8 +309,8 @@ class LiveSessionLeaveView(APIView):
     def post(self, request, session_id: int):
         if not services.get_live_session(session_id):
             return Response(
-                {"detail": "Live session not found."},
+                {"detail": SESSION_NOT_FOUND},
                 status=status.HTTP_404_NOT_FOUND,
             )
         services.record_leave(session_id, request.user)
-        return Response({"detail": "Presence updated"})
+        return Response({"detail": "Présence mise à jour."})

@@ -1,6 +1,17 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
+import { RouterLink } from 'vue-router'
 import { sendContactMessage } from '../../services/api/contact'
+import { getApiErrorMessage } from '../../services/api/errors'
+import { ORGANISATION } from '../../config'
+
+// Coordonnées centralisées dans config.ts : seules celles qui sont renseignées s'affichent.
+const org = ORGANISATION
+const phoneHref = (phone: string) => `tel:${phone.replace(/[^\d+]/g, '')}`
+const mapUrl = computed(() =>
+  org.address ? `https://www.google.com/maps?q=${encodeURIComponent(org.address)}&output=embed` : ''
+)
+const socialClass = (label: string) => label.toLowerCase().replace(/[^a-z]/g, '')
 
 const contactForm = ref({
   name: '',
@@ -22,10 +33,12 @@ const submitForm = async () => {
     contactForm.value = { name: '', email: '', subject: '', message: '', website: '' }
     formSubmitted.value = true
   } catch (err: any) {
-    error.value =
-      err?.response?.data?.detail ||
-      err?.message ||
-      'Une erreur est survenue. Veuillez réessayer.'
+    // 429 : le serveur précise d'attendre une heure.
+    error.value = err?.response?.status === 429 && err.response.data?.detail
+      ? err.response.data.detail
+      : getApiErrorMessage(err, "Votre message n'a pas pu être envoyé. Réessayez dans un instant.", {
+        subject: 'Sujet', message: 'Message',
+      })
   } finally {
     loading.value = false
   }
@@ -50,27 +63,27 @@ const submitForm = async () => {
     <!-- ════════ MAIN ════════ -->
     <div class="container">
 
-      <!-- Info cards row -->
+      <!-- Coordonnées (config.ts : ORGANISATION) -->
       <div class="info-cards">
-        <div class="info-card">
+        <div v-if="org.address" class="info-card">
           <div class="info-icon"><i class="bi bi-geo-alt-fill"></i></div>
           <h4>Adresse</h4>
-          <p>123 Rue Principale<br>75000 Paris, France</p>
+          <p>{{ org.address }}</p>
         </div>
-        <div class="info-card">
+        <div v-if="org.phone" class="info-card">
           <div class="info-icon phone"><i class="bi bi-telephone-fill"></i></div>
           <h4>Téléphone</h4>
-          <p>+33 1 23 45 67 89</p>
+          <p><a :href="phoneHref(org.phone)">{{ org.phone }}</a></p>
         </div>
-        <div class="info-card">
+        <div v-if="org.email" class="info-card">
           <div class="info-icon email"><i class="bi bi-envelope-fill"></i></div>
           <h4>Email</h4>
-          <p>info@acathecpa.com</p>
+          <p class="text-break"><a :href="`mailto:${org.email}`">{{ org.email }}</a></p>
         </div>
-        <div class="info-card">
+        <div v-if="org.openingHours" class="info-card">
           <div class="info-icon hours"><i class="bi bi-clock-fill"></i></div>
           <h4>Horaires</h4>
-          <p>Lun–Ven : 9h – 18h<br>Sam : 9h – 13h</p>
+          <p>{{ org.openingHours }}</p>
         </div>
       </div>
 
@@ -143,43 +156,59 @@ const submitForm = async () => {
 
         <!-- Sidebar -->
         <div class="sidebar">
-          <!-- Social -->
-          <div class="sidebar-card">
+          <!-- Réseaux sociaux : affichés seulement s'ils sont renseignés -->
+          <div v-if="org.socialLinks.length" class="sidebar-card">
             <h3>Suivez-nous</h3>
             <p class="sidebar-desc">Restez connecté avec ACATHECPA sur les réseaux sociaux.</p>
             <div class="social-links">
-              <a href="#" class="social-btn facebook" aria-label="Facebook">
-                <i class="bi bi-facebook"></i>
-              </a>
-              <a href="#" class="social-btn twitter" aria-label="Twitter">
-                <i class="bi bi-twitter-x"></i>
-              </a>
-              <a href="#" class="social-btn instagram" aria-label="Instagram">
-                <i class="bi bi-instagram"></i>
-              </a>
-              <a href="#" class="social-btn youtube" aria-label="YouTube">
-                <i class="bi bi-youtube"></i>
+              <a
+                v-for="link in org.socialLinks"
+                :key="link.url"
+                :href="link.url"
+                target="_blank"
+                rel="noopener"
+                class="social-btn"
+                :class="socialClass(link.label)"
+                :aria-label="link.label"
+                :title="link.label"
+              >
+                <i class="bi" :class="link.icon"></i>
               </a>
             </div>
           </div>
 
-          <!-- FAQ hint -->
+          <!-- Liens utiles (pages existantes de la plateforme) -->
           <div class="sidebar-card highlight">
             <div class="highlight-icon"><i class="bi bi-question-circle-fill"></i></div>
-            <h3>Questions fréquentes</h3>
-            <p class="sidebar-desc">Consultez notre FAQ pour des réponses rapides aux questions courantes sur les inscriptions, cours et certifications.</p>
+            <h3>Besoin d'aide ?</h3>
+            <p class="sidebar-desc">Quelques réponses rapides avant de nous écrire :</p>
+            <ul class="help-links">
+              <li v-if="org.faqUrl">
+                <a :href="org.faqUrl" target="_blank" rel="noopener"><i class="bi bi-patch-question"></i> Questions fréquentes</a>
+              </li>
+              <li><RouterLink to="/browse-courses"><i class="bi bi-mortarboard"></i> Découvrir les formations</RouterLink></li>
+              <li><RouterLink to="/forgot-password"><i class="bi bi-key"></i> Mot de passe oublié</RouterLink></li>
+              <li><RouterLink to="/certificates/verify"><i class="bi bi-patch-check"></i> Vérifier un certificat</RouterLink></li>
+              <li><RouterLink to="/confidentialite"><i class="bi bi-shield-lock"></i> Vos données personnelles</RouterLink></li>
+            </ul>
           </div>
         </div>
       </div>
 
-      <!-- Map -->
-      <div class="map-section">
+      <!-- Carte : seulement si une adresse est renseignée -->
+      <div v-if="mapUrl" class="map-section">
         <div class="map-header">
           <i class="bi bi-pin-map-fill"></i>
           <h3>Notre localisation</h3>
         </div>
         <div class="map-container">
-          <img src="https://placehold.co/1200x350/e7e0d4/5a6474?text=Carte+Google+Maps" alt="Localisation ACATHECPA" />
+          <iframe
+            :src="mapUrl"
+            title="Localisation d'ACATHECPA sur Google Maps"
+            loading="lazy"
+            referrerpolicy="no-referrer-when-downgrade"
+            allowfullscreen
+          ></iframe>
         </div>
       </div>
     </div>
@@ -269,8 +298,9 @@ $shadow-lg:  0 8px 40px rgba(0,0,0,.10);
 
 /* ═══════ INFO CARDS ═══════ */
 .info-cards {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 20px;
   margin-top: -40px;
   position: relative;
@@ -278,6 +308,8 @@ $shadow-lg:  0 8px 40px rgba(0,0,0,.10);
   margin-bottom: 40px;
 }
 .info-card {
+  flex: 1 1 220px;
+  max-width: 300px;
   background: #fff;
   border-radius: $radius-lg;
   border: 1px solid $border;
@@ -298,6 +330,8 @@ $shadow-lg:  0 8px 40px rgba(0,0,0,.10);
     margin: 0;
     line-height: 1.5;
   }
+  a { color: inherit; }
+  a:hover { color: $primary; }
 }
 .info-icon {
   width: 48px;
@@ -528,13 +562,32 @@ textarea {
   place-items: center;
   font-size: 1.1rem;
   color: #fff;
+  background: $secondary;
   text-decoration: none;
   transition: transform .2s, box-shadow .2s;
   &:hover { transform: translateY(-2px); box-shadow: $shadow; }
   &.facebook { background: #1877F2; }
-  &.twitter { background: #14171A; }
+  &.twitter, &.x { background: #14171A; }
+  &.linkedin { background: #0A66C2; }
+  &.whatsapp { background: #25D366; }
   &.instagram { background: linear-gradient(135deg, #f09433, #e6683c, #dc2743, #cc2366, #bc1888); }
   &.youtube { background: #FF0000; }
+}
+.help-links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  li + li { margin-top: 10px; }
+  a {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: .88rem;
+    font-weight: 600;
+    color: $secondary;
+    text-decoration: none;
+    &:hover { color: $primary; }
+  }
 }
 .sidebar-card.highlight {
   background: linear-gradient(135deg, rgba($accent, .08), rgba($accent, .03));
@@ -575,23 +628,22 @@ textarea {
 .map-container {
   height: 320px;
   overflow: hidden;
-  img {
+  iframe {
     width: 100%;
     height: 100%;
-    object-fit: cover;
+    border: 0;
     display: block;
   }
 }
 
 /* ═══════ RESPONSIVE ═══════ */
 @media (max-width: 992px) {
-  .info-cards { grid-template-columns: repeat(2, 1fr); }
   .contact-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
   .page-hero { padding: 90px 18px 42px; }
   .hero-title { font-size: 1.8rem; }
-  .info-cards { grid-template-columns: 1fr 1fr; gap: 14px; margin-top: -30px; }
+  .info-cards { gap: 14px; margin-top: -30px; }
   .form-card { padding: 24px 18px; }
   .form-row { grid-template-columns: 1fr; }
   .map-container { height: 220px; }

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from django.conf import settings
 from rest_framework import serializers
 
+from .certificate_pdf import holder_name, verification_url
 from .models import Certificate, Enrollment
 
 
@@ -82,6 +84,11 @@ class CertificateSerializer(serializers.ModelSerializer):
 class CertificateDisplaySerializer(serializers.ModelSerializer):
     course_title = serializers.CharField(source="course.title", read_only=True)
     course_image_url = serializers.CharField(source="course.image_url", read_only=True, allow_null=True)
+    holder_name = serializers.SerializerMethodField()
+    verification_url = serializers.SerializerMethodField()
+    institution = serializers.SerializerMethodField()
+    signatory_name = serializers.SerializerMethodField()
+    signatory_title = serializers.SerializerMethodField()
 
     class Meta:
         model = Certificate
@@ -93,8 +100,28 @@ class CertificateDisplaySerializer(serializers.ModelSerializer):
             "issue_date",
             "certificate_url",
             "verification_code",
+            "holder_name",
+            "verification_url",
+            "institution",
+            "signatory_name",
+            "signatory_title",
         ]
         read_only_fields = fields
+
+    def get_holder_name(self, obj) -> str:
+        return holder_name(obj.user)
+
+    def get_verification_url(self, obj) -> str:
+        return verification_url(obj.verification_code)
+
+    def get_institution(self, obj) -> str:
+        return settings.PROJECT_NAME
+
+    def get_signatory_name(self, obj) -> str:
+        return settings.CERTIFICATE_SIGNATORY_NAME
+
+    def get_signatory_title(self, obj) -> str:
+        return settings.CERTIFICATE_SIGNATORY_TITLE
 
 
 class CertificateVerificationSerializer(serializers.ModelSerializer):

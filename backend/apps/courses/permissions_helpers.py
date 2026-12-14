@@ -19,7 +19,7 @@ def assert_can_edit_course(user, course) -> None:
         return
     if course.instructor_id == user.id:
         return
-    raise PermissionDenied("Not authorized to modify this course.")
+    raise PermissionDenied("Vous n'êtes pas autorisé à modifier ce cours : seul son formateur ou un administrateur peut le faire.")
 
 
 def assert_can_edit_section(user, section) -> None:
@@ -35,7 +35,7 @@ def assert_can_edit_test(user, test) -> None:
         # Standalone tests: only admins (mirrors FastAPI fallback)
         if user.is_superuser or _is_admin(user):
             return
-        raise PermissionDenied("Not authorized to modify this test.")
+        raise PermissionDenied("Vous n'êtes pas autorisé à modifier ce quiz.")
     assert_can_edit_section(user, test.section)
 
 

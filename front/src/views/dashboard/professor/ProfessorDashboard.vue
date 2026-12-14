@@ -5,6 +5,7 @@ import { storeToRefs } from 'pinia'
 import { useProfessorDashboardStore } from '../../../stores/professorDashboardStore'
 import { Chart as ChartJS, ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, BarElement, Title } from 'chart.js'
 import { Doughnut, Bar } from 'vue-chartjs'
+import { fallbackImage, imageOrPlaceholder } from '../../../services/ui/media'
 
 ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, BarElement, Title)
 
@@ -98,12 +99,12 @@ const activityStyle = (type: string) => ({
 }[type] ?? { label: type, icon: 'bi-dot text-secondary', bg: 'bg-secondary', badge: 'bg-light' });
 
 const getCourseImage = (course: unknown) => {
-  if (course && typeof course === 'object' && 'image_url' in course) {
-    const imageUrl = (course as { image_url?: string | null }).image_url
-    return imageUrl || 'https://placehold.co/400x200?text=Cours'
-  }
-  return 'https://placehold.co/400x200?text=Cours'
+  const imageUrl = course && typeof course === 'object' && 'image_url' in course
+    ? (course as { image_url?: string | null }).image_url
+    : null
+  return imageOrPlaceholder(imageUrl, 'course')
 }
+const onImageError = fallbackImage('course')
 
 </script>
 
@@ -118,12 +119,12 @@ export default {
     <!-- Loading and Error States -->
     <div v-if="isLoading" class="alert alert-info">Chargement des données du tableau de bord...</div>
     <div v-if="error" class="alert alert-danger">
-      Erreur lors du chargement des données: {{ error }}
+      {{ error }}
     </div>
 
     <!-- Stats Cards -->
-    <div v-if="!isLoading && stats" class="row g-4 mb-4">
-      <div class="col-md-3">
+    <div v-if="!isLoading && stats" class="row g-3 mb-4">
+      <div class="col-6 col-lg-4 col-xxl">
         <div class="card h-100 border-0 shadow-sm">
           <div class="card-body">
             <div class="d-flex align-items-center">
@@ -138,7 +139,7 @@ export default {
           </div>
         </div>
       </div>
-      <div class="col-md-3">
+      <div class="col-6 col-lg-4 col-xxl">
         <div class="card h-100 border-0 shadow-sm">
           <div class="card-body">
             <div class="d-flex align-items-center">
@@ -153,7 +154,7 @@ export default {
           </div>
         </div>
       </div>
-      <div class="col-md-3">
+      <div class="col-6 col-lg-4 col-xxl">
         <div class="card h-100 border-0 shadow-sm">
           <div class="card-body">
             <div class="d-flex align-items-center">
@@ -163,13 +164,12 @@ export default {
               <div>
                 <h6 class="mb-0 text-muted">Certificats délivrés</h6>
                 <h3 class="mb-0">{{ stats.certificates_count ?? 'N/A' }}</h3>
-                <small class="text-muted">{{ (stats.revenue ?? 0).toLocaleString('fr-FR') }} XOF encaissés</small>
               </div>
             </div>
           </div>
         </div>
       </div>
-      <div class="col-md-3">
+      <div class="col-6 col-lg-4 col-xxl">
         <div class="card h-100 border-0 shadow-sm">
           <div class="card-body">
             <div class="d-flex align-items-center">
@@ -184,7 +184,22 @@ export default {
           </div>
         </div>
       </div>
-    </div>
+          <div class="col-6 col-lg-4 col-xxl">
+        <div class="card h-100 border-0 shadow-sm">
+          <div class="card-body">
+            <div class="d-flex align-items-center">
+              <div class="rounded-circle bg-danger bg-opacity-10 p-3 me-3">
+                <i class="bi bi-cash-coin text-danger fs-4"></i>
+              </div>
+              <div>
+                <h6 class="mb-0 text-muted">Revenus encaissés</h6>
+                <h3 class="mb-0">{{ (stats.revenue ?? 0).toLocaleString('fr-FR') }} <small class="fs-6 text-muted">XOF</small></h3>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+</div>
 
     <!-- Main Dashboard Content -->
     <div v-if="!isLoading && !error" class="row g-4">
@@ -216,7 +231,7 @@ export default {
             <div v-else class="list-group list-group-flush">
               <div v-for="course in publishedCourses" :key="course.id" class="list-group-item px-0 py-3">
                 <div class="d-flex">
-                  <img :src="getCourseImage(course)" alt="Course Image" class="rounded me-3" style="width: 100px; height: 60px; object-fit: cover;">
+                  <img :src="getCourseImage(course)" :alt="course.title" class="rounded me-3" style="width: 100px; height: 60px; object-fit: cover;" @error="onImageError">
                   <div class="flex-grow-1">
                     <div class="d-flex justify-content-between align-items-start">
                       <h6 class="mb-1">{{ course.title }}</h6>
@@ -230,16 +245,16 @@ export default {
                         <i class="bi bi-people me-1"></i> {{ course.students_count }} étudiants
                       </span>
                       <span class="small text-muted">
-                        <i class="bi bi-calendar me-1"></i> Mis à jour le {{ new Date(course.last_updated).toLocaleDateString() }}
+                        <i class="bi bi-calendar me-1"></i> Mis à jour le {{ new Date(course.last_updated).toLocaleDateString('fr-FR') }}
                       </span>
                     </div>
                     <div class="d-flex">
                       <RouterLink :to="`/course-editor/${course.id}`" class="btn btn-sm btn-outline-primary me-2">
                         Modifier
                       </RouterLink>
-                      <button class="btn btn-sm btn-outline-secondary">
-                        Statistiques
-                      </button>
+                      <RouterLink :to="`/manage-courses/${course.id}/students`" class="btn btn-sm btn-outline-secondary">
+                        Étudiants et progression
+                      </RouterLink>
                     </div>
                   </div>
                 </div>
@@ -273,7 +288,7 @@ export default {
                     </p>
                     <div class="d-flex align-items-center text-muted small">
                       <span class="me-3">{{ activity.course_name }}</span>
-                      <span>{{ new Date(activity.timestamp).toLocaleString() }}</span>
+                      <span>{{ new Date(activity.timestamp).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) }}</span>
                     </div>
                   </div>
                 </div>
@@ -331,12 +346,13 @@ export default {
               <RouterLink to="/course-editor" class="btn btn-primary">
                 <i class="bi bi-plus-circle me-2"></i> Créer un nouveau cours
               </RouterLink>
-              <button class="btn btn-outline-primary">
-                <i class="bi bi-chat-dots me-2"></i> Répondre aux questions
-              </button>
-              <button class="btn btn-outline-primary">
-                <i class="bi bi-graph-up me-2"></i> Voir les statistiques complètes
-              </button>
+              <!-- Only real destinations (no Q&A module, no separate statistics page). -->
+              <RouterLink to="/live-session" class="btn btn-outline-primary">
+                <i class="bi bi-camera-video me-2"></i> Programmer une session en direct
+              </RouterLink>
+              <RouterLink to="/manage-courses" class="btn btn-outline-primary">
+                <i class="bi bi-people me-2"></i> Suivre mes cours et mes étudiants
+              </RouterLink>
             </div>
           </div>
         </div>

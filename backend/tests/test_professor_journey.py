@@ -65,7 +65,7 @@ def prof(roles):
 
 @pytest.fixture
 def student(roles):
-    return _user("eleve@acathecpa.test", roles["student"], name="Awa Koné")
+    return _user("eleve@acathecpa.test", roles["student"], name="Awa Koné", email_verified=True)
 
 
 def _course_with_quiz(prof, **extra):

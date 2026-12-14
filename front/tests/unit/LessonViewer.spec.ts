@@ -10,6 +10,12 @@ vi.mock('../../src/services/api/course', () => ({
   submitStudentTestAttempt: vi.fn(),
   markStudentLessonCompleted: vi.fn(),
   getMyCourseEnrollmentProgress: vi.fn(),
+  getMyCertificateForCourse: vi.fn().mockResolvedValue(null),
+  triggerStudentCertificateCheck: vi.fn(),
+}))
+
+vi.mock('../../src/services/api/quiz', () => ({
+  getTestCorrection: vi.fn().mockRejectedValue(new Error('locked')),
 }))
 
 const mocked = vi.mocked(api)
@@ -139,7 +145,8 @@ describe('LessonViewer', () => {
 
   it('shows the server error when the quiz is refused', async () => {
     mocked.submitStudentTestAttempt.mockRejectedValue({
-      response: { data: { detail: 'Nombre maximum de tentatives atteint.' } },
+      isAxiosError: true,
+      response: { status: 400, data: { detail: 'Nombre maximum de tentatives atteint.' } },
     })
     const { wrapper } = await mountAt('/lesson/1/section/2/quiz')
     await wrapper.get('button.btn-primary').trigger('click')

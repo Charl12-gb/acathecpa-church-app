@@ -50,3 +50,19 @@ class ContentWriteSerializer(serializers.ModelSerializer):
             "status",
             "tags",
         ]
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        # Premium means paid: a premium content needs a real price.
+        if self.instance is None or "price" in attrs or "is_premium" in attrs:
+            is_premium = attrs.get("is_premium", getattr(self.instance, "is_premium", False))
+            price = attrs.get("price", getattr(self.instance, "price", None))
+            if price is not None and price < 0:
+                raise serializers.ValidationError({"price": "Le prix ne peut pas être négatif."})
+            if is_premium and not price:
+                raise serializers.ValidationError({
+                    "price": "Indiquez un prix supérieur à 0 pour un contenu premium, ou décochez « Contenu premium ».",
+                })
+            if not is_premium and "price" in attrs:
+                attrs["price"] = None
+        return attrs
