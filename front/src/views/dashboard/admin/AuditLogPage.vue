@@ -79,6 +79,8 @@ const q = ref('');
 
 const formatDate = (iso: string) => new Date(iso).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
 
+const SETTING_LABELS: Record<string, string> = { signatory_name: 'Nom', signatory_title: 'Fonction' };
+
 const describe = (e: AuditEntry) => {
   const d = e.details || {};
   if (d.old !== undefined) return `${readable(e, d.old)} → ${readable(e, d.new)}`;
@@ -91,6 +93,12 @@ const describe = (e: AuditEntry) => {
   if (d.author) return `Auteur : ${d.author}`;
   if (d.role) return `Rôle : ${ROLE_LABELS[d.role] ?? d.role}`;
   if (Array.isArray(d.fields) && d.fields.length) return `Champs modifiés : ${d.fields.join(', ')}`;
+  if (d.changes && typeof d.changes === 'object') {
+    // Paramètres : { signatory_name: { old, new } } → « Nom : (vide) → Pr Jean Dossou »
+    return Object.entries(d.changes as Record<string, { old?: string; new?: string }>)
+      .map(([key, c]) => `${SETTING_LABELS[key] ?? key} : ${c.old || '(vide)'} → ${c.new || '(vide)'}`)
+      .join(' ; ');
+  }
   return '';
 };
 

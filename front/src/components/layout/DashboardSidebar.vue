@@ -125,6 +125,10 @@ const isActiveGroup = (paths: string[]) => paths.some(p => route.path.startsWith
           <i class="bi bi-journal-check"></i>
           <span v-if="!collapsed">Journal d'audit</span>
         </RouterLink>
+        <RouterLink to="/settings" class="nav-item" :class="{ active: isActive('/settings') }">
+          <i class="bi bi-gear-fill"></i>
+          <span v-if="!collapsed">Paramètres</span>
+        </RouterLink>
       </div>
     </nav>
 

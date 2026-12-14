@@ -54,6 +54,7 @@ import RolesPermissionsPage from '../views/dashboard/admin/RolesPermissionsPage.
 import AuditLogPage from '../views/dashboard/admin/AuditLogPage.vue'
 import ContentsAdminPage from '../views/dashboard/admin/ContentsAdminPage.vue'
 import AdminCoursesPage from '../views/dashboard/admin/AdminCoursesPage.vue'
+import SettingsPage from '../views/dashboard/admin/SettingsPage.vue'
 import { UserRole } from '../types/api/userTypes'
 
 const router = createRouter({
@@ -276,6 +277,12 @@ const router = createRouter({
       path: '/audit-log',
       name: 'audit-log',
       component: AuditLogPage,
+      meta: { requiresAuth: true, minRole: 'admin', layout: 'dashboard' }
+    },
+    {
+      path: '/settings',
+      name: 'settings',
+      component: SettingsPage,
       meta: { requiresAuth: true, minRole: 'admin', layout: 'dashboard' }
     },
 

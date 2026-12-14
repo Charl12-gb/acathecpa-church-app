@@ -18,6 +18,8 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.utils import simpleSplit
 from reportlab.pdfgen import canvas
 
+from .models import CertificateSettings
+
 GOLD = HexColor("#b8860b")
 GOLD_LIGHT = HexColor("#d4a843")
 DARK = HexColor("#1a2332")
@@ -123,8 +125,9 @@ def render_certificate_pdf(certificate) -> bytes:
     pdf.setStrokeColor(LIGHT_GRAY)
     pdf.setLineWidth(0.8)
     pdf.line(left_x, footer_y + 34, left_x + 180, footer_y + 34)
-    signatory_name = settings.CERTIFICATE_SIGNATORY_NAME
-    signatory_title = settings.CERTIFICATE_SIGNATORY_TITLE
+    signatory = CertificateSettings.load()
+    signatory_name = signatory.signatory_name
+    signatory_title = signatory.signatory_title
     if signatory_name:
         pdf.setFillColor(DARK)
         pdf.setFont("Helvetica-Bold", 11)

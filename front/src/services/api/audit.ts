@@ -31,6 +31,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'course.status_changed': 'Statut d’un cours modifié',
   'course.reassigned': 'Cours confié à un autre formateur',
   'course.deleted': 'Cours supprimé',
+  'settings.certificates_updated': 'Signataire des certificats modifié',
 };
 
 /** Administrateurs et super administrateurs (lecture seule). */

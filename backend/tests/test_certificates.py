@@ -13,7 +13,8 @@ from rest_framework.test import APIClient
 from apps.accounts.models import User
 from apps.courses.models import Course, CourseStatus
 from apps.enrollments.certificate_pdf import french_date, render_certificate_pdf
-from apps.enrollments.models import Certificate
+from apps.audit.models import AuditLog
+from apps.enrollments.models import Certificate, CertificateSettings
 from apps.permissions.models import Role
 
 API = "/api/v1"
@@ -68,9 +69,9 @@ def test_admin_can_download_it(certificate, roles):
     assert _client(admin).get(f"{API}/certificates/{certificate.id}/pdf").status_code == 200
 
 
-@override_settings(FRONTEND_URL="https://acathecpa.org", PROJECT_NAME="ACATHECPA",
-                   CERTIFICATE_SIGNATORY_NAME="Pr Jean Dossou", CERTIFICATE_SIGNATORY_TITLE="Directeur académique")
+@override_settings(FRONTEND_URL="https://acathecpa.org", PROJECT_NAME="ACATHECPA")
 def test_certificate_list_gives_display_fields(certificate):
+    CertificateSettings(signatory_name="Pr Jean Dossou", signatory_title="Directeur académique").save()
     resp = _client(certificate.user).get(f"{API}/courses/me/certificates")
     assert resp.status_code == 200
     row = resp.data[0]
@@ -88,6 +89,65 @@ def test_pdf_with_html_in_name_and_title_is_still_a_pdf(certificate):
     certificate.course.title = "<script>alert(1)</script>"
     certificate.course.save()
     assert render_certificate_pdf(certificate).startswith(b"%PDF")
+
+
+# --------------------------------------------------------------------------- #
+# Paramètres > Certificats : signataire modifiable par l'administration
+# --------------------------------------------------------------------------- #
+SETTINGS_URL = f"{API}/settings/certificates"
+
+
+def test_signatory_defaults_without_any_setting(certificate):
+    row = _client(certificate.user).get(f"{API}/courses/me/certificates").data[0]
+    assert row["signatory_name"] == ""
+    assert row["signatory_title"] == "Directeur académique"
+
+
+def test_admin_reads_and_updates_the_signatory(certificate, roles):
+    admin = _user("admin@acathecpa.test", roles["admin"], name="Admin Test")
+    client = _client(admin)
+    assert client.get(SETTINGS_URL).data["signatory_title"] == "Directeur académique"
+
+    resp = client.patch(SETTINGS_URL, {"signatory_name": "  Pr Jean Dossou ", "signatory_title": "Recteur"},
+                        format="json")
+    assert resp.status_code == 200
+    assert resp.data["signatory_name"] == "Pr Jean Dossou"
+    assert resp.data["signatory_title"] == "Recteur"
+    assert resp.data["updated_by_name"] == "Admin Test"
+
+    # Le certificat de l'étudiant affiche aussitôt le nouveau signataire.
+    row = _client(certificate.user).get(f"{API}/courses/me/certificates").data[0]
+    assert (row["signatory_name"], row["signatory_title"]) == ("Pr Jean Dossou", "Recteur")
+    assert render_certificate_pdf(certificate).startswith(b"%PDF")
+
+    entry = AuditLog.objects.get(action="settings.certificates_updated")
+    assert entry.actor == admin
+    assert entry.details["changes"]["signatory_title"] == {"old": "Directeur académique", "new": "Recteur"}
+
+
+def test_signatory_title_is_required(roles):
+    admin = _user("admin@acathecpa.test", roles["admin"])
+    resp = _client(admin).patch(SETTINGS_URL, {"signatory_title": "   "}, format="json")
+    assert resp.status_code == 400
+    assert "signatory_title" in resp.data
+    assert CertificateSettings.load().signatory_title == "Directeur académique"
+
+
+def test_saving_without_change_writes_no_audit_entry(roles):
+    admin = _user("admin@acathecpa.test", roles["admin"])
+    _client(admin).patch(SETTINGS_URL, {"signatory_title": "Directeur académique"}, format="json")
+    assert not AuditLog.objects.filter(action="settings.certificates_updated").exists()
+
+
+def test_only_admins_reach_the_certificate_settings(roles):
+    student = _user("eleve@acathecpa.test", roles["student"])
+    prof = _user("prof2@acathecpa.test", roles["professor"])
+    for user in (student, prof):
+        client = _client(user)
+        assert client.get(SETTINGS_URL).status_code == 403
+        assert client.patch(SETTINGS_URL, {"signatory_name": "Pirate"}, format="json").status_code == 403
+    assert APIClient().get(SETTINGS_URL).status_code == 401
+    assert CertificateSettings.load().signatory_name == ""
 
 
 def test_dates_are_written_in_french():

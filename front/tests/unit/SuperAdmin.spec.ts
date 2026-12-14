@@ -103,12 +103,17 @@ describe('AuditLogPage', () => {
       { id: 1, created_at: '2026-10-18T08:00:00Z', actor_email: 'admin@test', action: 'user.role_changed',
         action_label: 'Changement de rôle', target_type: 'user', target_id: '4', target_label: 'eleve@test',
         details: { old: 'student', new: 'professor' } },
+      { id: 3, created_at: '2026-10-18T07:00:00Z', actor_email: 'admin@test', action: 'settings.certificates_updated',
+        action_label: 'Signataire des certificats modifié', target_type: 'settings', target_id: 'certificates',
+        target_label: 'Signataire des certificats',
+        details: { changes: { signatory_name: { old: '', new: 'Pr Jean Dossou' }, signatory_title: { old: 'Directeur académique', new: 'Recteur' } } } },
     ])
     const wrapper = mount(AuditLogPage)
     await flushPromises()
     const rows = wrapper.findAll('tbody tr').map(r => r.text())
     expect(rows[0]).toContain('1 cours, 3 inscription(s) à ses cours')
     expect(rows[1]).toContain('Étudiant → Professeur')
+    expect(rows[2]).toContain('Nom : (vide) → Pr Jean Dossou ; Fonction : Directeur académique → Recteur')
 
     await wrapper.get('#audit-action').setValue('user.role_changed')
     await flushPromises()

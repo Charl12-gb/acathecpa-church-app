@@ -95,3 +95,39 @@ class Certificate(models.Model):
 
     def __str__(self) -> str:  # pragma: no cover
         return f"Certificate(user={self.user_id}, course={self.course_id})"
+
+
+DEFAULT_SIGNATORY_TITLE = "Directeur académique"
+
+
+class CertificateSettings(models.Model):
+    """Signataire imprimé sous la signature des certificats (une seule ligne en base).
+
+    Modifiable par l'administration (Paramètres > Certificats) ; s'applique à
+    tous les certificats, y compris ceux déjà délivrés, car le PDF est généré
+    à la demande.
+    """
+
+    signatory_name = models.CharField(max_length=120, blank=True, default="")
+    signatory_title = models.CharField(max_length=120, default=DEFAULT_SIGNATORY_TITLE)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+
+    class Meta:
+        db_table = "certificate_settings"
+        verbose_name = "Réglages des certificats"
+        verbose_name_plural = "Réglages des certificats"
+
+    def __str__(self) -> str:  # pragma: no cover
+        return "Réglages des certificats"
+
+    def save(self, *args, **kwargs):
+        self.pk = 1  # une seule ligne
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def load(cls) -> "CertificateSettings":
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj

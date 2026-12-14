@@ -4,7 +4,7 @@ from django.conf import settings
 from rest_framework import serializers
 
 from .certificate_pdf import holder_name, verification_url
-from .models import Certificate, Enrollment
+from .models import Certificate, CertificateSettings, Enrollment
 
 
 # --------------------------------------------------------------------------- #
@@ -117,11 +117,17 @@ class CertificateDisplaySerializer(serializers.ModelSerializer):
     def get_institution(self, obj) -> str:
         return settings.PROJECT_NAME
 
+    def _signatory(self) -> CertificateSettings:
+        # Lu une seule fois par réponse, même pour une liste de certificats.
+        if not hasattr(self, "_signatory_settings"):
+            self._signatory_settings = CertificateSettings.load()
+        return self._signatory_settings
+
     def get_signatory_name(self, obj) -> str:
-        return settings.CERTIFICATE_SIGNATORY_NAME
+        return self._signatory().signatory_name
 
     def get_signatory_title(self, obj) -> str:
-        return settings.CERTIFICATE_SIGNATORY_TITLE
+        return self._signatory().signatory_title
 
 
 class CertificateVerificationSerializer(serializers.ModelSerializer):
@@ -139,3 +145,31 @@ class CertificateVerificationSerializer(serializers.ModelSerializer):
 
     def get_valid(self, obj) -> bool:
         return True
+
+
+class CertificateSettingsSerializer(serializers.ModelSerializer):
+    """Paramètres > Certificats (administration)."""
+
+    # Les espaces en début et en fin sont retirés (comportement par défaut de CharField).
+    signatory_name = serializers.CharField(
+        max_length=120, allow_blank=True, required=False,
+        error_messages={"max_length": "120 caractères au maximum."},
+    )
+    signatory_title = serializers.CharField(
+        max_length=120,
+        error_messages={
+            "blank": "Indiquez la fonction du signataire.",
+            "required": "Indiquez la fonction du signataire.",
+            "max_length": "120 caractères au maximum.",
+        },
+    )
+    updated_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CertificateSettings
+        fields = ["signatory_name", "signatory_title", "updated_at", "updated_by_name"]
+        read_only_fields = ["updated_at", "updated_by_name"]
+
+    def get_updated_by_name(self, obj) -> str | None:
+        user = obj.updated_by
+        return (user.name or user.email) if user else None

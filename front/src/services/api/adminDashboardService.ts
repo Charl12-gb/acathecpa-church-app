@@ -126,6 +126,7 @@ const ACTIVITY_LABELS: Record<string, string> = {
   'course.status_changed': 'a changé le statut du cours',
   'course.reassigned': 'a confié à un autre formateur le cours',
   'course.deleted': 'a supprimé le cours',
+  'settings.certificates_updated': 'a modifié le paramètre',
 };
 
 export const activityLabel = (code: string | null | undefined): string => {
@@ -145,6 +146,7 @@ export const activityIcon = (code: string | null | undefined): string => {
   if (value.startsWith('content.')) return 'bi-file-earmark-text';
   if (value.startsWith('role.') || value.includes('permission')) return 'bi-shield-lock';
   if (value.startsWith('user.')) return 'bi-person-gear';
+  if (value.startsWith('settings.')) return 'bi-gear';
   return 'bi-activity';
 };
 

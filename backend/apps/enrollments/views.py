@@ -29,13 +29,17 @@ from rest_framework.views import APIView
 
 from apps.courses.models import Course
 from apps.courses.serializers import CourseListSerializer
-from apps.permissions.permissions import HasPermission
+from apps.audit.models import AuditAction
+from apps.audit.services import record
+from apps.permissions.permissions import HasPermission, IsAdminRole
 
 from . import services
 from .certificate_pdf import render_certificate_pdf
+from .models import CertificateSettings
 from .serializers import (
     CertificateDisplaySerializer,
     CertificateSerializer,
+    CertificateSettingsSerializer,
     CertificateVerificationSerializer,
     EnrollmentProgressSerializer,
     TestAttemptInputSerializer,
@@ -414,3 +418,34 @@ class CertificateVerifyView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
         return Response(CertificateVerificationSerializer(cert).data)
+
+
+class CertificateSettingsView(APIView):
+    """Paramètres > Certificats : signataire imprimé sur les certificats.
+
+    GET  /api/v1/settings/certificates
+    PATCH /api/v1/settings/certificates  (administrateurs uniquement)
+    """
+
+    permission_classes = [IsAuthenticated, IsAdminRole]
+
+    def get(self, request):
+        return Response(CertificateSettingsSerializer(CertificateSettings.load()).data)
+
+    def patch(self, request):
+        current = CertificateSettings.load()
+        serializer = CertificateSettingsSerializer(current, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        before = {"signatory_name": current.signatory_name, "signatory_title": current.signatory_title}
+        for key, value in serializer.validated_data.items():
+            setattr(current, key, value)
+        current.updated_by = request.user
+        current.save()
+        after = {"signatory_name": current.signatory_name, "signatory_title": current.signatory_title}
+        changes = {key: {"old": before[key], "new": after[key]} for key in after if before[key] != after[key]}
+        if changes:
+            record(request.user, AuditAction.CERTIFICATE_SETTINGS_UPDATED, target_type="settings",
+                   target_id="certificates", target_label="Signataire des certificats", changes=changes)
+        return Response(CertificateSettingsSerializer(current).data)
+
+    put = patch

@@ -21,6 +21,7 @@ class AuditAction(models.TextChoices):
     COURSE_STATUS_CHANGED = "course.status_changed", "Statut d'un cours modifié"
     COURSE_REASSIGNED = "course.reassigned", "Cours confié à un autre formateur"
     COURSE_DELETED = "course.deleted", "Cours supprimé"
+    CERTIFICATE_SETTINGS_UPDATED = "settings.certificates_updated", "Signataire des certificats modifié"
 
 
 class AuditLog(models.Model):

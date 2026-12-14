@@ -10,7 +10,12 @@ from drf_spectacular.views import (
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.enrollments.views import CertificateDetailView, CertificatePdfView, CertificateVerifyView
+from apps.enrollments.views import (
+    CertificateDetailView,
+    CertificatePdfView,
+    CertificateSettingsView,
+    CertificateVerifyView,
+)
 from apps.accounts.views_alumni import AlumniListView
 from apps.accounts.views_contact import ContactView
 from apps.accounts.views_stats import PublicStatsView
@@ -51,6 +56,8 @@ api_v1_patterns = [
         CertificateDetailView.as_view(),
         name="certificate-detail-toplevel",
     ),
+    # Paramètres > Certificats (administration).
+    path("settings/certificates", CertificateSettingsView.as_view(), name="certificate-settings"),
     path("", include("apps.courses.urls")),
     path("contents/", include("apps.content.urls")),
     path("payments/", include("apps.payments.urls")),

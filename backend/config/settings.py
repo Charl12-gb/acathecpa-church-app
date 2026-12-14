@@ -31,10 +31,6 @@ PROJECT_NAME = os.getenv("PROJECT_NAME", "ACATHECPA")
 PROJECT_VERSION = os.getenv("PROJECT_VERSION", "1.0.0")
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
 
-# Signataire affiché sur les certificats (nom et fonction).
-CERTIFICATE_SIGNATORY_NAME = os.getenv("CERTIFICATE_SIGNATORY_NAME", "").strip()
-CERTIFICATE_SIGNATORY_TITLE = os.getenv("CERTIFICATE_SIGNATORY_TITLE", "Directeur académique").strip()
-
 API_V1_PREFIX = "api/v1"
 
 
