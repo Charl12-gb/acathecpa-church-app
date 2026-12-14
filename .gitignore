@@ -110,3 +110,6 @@ temp/
 tmp/
 .history/
 
+
+# Réglages locaux du déploiement (identifiant cPanel)
+scripts/deploy.conf

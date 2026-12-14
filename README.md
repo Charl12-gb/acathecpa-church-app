@@ -105,3 +105,40 @@ docker compose restart backend
 ```
 
 Les fichiers envoyés sur l'ancienne installation sont déjà dans `backend/media/`.
+
+## Mise en production (LWS)
+
+Le site et l'API sont hébergés chez LWS (cPanel). Le déploiement se lance depuis le Mac :
+
+```bash
+./scripts/deploy.sh --essai     # montre ce qui changerait, sans rien modifier en ligne
+./scripts/deploy.sh             # déploie la dernière version de main sur GitHub
+```
+
+Seul ce qui est poussé sur GitHub part : les fichiers modifiés en local et les commits non poussés
+restent sur le Mac. Le script lance les tests du site et de l'API (Docker doit être lancé), construit
+le site, sauvegarde la base, installe l'API, applique les migrations, puis vérifie que le site et
+l'API répondent. Détail des étapes : `./scripts/deploy.sh --help`.
+
+Prérequis :
+
+- `scripts/deploy.conf`, copié depuis [scripts/deploy.conf.example](scripts/deploy.conf.example)
+  et complété avec l'identifiant cPanel. Ce fichier est ignoré par git : le dépôt est public ;
+- la clé SSH `~/.ssh/acathecpa_deploy` autorisée dans cPanel ;
+- l'adresse IP du Mac autorisée sur le port 22 dans le pare-feu du panneau LWS. Si la connexion
+  SSH échoue, c'est en général que l'adresse IP a changé.
+
+Sur le serveur :
+
+| Élément | Emplacement |
+|---|---|
+| Site (Vue) | `~/public_html` |
+| API (Django) | `~/acathecpa-api`, hors du dossier web (appli Python cPanel « acathecpa-api ») |
+| Réglages de l'API | `~/acathecpa-api/.env`, jamais remplacé par le déploiement |
+| Fichiers envoyés | `~/acathecpa-api/media`, servis via le lien `~/public_html/backend/media` |
+| Sauvegardes de la base | `~/archives/db-avant-deploiement-*.sql.gz` (les 10 dernières) |
+| Historique des déploiements | `~/.deploy/historique.log` |
+
+Retour en arrière : `./scripts/deploy.sh --version <commit>` remet le code d'une version
+précédente. La base n'est pas remise en arrière ; en cas de besoin, la sauvegarde prise juste avant
+le déploiement est dans `~/archives`.

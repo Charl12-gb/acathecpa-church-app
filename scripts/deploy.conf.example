@@ -1,0 +1,11 @@
+# Réglages de ./scripts/deploy.sh. Copier ce fichier en scripts/deploy.conf
+# (ignoré par git) et le compléter. Ne jamais y mettre de mot de passe.
+
+# Identifiant du compte cPanel LWS (cPanel → Informations générales → Utilisateur actuel)
+DEPLOY_SSH_USER=
+
+# Serveur SSH : le nom de domaine suffit (l'adresse IP du serveur marche aussi)
+DEPLOY_SSH_HOST=acathecpa.org
+
+# Clé SSH autorisée dans cPanel (cPanel → Accès SSH)
+# DEPLOY_SSH_KEY="$HOME/.ssh/acathecpa_deploy"
