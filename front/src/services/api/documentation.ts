@@ -25,7 +25,8 @@ export const requestDocumentationAccess = async (code: string): Promise<Document
   (await apiClient.post<DocumentationPass>('/documentation/acces', { code })).data;
 
 export const fetchDocumentation = async (token: string): Promise<DocumentationResponse> =>
-  (await apiClient.get<DocumentationResponse>('/documentation/', { headers: { 'X-Documentation-Token': token } })).data;
+  // Le laissez-passer passe en paramètre : l'hébergeur ne transmet pas les en-têtes personnalisés.
+  (await apiClient.get<DocumentationResponse>('/documentation/', { params: { t: token } })).data;
 
 export const documentationCaptureUrl = (name: string, token: string): string =>
   `${API_BASE_URL}/documentation/captures/${encodeURIComponent(name)}?t=${encodeURIComponent(token)}`;

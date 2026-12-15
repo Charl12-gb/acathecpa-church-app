@@ -34,7 +34,7 @@ def _pass(client):
 def test_le_bon_code_ouvre_la_documentation_dans_l_ordre_des_chapitres():
     client = APIClient()
     token = _pass(client)
-    resp = client.get(f"{API}/", HTTP_X_DOCUMENTATION_TOKEN=token)
+    resp = client.get(f"{API}/", {"t": token})
     assert resp.status_code == 200
     assert [c["title"] for c in resp.data["chapters"]] == ["Prise en main", "Le site public"]
     assert resp.data["chapters"][1]["slug"] == "02-site-public"
@@ -52,7 +52,7 @@ def test_le_code_accepte_minuscules_et_espaces():
 def test_sans_laissez_passer_ou_avec_un_faux_rien_n_est_servi():
     client = APIClient()
     assert client.get(f"{API}/").status_code == 403
-    assert client.get(f"{API}/", HTTP_X_DOCUMENTATION_TOKEN="faux").status_code == 403
+    assert client.get(f"{API}/", {"t": "faux"}).status_code == 403
     assert client.get(f"{API}/captures/01-accueil.jpg").status_code == 403
     assert client.get(f"{API}/captures/01-accueil.jpg?t=faux").status_code == 403
 
@@ -81,7 +81,7 @@ def test_changer_le_code_annule_les_laissez_passer():
     with override_settings(DOCUMENTATION_ACCESS_CODE="CODE-TEST"):
         token = _pass(client)
     with override_settings(DOCUMENTATION_ACCESS_CODE="NOUVEAU-CODE"):
-        assert client.get(f"{API}/", HTTP_X_DOCUMENTATION_TOKEN=token).status_code == 403
+        assert client.get(f"{API}/", {"t": token}).status_code == 403
 
 
 @override_settings(DOCUMENTATION_ACCESS_CODE="CODE-TEST")
@@ -102,7 +102,7 @@ def test_une_session_expiree_du_site_ne_gene_pas_la_lecture():
     client = APIClient()
     token = _pass(client)
     client.credentials(HTTP_AUTHORIZATION="Bearer jeton-expire")
-    assert client.get(f"{API}/", HTTP_X_DOCUMENTATION_TOKEN=token).status_code == 200
+    assert client.get(f"{API}/", {"t": token}).status_code == 200
 
 
 @override_settings(DOCUMENTATION_ACCESS_CODE="CODE-TEST")
@@ -111,6 +111,6 @@ def test_sans_dossiers_de_contenu_la_page_repond_vide(tmp_path, monkeypatch):
     monkeypatch.setattr(services, "CONTENT_DIR", tmp_path / "absent-contenu")
     monkeypatch.setattr(services, "CAPTURES_DIR", tmp_path / "absent-captures")
     client = APIClient()
-    resp = client.get(f"{API}/", HTTP_X_DOCUMENTATION_TOKEN=_pass(client))
+    resp = client.get(f"{API}/", {"t": _pass(client)})
     assert resp.status_code == 200
     assert resp.data["chapters"] == [] and resp.data["captures"] == {}

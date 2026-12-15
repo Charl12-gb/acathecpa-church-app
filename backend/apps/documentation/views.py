@@ -1,8 +1,8 @@
 """/api/v1/documentation : code d'accès, chapitres et captures.
 
 Aucune connexion au site n'est demandée : seul compte le code (et le
-laissez-passer qu'il donne, envoyé dans l'en-tête X-Documentation-Token ou,
-pour les images, dans le paramètre ?t=).
+laissez-passer qu'il donne, envoyé dans le paramètre ?t=, texte comme images :
+le serveur frontal de l'hébergeur ne transmet pas les en-têtes personnalisés).
 """
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ class DocumentationView(_Public):
     def get(self, request):
         if not services.is_open():
             return Response(CLOSED, status=status.HTTP_503_SERVICE_UNAVAILABLE)
-        if not services.pass_is_valid(request.headers.get("X-Documentation-Token")):
+        if not services.pass_is_valid(request.query_params.get("t")):
             return Response(LOCKED, status=status.HTTP_403_FORBIDDEN)
         updated = services.last_update()
         return Response(

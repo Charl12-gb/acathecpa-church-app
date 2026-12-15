@@ -5,7 +5,6 @@ import os
 from datetime import timedelta
 from pathlib import Path
 
-from corsheaders.defaults import default_headers
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -201,8 +200,6 @@ CORS_ALLOWED_ORIGINS = env_list(
     "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000",
 )
 CORS_ALLOW_CREDENTIALS = True
-# Laissez-passer de la page /documentation (site et API sur deux adresses différentes).
-CORS_ALLOW_HEADERS = (*default_headers, "x-documentation-token")
 
 # Origines CSRF de confiance (Django requiert le schéma complet : https://...)
 CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS", "")
