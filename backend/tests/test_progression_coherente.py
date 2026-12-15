@@ -63,3 +63,22 @@ def test_progression_moyenne_et_globale_identiques(student_user, course_with_les
     globale = dashboard.get_overall_progress(student_user)
     assert moyenne == globale["completed_percentage"] == 25.0
     assert globale["in_progress_percentage"] == 75.0
+
+
+def test_ouvrir_un_cours_termine_ne_baisse_pas_sa_progression(student_user, course_with_lessons):
+    """La fiche du cours recalcule la progression à l'ouverture : un cours terminé reste à 100 %."""
+    from rest_framework.test import APIClient
+
+    course, section = course_with_lessons["course"], course_with_lessons["section"]
+    enroll_student_in_course(course.id, student_user.id)
+    Enrollment.objects.filter(user=student_user, course=course).update(
+        progress_percentage=100.0, completed_at=timezone.now()
+    )
+    CourseLesson.objects.create(section=section, title="Bonus", type=LessonType.TEXT, order=3)
+
+    client = APIClient()
+    client.force_authenticate(student_user)
+    resp = client.get(f"/api/v1/courses/{course.id}/me/progress")
+    assert resp.status_code == 200
+    assert resp.data["progress_percentage"] == 100.0
+    assert _progress(student_user, course) == 100.0

@@ -63,6 +63,8 @@ services:
       FEEXPAY_SHOP_ID: ${FEEXPAY_SHOP_ID:-}
       FEEXPAY_WEBHOOK_SECRET: ${FEEXPAY_WEBHOOK_SECRET:-}
       FEEXPAY_WEBHOOK_TOKEN: ${FEEXPAY_WEBHOOK_TOKEN:-}
+      # Code de la page /documentation : se met dans le .env à la racine (jamais ici).
+      DOCUMENTATION_ACCESS_CODE: ${DOCUMENTATION_ACCESS_CODE:-}
     volumes:
       - ./backend:/app
     ports:

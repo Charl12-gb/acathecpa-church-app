@@ -113,3 +113,8 @@ tmp/
 
 # Réglages locaux du déploiement (identifiant cPanel)
 scripts/deploy.conf
+
+# Documentation fonctionnelle (/documentation) : texte et captures hors du dépôt
+# public. Ils restent sur le Mac et sur le serveur (envoyés par scripts/deploy.sh).
+backend/apps/documentation/contenu/
+backend/apps/documentation/captures/

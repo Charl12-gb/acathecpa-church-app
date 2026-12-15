@@ -17,7 +17,8 @@ const isDashboard = computed(
     route.meta.layout === 'dashboard' ||
     (route.meta.layout === 'auto' && authStore.isAuthenticated),
 )
-const isAuthPage = computed(() => hideLayoutRoutes.includes(route.path))
+// layout 'none' : la page gère toute sa mise en page (ex. /documentation).
+const isAuthPage = computed(() => hideLayoutRoutes.includes(route.path) || route.meta.layout === 'none')
 </script>
 
 <template>

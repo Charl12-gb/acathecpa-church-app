@@ -106,6 +106,27 @@ docker compose restart backend
 
 Les fichiers envoyés sur l'ancienne installation sont déjà dans `backend/media/`.
 
+## Documentation fonctionnelle (`/documentation`)
+
+Le guide complet de l'application, page par page, avec des captures d'écran, est
+affiché sur la page `/documentation`. Elle demande un code d'accès, vérifié par
+l'API : le texte et les captures ne sont envoyés qu'après le bon code (accès
+valable 12 heures, 10 codes faux au plus par quart d'heure).
+
+- Code : `DOCUMENTATION_ACCESS_CODE` dans le `.env` (à la racine en local avec
+  Docker, `~/acathecpa-api/.env` en ligne). Vide : la page reste fermée. Changer
+  le code coupe les accès déjà donnés. Ne jamais l'écrire dans le dépôt (public).
+- Texte : un fichier Markdown par chapitre dans
+  `backend/apps/documentation/contenu/` (`NN-nom.md`, affichés dans l'ordre des
+  numéros). Encadrés : `> **Astuce** :`, `> **À savoir** :`, `> **Important** :`,
+  `> **Attention** :`.
+- Captures : `backend/apps/documentation/captures/NN-nom.jpg`, insérées avec
+  `![Légende](captures/NN-nom.jpg)`.
+- Ces deux dossiers ne sont **pas dans git** (le dépôt est public) : ils restent sur
+  le Mac qui déploie et sur le serveur. `scripts/deploy.sh` les envoie depuis le
+  Mac ; s'ils sont absents, la documentation en ligne est gardée telle quelle.
+  Pensez à les sauvegarder.
+
 ## Mise en production (LWS)
 
 Le site et l'API sont hébergés chez LWS (cPanel). Le déploiement se lance depuis le Mac :

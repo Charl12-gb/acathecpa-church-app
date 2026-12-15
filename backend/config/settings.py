@@ -5,6 +5,7 @@ import os
 from datetime import timedelta
 from pathlib import Path
 
+from corsheaders.defaults import default_headers
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -78,6 +79,7 @@ INSTALLED_APPS = [
     "apps.professors",
     "apps.team",
     "apps.audit",
+    "apps.documentation",
 ]
 
 MIDDLEWARE = [
@@ -199,6 +201,8 @@ CORS_ALLOWED_ORIGINS = env_list(
     "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000",
 )
 CORS_ALLOW_CREDENTIALS = True
+# Laissez-passer de la page /documentation (site et API sur deux adresses différentes).
+CORS_ALLOW_HEADERS = (*default_headers, "x-documentation-token")
 
 # Origines CSRF de confiance (Django requiert le schéma complet : https://...)
 CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS", "")
@@ -285,6 +289,10 @@ TIME_ZONE = "UTC"
 # Fuseau de l'académie : heures écrites aux personnes (emails des sessions en direct,
 # date des certificats, activité par jour du tableau de bord). Voir config/academy_time.py.
 ACADEMY_TIME_ZONE = env("ACADEMY_TIME_ZONE", "Africa/Porto-Novo")
+
+# Code d'accès de la page /documentation (documentation fonctionnelle).
+# Vide : la page reste fermée. Se règle dans le .env, jamais dans le dépôt.
+DOCUMENTATION_ACCESS_CODE = env("DOCUMENTATION_ACCESS_CODE", "")
 USE_I18N = True
 USE_TZ = True
 

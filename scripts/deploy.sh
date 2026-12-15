@@ -166,6 +166,17 @@ grep -rqF "$API_URL" "$DIST/assets" || die "le site construit ne pointe pas vers
 ok "site construit ($(du -sh "$DIST" | cut -f1 | tr -d ' '))"
 
 # --- 3. API : dossier d'attente, dépendances, vérification -------------------
+# Documentation fonctionnelle (/documentation) : hors du dépôt, qui est public.
+# Elle part depuis ce Mac ; absente ici, celle du serveur est gardée telle quelle.
+DOC_SRC="$ROOT/backend/apps/documentation"
+DOC_SENT=0
+if ls "$DOC_SRC/contenu"/[0-9][0-9]-*.md >/dev/null 2>&1; then
+  mkdir -p "$WT/backend/apps/documentation"
+  cp -R "$DOC_SRC/contenu" "$WT/backend/apps/documentation/"
+  [ -d "$DOC_SRC/captures" ] && cp -R "$DOC_SRC/captures" "$WT/backend/apps/documentation/"
+  DOC_SENT=1
+fi
+
 step "Envoi de l'API dans le dossier d'attente du serveur"
 remote "mkdir -p '$STAGING' && ln -sfn '$API_DIR/.env' '$STAGING/.env'"
 rsync -rlt -z --delete -e "ssh $SSH_OPTS" \
@@ -173,12 +184,17 @@ rsync -rlt -z --delete -e "ssh $SSH_OPTS" \
   --exclude '.pytest_cache/' --exclude 'Dockerfile' --exclude 'docker-entrypoint.sh' --exclude '.DS_Store' \
   "$WT/backend/" "$TARGET:$STAGING/" >/dev/null || die "envoi de l'API impossible : rien n'a changé en ligne"
 ok "API envoyée (hors ligne)"
+if [ "$DOC_SENT" = 1 ]; then
+  ok "documentation jointe depuis ce Mac : $(ls "$DOC_SRC/contenu"/[0-9][0-9]-*.md | wc -l | tr -d ' ') chapitres, $(ls "$DOC_SRC/captures" 2>/dev/null | wc -l | tr -d ' ') captures"
+else
+  warn "documentation absente sur ce Mac (backend/apps/documentation/contenu) : celle du serveur est gardée"
+fi
 
 if [ "$ESSAI" = 1 ]; then MODE="essai"; step "Vérification de l'API sur le serveur (essai)"
 else MODE="deploie"; step "Installation de l'API sur le serveur"; fi
-remote bash -s -- "$MODE" "$COMMIT" "$API_DIR" "$STAGING" "$VENV" "$API_DOCROOT" "$REMOTE_HOME" "${ENV_KEYS:-,}" <<'SERVEUR' || die "déploiement de l'API interrompu (voir ci-dessus)"
+remote bash -s -- "$MODE" "$COMMIT" "$API_DIR" "$STAGING" "$VENV" "$API_DOCROOT" "$REMOTE_HOME" "${ENV_KEYS:-,}" "$DOC_SENT" <<'SERVEUR' || die "déploiement de l'API interrompu (voir ci-dessus)"
 set -euo pipefail
-MODE=$1; COMMIT=$2; API_DIR=$3; STAGING=$4; VENV=$5; API_DOCROOT=$6; HOME_DIR=$7; ENV_KEYS=$8
+MODE=$1; COMMIT=$2; API_DIR=$3; STAGING=$4; VENV=$5; API_DOCROOT=$6; HOME_DIR=$7; ENV_KEYS=$8; DOC_SENT=${9:-0}
 PY="$VENV/bin/python"; PIP="$VENV/bin/pip"
 export PYTHONDONTWRITEBYTECODE=1
 say()  { printf '  %s\n' "$*"; }
@@ -191,6 +207,10 @@ trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
 # Ce que le serveur garde d'un déploiement à l'autre : jamais remplacé ni supprimé.
 KEEP=(--exclude '/.env' --exclude '/media/' --exclude '/tmp/' --exclude '/staticfiles/' --exclude '/public/'
       --exclude '/passenger_wsgi.py' --exclude '/.htaccess' --exclude '/stderr.log' --exclude '/.deploy-version')
+# Documentation non envoyée cette fois : on garde celle qui est en ligne.
+if [ "$DOC_SENT" != 1 ]; then
+  KEEP+=(--exclude '/apps/documentation/contenu/' --exclude '/apps/documentation/captures/')
+fi
 
 # 1. Dépendances
 if [ "$MODE" = essai ]; then
@@ -254,7 +274,10 @@ if [ "$MODE" = essai ]; then
     say "aucune variable à ajouter au .env en ligne"
   fi
   say "fichiers de l'API : $NEWF nouveaux (+), $MODF modifiés (~), $DELF supprimés (-)"
-  printf '%s\n' "$CHANGES" | grep -vE '/$' | sed -E 's/^>f\+[^ ]* +/      + /; s/^>f[^ ]* +/      ~ /; s/^\*deleting +/      - /' | head -80
+  # La documentation compte des centaines de captures : un total suffit.
+  DOCF="$(printf '%s\n' "$CHANGES" | grep -E 'apps/documentation/(contenu|captures)/.+[^/]$' | grep -c . || true)"
+  [ "$DOCF" -gt 0 ] && say "dont documentation (texte et captures) : $DOCF fichiers"
+  printf '%s\n' "$CHANGES" | grep -vE '/$' | grep -vE 'apps/documentation/(contenu|captures)/' | sed -E 's/^>f\+[^ ]* +/      + /; s/^>f[^ ]* +/      ~ /; s/^\*deleting +/      - /' | head -80
   exit 0
 fi
 

@@ -84,6 +84,13 @@ const router = createRouter({
     { path: '/alumni', name: 'alumni', component: AlumniPage },
     // Public: anyone can check a certificate code (link printed on certificates)
     { path: '/certificates/verify/:code?', name: 'certificate-verify', component: CertificateVerifyPage },
+    // Documentation fonctionnelle, protégée par un code d'accès (vérifié par l'API).
+    {
+      path: '/documentation/:chapitre?',
+      name: 'documentation',
+      component: () => import('../views/public/DocumentationPage.vue'),
+      meta: { layout: 'none' },
+    },
     { path: '/conditions-utilisation', name: 'terms', component: TermsPage },
     { path: '/confidentialite', name: 'privacy', component: PrivacyPage },
     // Link from the sign-up email (works signed in or not)
@@ -304,6 +311,19 @@ router.beforeEach((to, _from, next) => {
   } else {
     next()
   }
+})
+
+// Une page chargée à la demande (ex. /documentation) peut échouer après une mise en
+// ligne : l'onglet ouvert réclame l'ancienne version du fichier. Au lieu d'une page
+// blanche, on recharge une fois la page demandée.
+const CHUNK_ERROR = /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Outdated Optimize Dep/i
+router.onError((error, to) => {
+  if (!CHUNK_ERROR.test(String((error as Error)?.message ?? error))) return
+  const key = `reload:${to.fullPath}`
+  const last = Number(sessionStorage.getItem(key) || 0)
+  if (Date.now() - last < 10_000) return // déjà rechargée à l'instant : pas de boucle
+  sessionStorage.setItem(key, String(Date.now()))
+  window.location.assign(to.fullPath)
 })
 
 export default router

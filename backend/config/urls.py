@@ -58,6 +58,7 @@ api_v1_patterns = [
     ),
     # Paramètres > Certificats (administration).
     path("settings/certificates", CertificateSettingsView.as_view(), name="certificate-settings"),
+    path("documentation/", include("apps.documentation.urls")),
     path("", include("apps.courses.urls")),
     path("contents/", include("apps.content.urls")),
     path("payments/", include("apps.payments.urls")),

@@ -137,7 +137,10 @@ def _calculate_progress_percentage(
     """Share of the course's lessons done and quizzes passed.
 
     Seul calcul de la progression : toutes les pages lisent la valeur enregistrée ici.
+    Une formation terminée (certificat obtenu) reste à 100 %, même si le cours change.
     """
+    if enrollment.completed_at:
+        return 100.0
     lesson_ids, test_ids = items or _course_items(enrollment.course_id)
     total = len(lesson_ids) + len(test_ids)
     if total == 0:
