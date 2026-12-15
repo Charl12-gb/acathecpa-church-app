@@ -18,6 +18,8 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.utils import simpleSplit
 from reportlab.pdfgen import canvas
 
+from config.academy_time import academy_localtime
+
 from .models import CertificateSettings
 
 GOLD = HexColor("#b8860b")
@@ -35,7 +37,7 @@ MONTHS = [
 
 def french_date(value) -> str:
     if timezone.is_aware(value):
-        value = timezone.localtime(value)
+        value = academy_localtime(value)
     day = "1er" if value.day == 1 else str(value.day)
     return f"{day} {MONTHS[value.month - 1]} {value.year}"
 

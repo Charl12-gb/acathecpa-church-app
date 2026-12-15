@@ -1,9 +1,20 @@
 import axios, { AxiosInstance, InternalAxiosRequestConfig, AxiosError } from 'axios';
 import router from '../../router';
+import { useAuthStore } from '../../stores/auth';
+import { notifyInfo } from '../ui/feedback';
 import { API_BASE_URL } from './Env';
 
 let isRefreshing = false;
 let failedQueue: any[] = [];
+
+// Session expirée : une page publique reste affichée (visiteur), une page privée
+// renvoie à la connexion avec un message (25d).
+const SESSION_EXPIRED_MESSAGE = 'Votre session a expiré. Reconnectez-vous pour retrouver votre espace.';
+
+const withoutSession = (request: any) => {
+  if (request.headers) delete request.headers.Authorization;
+  return request;
+};
 
 const processQueue = (error: any, token: string | null = null) => {
   failedQueue.forEach(prom => {
@@ -73,8 +84,9 @@ apiClient.interceptors.response.use(
       if (isRefreshing) {
         return new Promise((resolve, reject) => {
           failedQueue.push({
-            resolve: (token: string) => {
-              originalRequest.headers.Authorization = 'Bearer ' + token;
+            resolve: (token: string | null) => {
+              if (token) originalRequest.headers.Authorization = 'Bearer ' + token;
+              else withoutSession(originalRequest);
               resolve(apiClient(originalRequest));
             },
             reject: (err: any) => reject(err),
@@ -91,11 +103,19 @@ apiClient.interceptors.response.use(
         originalRequest.headers.Authorization = 'Bearer ' + newToken;
         return apiClient(originalRequest);
       } catch (err) {
+        useAuthStore().clearSession();
+        const current = router.currentRoute.value;
+        const privatePage = current.matched.some(record => record.meta.requiresAuth);
+
+        if (!privatePage) {
+          // Page publique (catalogue, fiche d'un cours…) : on la garde, en visiteur.
+          processQueue(null, null);
+          notifyInfo(SESSION_EXPIRED_MESSAGE);
+          return apiClient(withoutSession(originalRequest));
+        }
+
         processQueue(err, null);
-        localStorage.removeItem('token');
-        localStorage.removeItem('refreshToken');
-        localStorage.removeItem('user');
-        router.push({ name: 'login', query: { sessionExpired: 'true' } });
+        router.push({ name: 'login', query: { sessionExpired: '1', redirect: current.fullPath } });
         return Promise.reject(err);
       } finally {
         isRefreshing = false;

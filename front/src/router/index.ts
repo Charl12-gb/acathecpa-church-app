@@ -297,7 +297,8 @@ router.beforeEach((to, _from, next) => {
   const minRole = to.meta.minRole as UserRole | undefined
 
   if (requiresAuth && !authStore.isAuthenticated) {
-    next('/login')
+    // Après connexion, retour à la page demandée.
+    next({ name: 'login', query: { redirect: to.fullPath } })
   } else if (minRole && !authStore.hasMinRole(minRole)) {
     next('/dashboard')
   } else {

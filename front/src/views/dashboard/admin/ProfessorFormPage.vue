@@ -159,9 +159,8 @@ const validate = (): boolean => {
   const data = professorData.value;
   if (!data.name?.trim()) localErrors.value.name = 'Le nom du professeur est requis.';
   if (!data.email?.trim()) localErrors.value.email = 'L’adresse email est requise.';
-  if (!isEditMode.value && !data.password) {
-    localErrors.value.password = 'Le mot de passe est requis pour un nouveau professeur.';
-  } else if (!isEditMode.value && (data.password?.length ?? 0) < 8) {
+  // Mot de passe facultatif : vide, le professeur le choisit via l'email d'invitation.
+  if (!isEditMode.value && data.password && data.password.length < 8) {
     localErrors.value.password = 'Le mot de passe doit contenir au moins 8 caractères.';
   }
   if (!data.professor_profile?.specialization) {
@@ -235,7 +234,7 @@ const saveProfessor = async () => {
       const createPayload: any = {
         name: professorData.value.name?.trim(),
         email: professorData.value.email,
-        password: professorData.value.password,
+        password: professorData.value.password || undefined,
         phone: professorData.value.phone,
         country: professorData.value.country,
         birthdate: professorData.value.birthdate,
@@ -359,12 +358,12 @@ const hasSocialLinks = computed(() => {
                 </div>
                 <!-- Password Field - Only for new user creation -->
                 <div class="col-md-6" v-if="!isEditMode">
-                  <label class="form-label" for="prof-password">Mot de passe provisoire <span class="text-danger">*</span></label>
+                  <label class="form-label" for="prof-password">Mot de passe provisoire <span class="text-muted fw-normal">(facultatif)</span></label>
                   <input id="prof-password" type="password" class="form-control" v-model="professorData.password"
                          placeholder="Au moins 8 caractères" autocomplete="new-password"
                          :class="{'is-invalid': getError('password')}" @input="clearError('password')">
                   <div v-if="getError('password')" class="invalid-feedback">{{ getError('password') }}</div>
-                  <div class="form-text">Le professeur reçoit un email pour choisir son propre mot de passe.</div>
+                  <div class="form-text">Laissez vide pour envoyer une invitation par email : le professeur choisira lui-même son mot de passe. Sinon, au moins 8 caractères.</div>
                 </div>
                 <div class="col-md-6">
                   <label class="form-label" for="prof-phone">Téléphone</label>

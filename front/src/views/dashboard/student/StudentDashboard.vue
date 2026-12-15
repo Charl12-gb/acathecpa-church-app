@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { percent } from '../../../services/ui/percent';
 import { onMounted, computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { storeToRefs } from 'pinia'
@@ -134,7 +135,7 @@ export default {
     <!-- Loading and Error States -->
     <div v-if="isLoading" class="alert alert-info">Chargement de votre tableau de bord...</div>
     <div v-if="error" class="alert alert-danger">
-      Erreur: {{ error }}
+      {{ error }}
     </div>
 
     <!-- Stats Cards -->
@@ -181,7 +182,7 @@ export default {
             <div class="stat-icon bg-info bg-opacity-10"><i class="bi bi-graph-up-arrow text-info"></i></div>
             <div class="stat-text">
               <div class="stat-label">Progression moyenne</div>
-              <div class="stat-value">{{ stats.average_progress?.toFixed(0) ?? '0' }} %</div>
+              <div class="stat-value">{{ percent(stats.average_progress) }}</div>
             </div>
           </div>
         </div>
@@ -227,7 +228,7 @@ export default {
                           aria-valuemax="100"
                         ></div>
                       </div>
-                      <span class="ms-2 small text-muted">{{ course.progress }}%</span>
+                      <span class="ms-2 small text-muted">{{ percent(course.progress) }}</span>
                     </div>
                     <div class="d-flex justify-content-between align-items-center gap-2">
                       <small class="text-muted">Dernière activité : {{ formatDate(course.last_activity_timestamp) }}</small>
@@ -296,7 +297,7 @@ export default {
                 :options="progressChartOptions"
               />
               <div class="position-absolute top-50 start-50 translate-middle text-center">
-                <h3 class="mb-0">{{ overallProgress.completed_percentage?.toFixed(0) ?? '0' }}%</h3>
+                <h3 class="mb-0">{{ percent(overallProgress.completed_percentage) }}</h3>
                 <span class="text-muted small">Complété</span>
               </div>
             </div>

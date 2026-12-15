@@ -100,7 +100,11 @@ def create_professor_user_and_profile(payload: dict) -> Union[User, str]:
         return "PhoneAlreadyExists"
 
     user = User(role=professor_role, **user_data)
-    user.set_password(payload["password"])
+    if payload.get("password"):
+        user.set_password(payload["password"])
+    else:
+        # Invitation: the welcome email links to the page where the password is chosen.
+        user.set_unusable_password()
     user.save()
 
     ProfessorProfile.objects.create(user=user, **profile_data)

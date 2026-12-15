@@ -29,7 +29,7 @@
                     <div class="progress-bar" role="progressbar" :style="{ width: progressPercent + '%' }"
                       :aria-valuenow="progressPercent" aria-valuemin="0" aria-valuemax="100"></div>
                   </div>
-                  <small class="text-muted">{{ progressPercent }}% complété</small>
+                  <small class="text-muted">{{ percent(progressPercent) }} complété</small>
                 </div>
 
                 <div class="btn-group">
@@ -159,7 +159,7 @@
                       </div>
                       <p v-else class="text-muted small">Question ouverte : elle n'est pas notée automatiquement.</p>
                     </div>
-                    <p v-if="unansweredCount > 0" class="text-muted small">{{ unansweredCount }} question(s) sans réponse.</p>
+                    <p v-if="unansweredCount > 0" class="text-muted small">{{ plural(unansweredCount, 'question') }} sans réponse.</p>
                     <button type="submit" class="btn btn-success" :disabled="isSubmittingQuiz">
                       <span v-if="isSubmittingQuiz" class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
                       Soumettre mes réponses
@@ -240,6 +240,7 @@
 </template>
 
 <script setup lang="ts">
+import { percent } from '../../../services/ui/percent';
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
@@ -254,6 +255,7 @@ import {
 import { getTestCorrection, type TestCorrection } from '../../../services/api/quiz';
 import { getApiErrorMessage } from '../../../services/api/errors';
 import { notifySuccess } from '../../../services/ui/feedback';
+import { plural } from '../../../services/ui/plural';
 import LessonVideo from '../../../components/course/LessonVideo.vue';
 import type {
     Course, CourseSection, CourseLesson,

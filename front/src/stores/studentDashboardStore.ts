@@ -33,6 +33,9 @@ export interface StudentDashboardState {
   error: string | null;
 }
 
+// Message montré à l'utilisateur : jamais le message technique (« Request failed with status code 403 »).
+const LOAD_ERROR = 'Impossible de charger votre tableau de bord pour le moment. Réessayez dans quelques instants.';
+
 export const useStudentDashboardStore = defineStore('studentDashboard', {
   state: (): StudentDashboardState => ({
     stats: null,
@@ -51,7 +54,7 @@ export const useStudentDashboardStore = defineStore('studentDashboard', {
       try {
         this.stats = await fetchStudentDashboardStats();
       } catch (err) {
-        this.error = err instanceof Error ? err.message : 'Failed to load dashboard stats.';
+        this.error = LOAD_ERROR;
         console.error('Error loading student dashboard stats:', err);
       } finally {
         this.isLoading = false;
@@ -64,7 +67,7 @@ export const useStudentDashboardStore = defineStore('studentDashboard', {
       try {
         this.enrolledCourses = await fetchStudentEnrolledCourses();
       } catch (err) {
-        this.error = err instanceof Error ? err.message : 'Failed to load enrolled courses.';
+        this.error = LOAD_ERROR;
         console.error('Error loading student enrolled courses:', err);
       } finally {
         this.isLoading = false;
@@ -77,7 +80,7 @@ export const useStudentDashboardStore = defineStore('studentDashboard', {
       try {
         this.overallProgress = await fetchStudentOverallProgress();
       } catch (err) {
-        this.error = err instanceof Error ? err.message : 'Failed to load overall progress.';
+        this.error = LOAD_ERROR;
         console.error('Error loading student overall progress:', err);
       } finally {
         this.isLoading = false;
@@ -90,7 +93,7 @@ export const useStudentDashboardStore = defineStore('studentDashboard', {
       try {
         this.weeklyActivity = await fetchStudentWeeklyActivity();
       } catch (err) {
-        this.error = err instanceof Error ? err.message : 'Failed to load weekly activity.';
+        this.error = LOAD_ERROR;
         console.error('Error loading student weekly activity:', err);
       } finally {
         this.isLoading = false;
@@ -103,7 +106,7 @@ export const useStudentDashboardStore = defineStore('studentDashboard', {
       try {
         this.recommendedCourses = await fetchStudentRecommendedCourses();
       } catch (err) {
-        this.error = err instanceof Error ? err.message : 'Failed to load recommended courses.';
+        this.error = LOAD_ERROR;
         console.error('Error loading student recommended courses:', err);
       } finally {
         this.isLoading = false;
@@ -116,7 +119,7 @@ export const useStudentDashboardStore = defineStore('studentDashboard', {
       try {
         this.recentCertificates = await fetchStudentRecentCertificates();
       } catch (err) {
-        this.error = err instanceof Error ? err.message : 'Failed to load recent certificates.';
+        this.error = LOAD_ERROR;
         console.error('Error loading student recent certificates:', err);
       } finally {
         this.isLoading = false;

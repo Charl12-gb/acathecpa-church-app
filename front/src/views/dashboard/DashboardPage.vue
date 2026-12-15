@@ -21,6 +21,9 @@ const currentUser = computed(() => authStore.user)
 const showAdmin = computed(() => authStore.hasMinRole(UserRole.ADMIN))
 const showProfessor = computed(() => authStore.hasMinRole(UserRole.PROFESSOR))
 const showStudent = computed(() => authStore.hasMinRole(UserRole.STUDENT))
+// Les statistiques étudiant sont refusées aux professeurs par l'API : pas d'onglet
+// « Étudiant » pour eux. Les administrateurs y ont accès.
+const showStudentTab = computed(() => showAdmin.value)
 
 // Onglet actif par défaut = le rôle le plus élevé de l'utilisateur
 const activeTab = computed(() => {
@@ -41,8 +44,8 @@ const activeTab = computed(() => {
       </div>
     </div>
 
-    <!-- Onglets de navigation si l'utilisateur a accès à plusieurs espaces -->
-    <ul v-if="showProfessor" class="nav nav-tabs mb-4">
+    <!-- Onglets seulement s'il y a plusieurs espaces (administrateur) ; un professeur voit directement le sien -->
+    <ul v-if="showAdmin" class="nav nav-tabs mb-4">
       <li v-if="showAdmin" class="nav-item">
         <a class="nav-link" :class="{ active: activeTab === 'admin' }" data-bs-toggle="tab" href="#tab-admin" role="tab">
           <i class="bi bi-shield-lock me-1"></i> Administration
@@ -53,7 +56,7 @@ const activeTab = computed(() => {
           <i class="bi bi-person-workspace me-1"></i> Professeur
         </a>
       </li>
-      <li class="nav-item">
+      <li v-if="showStudentTab" class="nav-item">
         <a class="nav-link" :class="{ active: activeTab === 'student' }" data-bs-toggle="tab" href="#tab-student" role="tab">
           <i class="bi bi-mortarboard me-1"></i> Étudiant
         </a>
@@ -68,7 +71,7 @@ const activeTab = computed(() => {
       <div id="tab-professor" class="tab-pane fade" :class="{ 'show active': activeTab === 'professor' }" role="tabpanel">
         <ProfessorDashboard />
       </div>
-      <div id="tab-student" class="tab-pane fade" :class="{ 'show active': activeTab === 'student' }" role="tabpanel">
+      <div v-if="showStudentTab" id="tab-student" class="tab-pane fade" :class="{ 'show active': activeTab === 'student' }" role="tabpanel">
         <StudentDashboard />
       </div>
     </div>

@@ -9,6 +9,7 @@ import SearchableSelect from '../../../components/ui/SearchableSelect.vue';
 import type { ProfessorStat } from '../../../types/api/admin_dashboard';
 import { getApiErrorMessage } from '../../../services/api/errors';
 import { confirmAction, notifyError, notifySuccess } from '../../../services/ui/feedback';
+import { plural, pluralWord } from '../../../services/ui/plural';
 
 const professorStore = useProfessorStore();
 
@@ -217,7 +218,7 @@ const profRows = computed(() => filteredProfessors.value.map((professor) => {
       <div class="card border-0 shadow-sm">
         <div class="card-header bg-white py-3 px-4 d-flex flex-wrap gap-2 justify-content-between align-items-center border-bottom">
           <h5 class="mb-0">Liste des professeurs</h5>
-          <span class="result-pill">{{ filteredProfessors.length }} résultat(s)</span>
+          <span class="result-pill">{{ plural(filteredProfessors.length, 'résultat') }}</span>
         </div>
 
         <div class="table-responsive prof-table-wrap">
@@ -265,11 +266,11 @@ const profRows = computed(() => filteredProfessors.value.map((professor) => {
                   </span>
                   <div class="small text-muted mt-2">
                     <i class="bi bi-journal-check me-1"></i>
-                    {{ professor.published_courses_count }} cours publiés / {{ professor.courses_count }} au total
+                    {{ professor.published_courses_count }} {{ pluralWord(professor.published_courses_count, 'cours publié', 'cours publiés') }} / {{ professor.courses_count }} au total
                   </div>
                   <div class="small text-muted">
                     <i class="bi bi-people me-1"></i>
-                    {{ professor.active_students_count }} étudiants actifs / {{ professor.students_count }} inscrits
+                    {{ plural(professor.active_students_count, 'étudiant actif', 'étudiants actifs') }} / {{ plural(professor.students_count, 'inscrit') }}
                   </div>
                   <div v-if="professor.latest_course_published_at" class="small text-muted">
                     <i class="bi bi-calendar-event me-1"></i>

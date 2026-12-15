@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, nextTick, defineAsyncComponent } from 'vue';
+import { ref, onMounted, computed, nextTick, defineAsyncComponent, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import CourseTestEditor from '../../../components/CourseTestEditor.vue';
 import SearchableSelect from '../../../components/ui/SearchableSelect.vue';
@@ -100,14 +100,9 @@ const validateStep = (step: number): boolean => {
   stepErrors.value = null;
   errors.value = {};
   if (step === 1) {
-    if (!courseForm.value.title?.trim()) { errors.value.title = 'Le titre est requis.'; }
-    else if (/[<>]/.test(courseForm.value.title)) { errors.value.title = 'Le titre ne peut pas contenir les caractères < ou >.'; }
-    if (!courseForm.value.category) { errors.value.category = 'La catégorie est requise.'; }
-    const price = courseForm.value.price;
-    if (price != null && price < 0) {
-      errors.value.price = 'Le prix ne peut pas être négatif.';
-    } else if (!courseForm.value.is_free && (!price || price <= 0)) {
-      errors.value.price = 'Le prix doit être supérieur à 0 pour un cours payant (ou cochez « Cours gratuit »).';
+    for (const [key, check] of Object.entries(step1Checks)) {
+      const message = check();
+      if (message) errors.value[key] = message;
     }
   }
   if (step === 3) {
@@ -214,6 +209,38 @@ const clearError = (key: string) => {
     errors.value = rest;
   }
 };
+
+// Règles de l'étape 1, champ par champ (message d'erreur, ou null si le champ est bon).
+const step1Checks: Record<string, () => string | null> = {
+  title: () => {
+    const title = courseForm.value.title;
+    if (!title?.trim()) return 'Le titre est requis.';
+    if (/[<>]/.test(title)) return 'Le titre ne peut pas contenir les caractères < ou >.';
+    return null;
+  },
+  category: () => (courseForm.value.category ? null : 'La catégorie est requise.'),
+  price: () => {
+    const price = courseForm.value.price;
+    if (price != null && price < 0) return 'Le prix ne peut pas être négatif.';
+    if (!courseForm.value.is_free && (!price || price <= 0)) {
+      return 'Le prix doit être supérieur à 0 pour un cours payant (ou cochez « Cours gratuit »).';
+    }
+    return null;
+  },
+};
+
+// Une erreur déjà affichée est revérifiée à chaque saisie : elle disparaît dès que
+// le champ est corrigé, sans attendre le clic sur « Suivant ».
+const recheck = (key: string) => {
+  if (!errors.value[key]) return;
+  const message = step1Checks[key]();
+  if (message) errors.value = { ...errors.value, [key]: message };
+  else clearError(key);
+  if (Object.keys(errors.value).length === 0) stepErrors.value = null;
+};
+watch(() => courseForm.value.title, () => recheck('title'));
+watch(() => courseForm.value.category, () => recheck('category'));
+watch(() => [courseForm.value.price, courseForm.value.is_free], () => recheck('price'));
 
 // Computed property for total lessons count
 const totalLessons = computed(() => {
@@ -1357,19 +1384,33 @@ $yellow-soft: #fefce8;
 .req { color: $red; }
 
 /* ── Checkbox ── */
-.checkbox-field { display: flex; align-items: flex-end; }
+// La case se place à hauteur du champ voisin (« Prix ») : sous l'emplacement
+// de son libellé, centrée sur la hauteur du champ.
+.checkbox-field { display: flex; align-items: flex-start; padding-top: 26px; }
+// « .field .cb-label » : plus précis que « .field label » (display: block), qui
+// envoyait la case au-dessus de son libellé (18j).
+.field .cb-label,
 .cb-label {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-height: 42px;
+  margin-bottom: 0;
   font-size: .88rem;
   font-weight: 500;
   color: $dark;
   cursor: pointer;
-  input { display: none; }
+  // Masquée mais toujours atteignable au clavier (Tab puis Espace).
+  input {
+    position: absolute;
+    width: 1px; height: 1px;
+    opacity: 0;
+    pointer-events: none;
+  }
   &.small { font-size: .82rem; }
 }
 .cb-box {
+  flex-shrink: 0;
   width: 20px; height: 20px;
   border: 2px solid $border;
   border-radius: 5px;
@@ -1382,6 +1423,10 @@ $yellow-soft: #fefce8;
   background: $primary;
   border-color: $primary;
   color: #fff;
+}
+.cb-label input:focus-visible + .cb-box {
+  border-color: $primary;
+  box-shadow: 0 0 0 3px rgba($primary, .2);
 }
 
 /* ── List fields (objectives / prerequisites) ── */
@@ -1987,6 +2032,7 @@ $yellow-soft: #fefce8;
   }
   .toolbar-stats { order: 2; width: 100%; }
   .field-row { flex-direction: column; gap: 0; }
+  .checkbox-field { padding-top: 0; }
   .field-row.triple { flex-direction: column; gap: 0; }
   .type-selector { flex-direction: column; }
   .editor-page { padding: 0 12px 32px; }

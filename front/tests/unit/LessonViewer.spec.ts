@@ -103,7 +103,7 @@ describe('LessonViewer', () => {
 
     expect(mocked.markStudentLessonCompleted).toHaveBeenCalledWith(1, 101)
     expect(router.currentRoute.value.fullPath).toBe('/lesson/1/102')
-    expect(wrapper.text()).toContain('33% complété')
+    expect(wrapper.text()).toContain('33\u00a0% complété')
     expect(wrapper.find('.list-group-item-action .bi-check-circle-fill').exists()).toBe(true)
   })
 
@@ -119,7 +119,7 @@ describe('LessonViewer', () => {
 
     await wrapper.get('button.btn-primary').trigger('click') // Commencer le quiz
     await wrapper.get('#option-71-0').setValue(true)
-    expect(wrapper.text()).toContain('1 question(s) sans réponse.')
+    expect(wrapper.text()).toContain('1 question sans réponse.')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 

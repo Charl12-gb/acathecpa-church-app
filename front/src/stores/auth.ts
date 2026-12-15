@@ -138,15 +138,20 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  const logout = () => {
+  /** Oublie la session (mémoire et navigateur) sans changer de page. */
+  const clearSession = () => {
     user.value = null
     token.value = null
-    
+
     localStorage.removeItem('token')
+    localStorage.removeItem('refreshToken')
     localStorage.removeItem('user')
-    
-    // The API client interceptor handles setting/unsetting the Authorization header
-    // or rather, requests made without a token won't have the header.
+  }
+
+  const logout = () => {
+    // Le jeton de renouvellement part aussi : sinon une page publique visitée après
+    // la déconnexion tentait encore de rouvrir l'ancienne session (25d).
+    clearSession()
     router.push('/login')
   }
 
@@ -230,6 +235,7 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     register,
     logout,
+    clearSession,
     checkAuth,
     updateProfile, // Added
     requestPasswordReset, // Added

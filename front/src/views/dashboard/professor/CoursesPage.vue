@@ -15,6 +15,7 @@ import type { Course, CourseStatus } from '../../../types/api' // Added CourseSt
 import { confirmAction, notifySuccess } from '../../../services/ui/feedback'
 import { getApiErrorMessage } from '../../../services/api/errors'
 import { fallbackImage, imageOrPlaceholder } from '../../../services/ui/media'
+import { plural, pluralWord } from '../../../services/ui/plural'
 
 // ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, Title)
 
@@ -178,7 +179,7 @@ const deleteCourse = async (courseId: number) => {
         <div class="toolbar-title">
           <h1>Mes Cours</h1>
           <span class="result-count">
-            <strong>{{ filteredCourses.length }}</strong> cours{{ filteredCourses.length > 1 ? 's' : '' }}
+            <strong>{{ filteredCourses.length }}</strong> cours
           </span>
         </div>
         <RouterLink to="/course-editor" class="btn-create">
@@ -194,7 +195,7 @@ const deleteCourse = async (courseId: number) => {
         </div>
         <div class="stat-chip">
           <i class="bi bi-people" style="color: #18794e;"></i>
-          <span><strong>{{ totalStudents }}</strong> étudiants</span>
+          <span><strong>{{ totalStudents }}</strong> {{ pluralWord(totalStudents, 'étudiant') }}</span>
         </div>
         <div class="stat-chip">
           <i class="bi bi-cash-coin" style="color: #6b7280;"></i>
@@ -283,12 +284,12 @@ const deleteCourse = async (courseId: number) => {
             <span v-if="course.category" class="info-tag">
               <i class="bi bi-tag"></i> {{ course.category }}
             </span>
-            <span class="info-tag"><i class="bi bi-people"></i> {{ course.students_count || 0 }} étudiant(s)</span>
+            <span class="info-tag"><i class="bi bi-people"></i> {{ plural(course.students_count, 'étudiant') }}</span>
             <span v-if="!course.is_free" class="info-tag"><i class="bi bi-cash-coin"></i> {{ (course.revenue || 0).toLocaleString('fr-FR') }} XOF</span>
           </div>
 
           <div class="card-status-row">
-            <label class="status-label">Statut :</label>
+            <label class="status-label">Statut&nbsp;:</label>
             <SearchableSelect
               class="status-select"
               :model-value="course.status"
@@ -674,6 +675,8 @@ $radius:      14px;
   font-weight: 600;
   color: $dark;
   margin: 0;
+  white-space: nowrap; // « Statut : » ne passe jamais sur deux lignes
+  flex-shrink: 0;
 }
 
 .status-select {

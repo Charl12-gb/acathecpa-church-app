@@ -16,6 +16,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 
 from apps.permissions.models import Permission, Role, RolePermission
+from apps.permissions.labels import category_title, permission_title
 from apps.permissions.permission_definitions import ROLES_PERMISSIONS_DATA
 
 
@@ -47,20 +48,23 @@ class Command(BaseCommand):
                 created_roles += 1
 
             for perm in perms:
+                # Labels shown to people are in French (apps.permissions.labels).
+                title = permission_title(perm["permission"], perm["title"])
+                category = category_title(perm["category"])
                 permission_obj, perm_created = Permission.objects.get_or_create(
                     permission=perm["permission"],
-                    defaults={"title": perm["title"], "category": perm["category"]},
+                    defaults={"title": title, "category": category},
                 )
                 if perm_created:
                     created_perms += 1
                 else:
                     # Keep title/category in sync with the source of truth.
                     changed = False
-                    if permission_obj.title != perm["title"]:
-                        permission_obj.title = perm["title"]
+                    if permission_obj.title != title:
+                        permission_obj.title = title
                         changed = True
-                    if permission_obj.category != perm["category"]:
-                        permission_obj.category = perm["category"]
+                    if permission_obj.category != category:
+                        permission_obj.category = category
                         changed = True
                     if changed:
                         permission_obj.save(update_fields=["title", "category"])

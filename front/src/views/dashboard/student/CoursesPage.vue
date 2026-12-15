@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { percent } from '../../../services/ui/percent';
 import { ref, onMounted, computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import { getMyEnrolledCourses, getMyCourseEnrollmentProgress, getMyCertificateForCourse } from '../../../services/api/course';
@@ -263,7 +264,7 @@ const filteredCourses = computed(() => {
               <i class="bi bi-patch-check-fill"></i> Terminé
             </template>
             <template v-else>
-              {{ course.studentProgressPercentage ?? 0 }}%
+              {{ percent(course.studentProgressPercentage) }}
             </template>
           </span>
         </RouterLink>
@@ -290,7 +291,7 @@ const filteredCourses = computed(() => {
             <div class="progress-track">
               <div class="progress-fill" :style="{ width: (course.studentProgressPercentage ?? 0) + '%' }"></div>
             </div>
-            <span class="progress-label">{{ course.studentProgressPercentage ?? 0 }}%</span>
+            <span class="progress-label">{{ percent(course.studentProgressPercentage) }}</span>
           </div>
 
           <div class="card-meta">

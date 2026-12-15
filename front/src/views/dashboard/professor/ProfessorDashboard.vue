@@ -6,6 +6,7 @@ import { useProfessorDashboardStore } from '../../../stores/professorDashboardSt
 import { Chart as ChartJS, ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, BarElement, Title } from 'chart.js'
 import { Doughnut, Bar } from 'vue-chartjs'
 import { fallbackImage, imageOrPlaceholder } from '../../../services/ui/media'
+import { plural } from '../../../services/ui/plural'
 
 ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, BarElement, Title)
 
@@ -242,7 +243,7 @@ export default {
                     </div>
                     <div class="d-flex flex-wrap mb-2">
                       <span class="me-3 small text-muted">
-                        <i class="bi bi-people me-1"></i> {{ course.students_count }} étudiants
+                        <i class="bi bi-people me-1"></i> {{ plural(course.students_count, 'étudiant') }}
                       </span>
                       <span class="small text-muted">
                         <i class="bi bi-calendar me-1"></i> Mis à jour le {{ new Date(course.last_updated).toLocaleDateString('fr-FR') }}

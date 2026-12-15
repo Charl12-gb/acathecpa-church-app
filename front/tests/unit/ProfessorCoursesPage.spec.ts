@@ -44,7 +44,7 @@ describe('Professor CoursesPage', () => {
     expect(wrapper.find('.stats-strip').text()).toMatch(/15\s000 XOF/)
     expect(wrapper.find('.stats-strip').text()).not.toContain('note')
     const fisc = wrapper.findAll('.course-card')[0]
-    expect(fisc.text()).toContain('3 étudiant(s)')
+    expect(fisc.text()).toContain('3 étudiants')
     expect(fisc.get('a[href="/manage-courses/1/students"]').text()).toContain('Étudiants')
   })
 

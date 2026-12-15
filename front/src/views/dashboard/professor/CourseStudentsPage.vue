@@ -62,7 +62,7 @@
                 <div class="progress" style="height: 8px" role="progressbar" :aria-valuenow="s.progress_percentage" aria-valuemin="0" aria-valuemax="100">
                   <div class="progress-bar" :class="s.progress_percentage >= 100 ? 'bg-success' : ''" :style="{ width: s.progress_percentage + '%' }"></div>
                 </div>
-                <small class="text-muted">{{ Math.round(s.progress_percentage) }} % · {{ s.completed_lessons }} leçon(s)</small>
+                <small class="text-muted">{{ Math.round(s.progress_percentage) }} % · {{ plural(s.completed_lessons, 'leçon') }}</small>
               </td>
               <td v-for="q in s.quizzes" :key="q.test_id" :data-label="q.title" class="text-nowrap">
                 <span v-if="!q.attempts" class="text-muted">—</span>
@@ -88,6 +88,7 @@
 </template>
 
 <script setup lang="ts">
+import { plural } from '../../../services/ui/plural'
 import { computed, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { getCourseById, getCourseStudents } from '../../../services/api/course';

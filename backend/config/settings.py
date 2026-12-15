@@ -280,7 +280,11 @@ FEEXPAY_TIMEOUT_SECONDS = int(env("FEEXPAY_TIMEOUT_SECONDS", "30"))
 # Internationalization & static
 # --------------------------------------------------------------------------- #
 LANGUAGE_CODE = "fr-fr"
+# L'API reçoit et renvoie les dates en UTC ; chaque navigateur les affiche à son heure.
 TIME_ZONE = "UTC"
+# Fuseau de l'académie : heures écrites aux personnes (emails des sessions en direct,
+# date des certificats, activité par jour du tableau de bord). Voir config/academy_time.py.
+ACADEMY_TIME_ZONE = env("ACADEMY_TIME_ZONE", "Africa/Porto-Novo")
 USE_I18N = True
 USE_TZ = True
 

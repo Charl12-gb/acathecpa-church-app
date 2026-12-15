@@ -11,6 +11,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.courses.models import Course
+from config.academy_time import format_academy_datetime
 
 from .models import LiveSession, LiveSessionAttendance, LiveSessionStatus
 
@@ -320,7 +321,7 @@ def notify_enrolled_students(session: LiveSession, rescheduled: bool) -> int:
     )
     if not emails:
         return 0
-    when = timezone.localtime(session.scheduled_for).strftime("%d/%m/%Y à %H:%M")
+    when = format_academy_datetime(session.scheduled_for)
     verb = "a été reprogrammée" if rescheduled else "est programmée"
     body = (
         "Bonjour,\n\n"

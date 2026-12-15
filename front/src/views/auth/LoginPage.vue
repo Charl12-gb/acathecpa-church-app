@@ -26,6 +26,8 @@ const loading = computed(() => authStore.loading)
 const error = computed(() => authStore.error)
 // Arrivée depuis l'inscription : le compte existe, l'email de confirmation est parti.
 const justRegistered = computed(() => route.query.registered === '1')
+// Renvoyé ici parce que la session a expiré (25d).
+const sessionExpired = computed(() => !!route.query.sessionExpired)
 
 // Pas d'ancien message d'erreur (d'une autre page) à l'arrivée.
 authStore.error = ''
@@ -58,6 +60,13 @@ const loginWithIdentifier = async () => {
       <span>
         <strong>Compte créé !</strong> Vérifiez votre boîte email : un lien de confirmation vient de vous être envoyé.
         Vous pouvez déjà vous connecter ci-dessous.
+      </span>
+    </div>
+
+    <div v-if="sessionExpired && !error" class="pub-alert pub-alert--info auth-alert" role="status">
+      <i class="bi bi-clock-history" aria-hidden="true"></i>
+      <span>
+        <strong>Votre session a expiré.</strong> Reconnectez-vous pour retrouver votre espace.
       </span>
     </div>
 

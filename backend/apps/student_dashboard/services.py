@@ -17,6 +17,7 @@ from django.utils import timezone
 
 from apps.courses.models import Course, CourseLesson, CourseStatus
 from apps.enrollments.models import Certificate, Enrollment
+from config.academy_time import academy_localtime, academy_today
 
 
 _HOURS_MINUTES = re.compile(r"^(\d+)\s*h\s*(\d+)?", re.IGNORECASE)
@@ -73,6 +74,15 @@ def _total_lessons_for_user(user_id: int) -> int:
     return CourseLesson.objects.filter(section__course_id__in=course_ids).count()
 
 
+def _average_progress(user_id: int) -> float:
+    """Progression moyenne des cours suivis : la carte « Progression moyenne » et
+    l'anneau « Progression globale » lisent ce même chiffre (29c)."""
+    progresses = list(
+        Enrollment.objects.filter(user_id=user_id).values_list("progress_percentage", flat=True)
+    )
+    return sum(p or 0 for p in progresses) / len(progresses) if progresses else 0
+
+
 # --------------------------------------------------------------------------- #
 # Stats
 # --------------------------------------------------------------------------- #
@@ -83,11 +93,7 @@ def get_dashboard_stats(user) -> dict:
     completed = _completed_count_for_user(user.id)
     total = _total_lessons_for_user(user.id)
 
-    # Progression moyenne des cours suivis (et non des leçons toutes confondues).
-    progresses = list(
-        Enrollment.objects.filter(user_id=user.id).values_list("progress_percentage", flat=True)
-    )
-    average_progress = sum(p or 0 for p in progresses) / len(progresses) if progresses else 0
+    average_progress = _average_progress(user.id)
 
     # Temps d'étude : durées indiquées sur les leçons terminées (pas d'estimation inventée).
     completed_ids = set()
@@ -144,10 +150,9 @@ def get_enrolled_courses(user) -> List[dict]:
 # Overall progress
 # --------------------------------------------------------------------------- #
 def get_overall_progress(user) -> dict:
-    total = _total_lessons_for_user(user.id)
-    completed = _completed_count_for_user(user.id)
-    completed_pct = (completed / total * 100) if total else 0
-    in_progress_pct = (100 - completed_pct) if total else 0
+    has_courses = Enrollment.objects.filter(user_id=user.id).exists()
+    completed_pct = _average_progress(user.id)
+    in_progress_pct = (100 - completed_pct) if has_courses else 0
     return {
         "completed_percentage": round(completed_pct, 1),
         "in_progress_percentage": round(in_progress_pct, 1),
@@ -162,7 +167,7 @@ def get_weekly_activity(user) -> List[dict]:
     Approximation: we don't track per-lesson completion timestamps, so we use
     enrollment.enrolled_at / completed_at as proxies for activity on that day.
     """
-    today = timezone.localdate()
+    today = academy_today()
     days_labels = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
     start = today - timedelta(days=6)
     counts = {start + timedelta(days=i): 0 for i in range(7)}
@@ -170,7 +175,7 @@ def get_weekly_activity(user) -> List[dict]:
     for enrollment in Enrollment.objects.filter(user_id=user.id):
         stamps = [d for d in (enrollment.enrolled_at, enrollment.completed_at) if d] + _attempt_times(enrollment)
         for stamp in stamps:
-            day = timezone.localtime(stamp).date()
+            day = academy_localtime(stamp).date()
             if day in counts:
                 counts[day] += 1
 

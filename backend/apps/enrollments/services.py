@@ -118,16 +118,27 @@ def unenroll_student_from_course(course_id: int, user_id: int) -> str:
 # --------------------------------------------------------------------------- #
 # Progression
 # --------------------------------------------------------------------------- #
-def _calculate_progress_percentage(enrollment: Enrollment) -> float:
-    """Share of the course's lessons done and quizzes passed."""
+def _course_items(course_id: int) -> tuple[set, set]:
+    """Leçons et quiz (avec questions) qui comptent dans la progression d'un cours."""
     lesson_ids = set(
-        CourseLesson.objects.filter(section__course_id=enrollment.course_id).values_list("id", flat=True)
+        CourseLesson.objects.filter(section__course_id=course_id).values_list("id", flat=True)
     )
     test_ids = set(
-        CourseTest.objects.filter(section__course_id=enrollment.course_id, questions__isnull=False)
+        CourseTest.objects.filter(section__course_id=course_id, questions__isnull=False)
         .values_list("id", flat=True)
         .distinct()
     )
+    return lesson_ids, test_ids
+
+
+def _calculate_progress_percentage(
+    enrollment: Enrollment, items: Optional[tuple[set, set]] = None
+) -> float:
+    """Share of the course's lessons done and quizzes passed.
+
+    Seul calcul de la progression : toutes les pages lisent la valeur enregistrée ici.
+    """
+    lesson_ids, test_ids = items or _course_items(enrollment.course_id)
     total = len(lesson_ids) + len(test_ids)
     if total == 0:
         return 0.0
@@ -135,6 +146,26 @@ def _calculate_progress_percentage(enrollment: Enrollment) -> float:
         test_ids & _passed_test_ids(enrollment)
     )
     return round(done / total * 100, 1)
+
+
+def refresh_course_progress(course_id: Optional[int]) -> int:
+    """Recalcule la progression des inscrits quand le contenu du cours change (29c).
+
+    Sans cela, ajouter une leçon laissait l'ancien pourcentage sur le tableau de
+    bord (4/8 = 50 %) alors que la fiche du cours affichait 4/9 = 44,4 %.
+    Un cours déjà terminé (certificat obtenu) reste à 100 %.
+    """
+    if not course_id:
+        return 0
+    items = _course_items(course_id)
+    updated = 0
+    for enrollment in Enrollment.objects.filter(course_id=course_id, completed_at__isnull=True):
+        value = _calculate_progress_percentage(enrollment, items)
+        if value != enrollment.progress_percentage:
+            enrollment.progress_percentage = value
+            enrollment.save(update_fields=["progress_percentage"])
+            updated += 1
+    return updated
 
 
 def _passed_test_ids(enrollment: Enrollment) -> set:

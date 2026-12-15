@@ -52,7 +52,8 @@ class ProfessorUserAndProfileCreateSerializer(_SocialLinksMixin, serializers.Ser
     """
     # User fields
     email = serializers.EmailField()
-    password = serializers.CharField(min_length=8, write_only=True)
+    # Optional: without it the welcome email lets the professor choose a password.
+    password = serializers.CharField(min_length=8, write_only=True, required=False, allow_blank=True)
     # Without a name the professor would show up as "N/A" everywhere.
     name = serializers.CharField(
         max_length=255, error_messages={"blank": NAME_REQUIRED, "required": NAME_REQUIRED, "null": NAME_REQUIRED}

@@ -63,7 +63,7 @@
               <div v-if="isEnrolled" class="cd-hero-progress pub-rise" style="animation-delay: 0.32s">
                 <div class="cd-hero-progress-head">
                   <span>Votre progression <span class="cd-hero-progress-badge" :class="progressBadgeClass">{{ progressLabel }}</span></span>
-                  <strong>{{ effectiveProgress }}&nbsp;%</strong>
+                  <strong>{{ percent(effectiveProgress) }}</strong>
                 </div>
                 <div
                   class="cd-hero-progress-bar"
@@ -268,7 +268,7 @@
               <div class="cd-ring-wrap">
                 <div class="cd-ring" :class="progressCircleClass" :style="{ '--progress': effectiveProgress }">
                   <div class="cd-ring-inner">
-                    <span class="cd-ring-value" :class="progressTextClass">{{ effectiveProgress }}%</span>
+                    <span class="cd-ring-value" :class="progressTextClass">{{ percent(effectiveProgress) }}</span>
                     <span class="cd-ring-label">{{ progressLabel }}</span>
                   </div>
                 </div>
@@ -411,6 +411,7 @@
 </template>
 
 <script setup lang="ts">
+import { percent } from '../../../services/ui/percent';
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../../../stores/auth'
@@ -744,7 +745,7 @@ const handleGetCertificate = async () => {
       isCertificateLoading.value = false;
     }
   } else if (effectiveProgress.value < 100) {
-    certificateError.value = "Vous devez compléter 100% du cours pour obtenir le certificat.";
+    certificateError.value = "Vous devez compléter 100\u00a0% du cours pour obtenir le certificat.";
   }
 };
 
@@ -759,7 +760,7 @@ const certificateButtonText = computed(() => {
     }
     return "Vérifier l'éligibilité au certificat";
   }
-  return "Certificat (Compléter à 100%)";
+  return "Certificat (compléter à 100\u00a0%)";
 });
 
 // Computed property for button disabled state
