@@ -79,6 +79,7 @@ INSTALLED_APPS = [
     "apps.team",
     "apps.audit",
     "apps.documentation",
+    "apps.ai_assist",
 ]
 
 MIDDLEWARE = [
@@ -283,6 +284,25 @@ FEEXPAY_CHANNELS = env_list(
 )
 FEEXPAY_CARD_ENABLED = env_bool("FEEXPAY_CARD_ENABLED", True)
 FEEXPAY_TIMEOUT_SECONDS = int(env("FEEXPAY_TIMEOUT_SECONDS", "30"))
+
+
+# --------------------------------------------------------------------------- #
+# Assistant IA (Claude) et photos libres (Pexels)
+# --------------------------------------------------------------------------- #
+# Clé de l'API Claude : vide → l'assistant est « pas encore disponible » (rien ne se vend).
+ANTHROPIC_API_KEY = env("ANTHROPIC_API_KEY", "")
+AI_MODEL = env("AI_MODEL", "claude-opus-5-5").strip()
+# Clé Pexels : vide → recherche de photos indisponible.
+PEXELS_API_KEY = env("PEXELS_API_KEY", "")
+# "simulation" : réponses fictives sans appel à Claude, pour le développement et
+# les captures de la documentation. Refusée (ignorée) dès que DJANGO_DEBUG=False.
+AI_PROVIDER = env("AI_PROVIDER", "").strip().lower()
+if AI_PROVIDER == "simulation" and not DEBUG:
+    import warnings
+
+    warnings.warn("AI_PROVIDER=simulation est ignoré : DJANGO_DEBUG est faux (production).")
+    AI_PROVIDER = ""
+AI_SIMULATION_ALLOWED = DEBUG and AI_PROVIDER == "simulation"
 
 
 # --------------------------------------------------------------------------- #

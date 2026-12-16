@@ -136,6 +136,10 @@ const ACTIVITY_LABELS: Record<string, string> = {
   'category.updated': 'a modifié la catégorie',
   'category.deleted': 'a supprimé la catégorie',
   'course.quiz_attempt_granted': 'a accordé une tentative supplémentaire :',
+  'ai.plan_created': "a créé l'abonnement IA",
+  'ai.plan_updated': "a modifié l'abonnement IA",
+  'ai.plan_deleted': "a supprimé l'abonnement IA",
+  'ai.costs_updated': "a modifié les coûts de l'assistant IA",
 };
 
 export const activityLabel = (code: string | null | undefined): string => {
@@ -156,6 +160,7 @@ export const activityIcon = (code: string | null | undefined): string => {
   if (value.startsWith('role.') || value.includes('permission')) return 'bi-shield-lock';
   if (value.startsWith('user.')) return 'bi-person-gear';
   if (value.startsWith('settings.')) return 'bi-gear';
+  if (value.startsWith('ai.')) return 'bi-stars';
   return 'bi-activity';
 };
 

@@ -139,6 +139,10 @@ const isActiveGroup = (paths: string[]) => paths.some(p => route.path.startsWith
           <i class="bi bi-broadcast-pin"></i>
           <span v-if="!isCollapsed">Sessions en direct</span>
         </RouterLink>
+        <RouterLink to="/ai-credits" class="nav-item" :class="{ active: isActive('/ai-credits') }" :title="isCollapsed ? 'Crédits IA' : undefined">
+          <i class="bi bi-stars"></i>
+          <span v-if="!isCollapsed">Crédits IA</span>
+        </RouterLink>
       </div>
 
       <!-- Administration -->
@@ -175,6 +179,10 @@ const isActiveGroup = (paths: string[]) => paths.some(p => route.path.startsWith
         <RouterLink to="/audit-log" class="nav-item" :class="{ active: isActive('/audit-log') }" :title="isCollapsed ? 'Journal d’audit' : undefined">
           <i class="bi bi-journal-check"></i>
           <span v-if="!isCollapsed">Journal d'audit</span>
+        </RouterLink>
+        <RouterLink to="/ai-settings" class="nav-item" :class="{ active: isActive('/ai-settings') }" :title="isCollapsed ? 'Assistant IA' : undefined">
+          <i class="bi bi-robot"></i>
+          <span v-if="!isCollapsed">Assistant IA</span>
         </RouterLink>
         <RouterLink to="/settings" class="nav-item" :class="{ active: isActive('/settings') }" :title="isCollapsed ? 'Paramètres' : undefined">
           <i class="bi bi-gear-fill"></i>

@@ -29,22 +29,31 @@ def create_payment(
     payment_method: Optional[str] = None,
     *,
     content_id: Optional[int] = None,
+    ai_plan_id: Optional[int] = None,
     **provider_fields,
 ) -> Payment:
     """``provider_fields``: provider, channel, phone_number (FeexPay)."""
-    if bool(course_id) == bool(content_id):
-        raise ValueError("Indiquez soit un cours, soit un contenu (un seul des deux).")
-    return Payment.objects.create(
-        user_id=user_id,
-        course_id=course_id,
-        content_id=content_id,
-        amount=amount,
-        currency=currency,
-        payment_method=payment_method,
-        status=PaymentStatus.PENDING,
-        transaction_ref=f"TXN-{uuid.uuid4().hex[:12].upper()}",
-        **provider_fields,
-    )
+    if sum(1 for target in (course_id, content_id, ai_plan_id) if target) != 1:
+        raise ValueError("Indiquez soit un cours, soit un contenu, soit un abonnement (un seul).")
+    with transaction.atomic():
+        payment = Payment.objects.create(
+            user_id=user_id,
+            course_id=course_id,
+            content_id=content_id,
+            ai_plan_id=ai_plan_id,
+            amount=amount,
+            currency=currency,
+            payment_method=payment_method,
+            status=PaymentStatus.PENDING,
+            transaction_ref=f"TXN-{uuid.uuid4().hex[:12].upper()}",
+            **provider_fields,
+        )
+        if ai_plan_id:
+            # Crédits et durée figés au moment de l'achat, activés au paiement réussi.
+            from apps.ai_assist.credits import prepare_batch
+
+            prepare_batch(payment, payment.ai_plan)
+    return payment
 
 
 def confirm_payment(payment_id: int, user_id: int) -> Optional[Payment]:
@@ -69,7 +78,7 @@ def fail_payment(payment_id: int, user_id: int) -> Optional[Payment]:
 def get_payment_by_id(payment_id: int) -> Optional[Payment]:
     return (
         Payment.objects.filter(pk=payment_id)
-        .select_related("course", "content")
+        .select_related("course", "content", "ai_plan", "ai_credit_batch")
         .first()
     )
 
@@ -77,7 +86,7 @@ def get_payment_by_id(payment_id: int) -> Optional[Payment]:
 def get_user_payments(user_id: int, skip: int = 0, limit: int = 50):
     qs = (
         Payment.objects.filter(user_id=user_id)
-        .select_related("course", "content")
+        .select_related("course", "content", "ai_plan", "ai_credit_batch")
         .order_by("-created_at")
     )
     return list(qs[skip : skip + limit])
@@ -175,7 +184,16 @@ def _after_completion(payment: Payment) -> None:
     """
     A paid course: enrol the student right away (even if he closed the page),
     and even if the course was unpublished meanwhile: he paid for it.
+    A paid AI plan: its credits become usable (once, see activate_purchase).
     """
+    if payment.ai_plan_id:
+        from apps.ai_assist.credits import activate_purchase
+
+        try:
+            activate_purchase(payment)
+        except Exception:  # the payment stays recorded: credits granted by hand
+            logger.exception("Payment %s completed but the AI credits were not activated", payment.pk)
+        return
     if not payment.course_id:
         return
     from apps.enrollments.services import enroll_student_in_course
@@ -408,15 +426,25 @@ def apply_provider_status(payment: Payment, data: dict) -> Payment:
 PENDING_REUSE_WINDOW = timedelta(minutes=10)
 
 
-def _target_filter(course_id: Optional[int], content_id: Optional[int]) -> dict:
-    return {"course_id": course_id} if course_id else {"content_id": content_id}
+def _target_filter(course_id: Optional[int], content_id: Optional[int], ai_plan_id: Optional[int] = None) -> dict:
+    if course_id:
+        return {"course_id": course_id}
+    if content_id:
+        return {"content_id": content_id}
+    return {"ai_plan_id": ai_plan_id}
 
 
-def _attempts(user_id: int, course_id: Optional[int], content_id: Optional[int]):
-    return Payment.objects.filter(user_id=user_id, **_target_filter(course_id, content_id))
+def _attempts(user_id: int, course_id: Optional[int], content_id: Optional[int], ai_plan_id: Optional[int] = None):
+    return Payment.objects.filter(user_id=user_id, **_target_filter(course_id, content_id, ai_plan_id))
 
 
-def refresh_attempts(user_id: int, *, course_id: Optional[int] = None, content_id: Optional[int] = None) -> None:
+def refresh_attempts(
+    user_id: int,
+    *,
+    course_id: Optional[int] = None,
+    content_id: Optional[int] = None,
+    ai_plan_id: Optional[int] = None,
+) -> None:
     """
     Before a new attempt to buy a course or a content: ask FeexPay again about
     the buyer's earlier attempts (still pending, or failed lately without
@@ -424,7 +452,7 @@ def refresh_attempts(user_id: int, *, course_id: Optional[int] = None, content_i
     under the buyer's lock (see open_payment).
     """
     recent_since = timezone.now() - PENDING_REUSE_WINDOW
-    attempts = _attempts(user_id, course_id, content_id).filter(
+    attempts = _attempts(user_id, course_id, content_id, ai_plan_id).filter(
         models.Q(status=PaymentStatus.PENDING)
         | models.Q(status=PaymentStatus.FAILED, created_at__gte=recent_since)
     ).order_by("-created_at")
@@ -434,17 +462,26 @@ def refresh_attempts(user_id: int, *, course_id: Optional[int] = None, content_i
         sync_payment(payment, force=True)
 
 
-def open_payment(user_id: int, *, course_id: Optional[int] = None, content_id: Optional[int] = None) -> Optional[Payment]:
+def open_payment(
+    user_id: int,
+    *,
+    course_id: Optional[int] = None,
+    content_id: Optional[int] = None,
+    ai_plan_id: Optional[int] = None,
+) -> Optional[Payment]:
     """
     Under the buyer's lock, after refresh_attempts, from the database only:
     a payment already paid, or the most recent one still waiting for the buyer,
     or None (a new payment may start). Older payments still pending are closed
     as expired (FeexPay may still report them paid: see may_still_succeed).
+    An AI plan may be bought again and again: a paid one is never reused,
+    only an attempt still waiting for the buyer.
     """
-    attempts = _attempts(user_id, course_id, content_id)
-    paid = attempts.filter(status=PaymentStatus.COMPLETED).order_by("-completed_at").first()
-    if paid:
-        return paid
+    attempts = _attempts(user_id, course_id, content_id, ai_plan_id)
+    if not ai_plan_id:
+        paid = attempts.filter(status=PaymentStatus.COMPLETED).order_by("-completed_at").first()
+        if paid:
+            return paid
     recent_since = timezone.now() - PENDING_REUSE_WINDOW
     waiting = None
     for payment in attempts.filter(status=PaymentStatus.PENDING).order_by("-created_at"):

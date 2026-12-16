@@ -47,6 +47,15 @@ class Payment(models.Model):
         null=True,
         blank=True,
     )
+    # Abonnement de l'assistant IA (crédits) : jamais effacé s'il a été acheté.
+    ai_plan = models.ForeignKey(
+        "ai_assist.AIPlan",
+        on_delete=models.PROTECT,
+        related_name="payments",
+        db_column="ai_plan_id",
+        null=True,
+        blank=True,
+    )
     amount = models.FloatField()
     currency = models.CharField(max_length=10, default="XOF")
     status = models.CharField(
@@ -80,13 +89,19 @@ class Payment(models.Model):
         constraints = [
             models.CheckConstraint(
                 condition=(
-                    models.Q(course__isnull=False, content__isnull=True)
-                    | models.Q(course__isnull=True, content__isnull=False)
+                    models.Q(course__isnull=False, content__isnull=True, ai_plan__isnull=True)
+                    | models.Q(course__isnull=True, content__isnull=False, ai_plan__isnull=True)
+                    | models.Q(course__isnull=True, content__isnull=True, ai_plan__isnull=False)
                 ),
                 name="payment_target_exactly_one",
             )
         ]
 
     def __str__(self) -> str:  # pragma: no cover
-        target = f"course={self.course_id}" if self.course_id else f"content={self.content_id}"
+        if self.course_id:
+            target = f"course={self.course_id}"
+        elif self.content_id:
+            target = f"content={self.content_id}"
+        else:
+            target = f"ai_plan={self.ai_plan_id}"
         return f"Payment(id={self.id}, user={self.user_id}, {target}, status={self.status})"

@@ -127,9 +127,20 @@ const updatedLabel = computed(() =>
 const STARTERS = [
   { label: 'Je découvre le site', icon: 'bi-globe2', slugs: ['01-prise-en-main', '02-site-public'] },
   { label: 'Je suis étudiant', icon: 'bi-mortarboard', slugs: ['03-votre-compte', '04-espace-etudiant'] },
-  { label: 'Je suis professeur', icon: 'bi-easel', slugs: ['05-professeur-cours', '06-professeur-direct-et-contenus'] },
-  { label: "J'administre la plateforme", icon: 'bi-shield-check', slugs: ['07-administration', '08-reference'] },
+  { label: 'Je suis professeur', icon: 'bi-easel', slugs: ['05-professeur-cours', '06-professeur-direct-et-contenus', '08-assistant-ia'] },
+  { label: "J'administre la plateforme", icon: 'bi-shield-check', slugs: ['07-administration', '09-reference'] },
 ]
+
+// Chapitres renumérotés : les anciens liens mènent au bon chapitre.
+const RENAMED: Record<string, string> = { '08-reference': '09-reference' }
+watch(
+  currentSlug,
+  slug => {
+    const target = RENAMED[slug]
+    if (target) router.replace({ name: 'documentation', params: { chapitre: target }, query: route.query, hash: route.hash })
+  },
+  { immediate: true },
+)
 const starters = computed(() =>
   STARTERS.map(s => ({ ...s, chapters: chapters.value.filter(c => s.slugs.includes(c.slug)) })).filter(s => s.chapters.length),
 )

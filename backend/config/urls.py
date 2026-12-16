@@ -67,6 +67,7 @@ api_v1_patterns = [
     path("professors/", include("apps.professors.urls_professors")),
     path("admin/dashboard/", include("apps.professors.urls_admin_dashboard")),
     path("uploads/", include("apps.uploads.urls")),
+    path("ai/", include("apps.ai_assist.urls")),
     path("team/", include("apps.team.urls")),
     path("audit-logs", include("apps.audit.urls")),
     path("alumni", AlumniListView.as_view(), name="alumni"),

@@ -5,6 +5,8 @@ export type PaymentMethodId = 'mobile_money' | 'card';
 export interface PaymentCreate {
   course_id?: number;
   content_id?: number;
+  /** Abonnement de l'assistant IA (crédits). */
+  ai_plan_id?: number;
   /** Ignoré par le serveur : le prix vient toujours du catalogue. */
   amount?: number;
   currency?: string;
@@ -20,6 +22,9 @@ export interface PaymentResponse {
   course_id?: number | null;
   content_id?: number | null;
   content_type?: 'article' | 'podcast' | null;
+  /** Achat d'un abonnement de l'assistant IA. */
+  ai_plan_id?: number | null;
+  ai_plan_name?: string | null;
   amount: number;
   currency: string;
   status: 'pending' | 'completed' | 'failed' | 'refunded';

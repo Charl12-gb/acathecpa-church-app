@@ -47,6 +47,8 @@
     </div>
 
     <template v-else>
+    <AiBalanceBar v-if="isArticle" />
+
     <!-- ══════════ STEP 1 : Informations ══════════ -->
     <div v-show="currentStep === 1" class="step-content">
       <div class="editor-grid" :class="{ 'with-preview': showPreview }">
@@ -59,6 +61,11 @@
               <h2>Informations principales</h2>
             </div>
             <div class="card-inner">
+
+              <div v-if="isArticle && ai.available" class="ai-cta">
+                <p>Claude peut rédiger cet article : titre, description, texte et mots-clés, à relire avant de publier.</p>
+                <AiButton action="article" label="Rédiger l’article avec Claude" @click="articleOpen = true" />
+              </div>
 
               <!-- ── Section : Identité ── -->
               <div class="form-section">
@@ -74,6 +81,10 @@
                   </div>
                   <span v-if="formErrors.title" class="field-error" role="alert">{{ formErrors.title }}</span>
                   <span v-else class="field-hint"><i class="bi bi-lightbulb"></i> Un titre clair et concis améliore la visibilité</span>
+                  <div v-if="isArticle" class="ai-inline">
+                    <AiFieldEditButton label="Titre de l’article" format="text" :value="contentForm.title" :context="aiContext"
+                      @apply="v => contentForm.title = asText(v)" />
+                  </div>
                 </div>
                 <div class="field">
                   <label for="content-description">Description</label>
@@ -84,6 +95,10 @@
                   <span class="field-hint char-count" :class="{ full: descriptionLength >= DESCRIPTION_MAX }">
                     {{ descriptionLength }} / {{ DESCRIPTION_MAX }} caractères
                   </span>
+                  <div v-if="isArticle" class="ai-inline">
+                    <AiFieldEditButton label="Description de l’article" format="text" :value="contentForm.description" :context="aiContext"
+                      @apply="v => contentForm.description = shortDescription(asText(v))" />
+                  </div>
                 </div>
               </div>
 
@@ -98,6 +113,7 @@
                   <span class="field-hint">
                     <i class="bi bi-info-circle"></i> Affichée sur la carte du contenu et en haut de sa page. Sans image, une illustration par défaut est utilisée.
                   </span>
+                  <AiPhotoButton v-if="isArticle" :query="contentForm.title" @apply="p => contentForm.coverUrl = p.url" />
                 </div>
               </div>
 
@@ -308,6 +324,14 @@
       <!-- Editor area -->
       <div class="writing-area">
         <div v-if="contentForm.format === 'text'">
+          <div v-if="isArticle && ai.available" class="ai-cta">
+            <p>Page blanche ? Claude peut rédiger l’article, ou modifier le texte déjà écrit.</p>
+            <div class="ai-cta-actions">
+              <AiButton action="article" label="Rédiger l’article avec Claude" @click="articleOpen = true" />
+              <AiFieldEditButton label="Texte de l’article" format="html" :value="contentForm.content" :context="aiContext"
+                @apply="v => contentForm.content = asText(v)" />
+            </div>
+          </div>
           <ContentEditor v-model="contentForm.content" />
         </div>
 
@@ -345,6 +369,15 @@
       </div>
     </div>
     </template>
+
+    <AiArticleDialog
+      v-if="isArticle"
+      :open="articleOpen"
+      :initial-topic="contentForm.title"
+      :has-content="!!contentForm.content.trim()"
+      @close="articleOpen = false"
+      @apply="applyArticle"
+    />
   </div>
 </template>
 
@@ -359,6 +392,14 @@ import { confirmAction, notifyError, notifySuccess } from '../../../services/ui/
 import { getApiErrorMessage, getApiFieldErrors } from '../../../services/api/errors'
 import { formatLabel } from '../../../services/ui/media'
 import { resolveMediaUrl } from '../../../services/api/upload'
+// Assistant IA (Claude), pour les articles seulement.
+import AiBalanceBar from '../../../components/ai/AiBalanceBar.vue'
+import AiButton from '../../../components/ai/AiButton.vue'
+import AiFieldEditButton from '../../../components/ai/AiFieldEditButton.vue'
+import AiPhotoButton from '../../../components/ai/AiPhotoButton.vue'
+import AiArticleDialog from '../../../components/ai/AiArticleDialog.vue'
+import { useAiStore } from '../../../stores/aiAssistant'
+import type { ArticleResult, FieldValue } from '../../../services/api/ai'
 
 // Même limite que l'API (résumé affiché sur les cartes et sous le titre).
 const DESCRIPTION_MAX = 300
@@ -531,6 +572,38 @@ const warnBeforeUnload = (event: BeforeUnloadEvent) => {
 window.addEventListener('beforeunload', warnBeforeUnload)
 onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnload))
 
+// ── Assistant IA (Claude) ──
+// Claude propose ; le texte accepté va dans le formulaire, enregistré au clic
+// habituel « Enregistrer » ou « Publier ».
+const ai = useAiStore()
+onMounted(() => { void ai.load() })
+const isArticle = computed(() => contentForm.value.type === 'article')
+const articleOpen = ref(false)
+const aiContext = computed(() => ({
+  kind: 'article' as const,
+  title: contentForm.value.title.trim() || undefined,
+  description: contentForm.value.description.trim() || undefined,
+}))
+const asText = (value: FieldValue) => (Array.isArray(value) ? value.join('\n') : value)
+/** La description d'un contenu tient en 300 caractères (coupée au dernier mot entier). */
+const shortDescription = (text: string) => {
+  const value = text.trim()
+  if (value.length <= DESCRIPTION_MAX) return value
+  const cut = value.slice(0, DESCRIPTION_MAX - 1)
+  const space = cut.lastIndexOf(' ')
+  return `${(space > DESCRIPTION_MAX / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:.]+$/, '')}…`
+}
+const applyArticle = (article: ArticleResult) => {
+  const form = contentForm.value
+  if (article.title) form.title = article.title
+  if (article.description) form.description = shortDescription(article.description)
+  form.content = article.content_body || ''
+  form.format = 'text'
+  form.tags = [...new Set([...form.tags, ...(article.tags || []).map(t => t.trim()).filter(Boolean)])]
+  formErrors.value = {}
+  notifySuccess('Article ajouté à l’éditeur. Relisez-le, puis enregistrez-le.')
+}
+
 // Save content
 const saveContent = async () => {
   if (!validateStep1()) return
@@ -617,6 +690,30 @@ $yellow-soft: #fefce8;
   border-radius: 8px;
   padding: 4px 12px;
   cursor: pointer;
+}
+
+/* ── Assistant IA (Claude) ── */
+.ai-cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-bottom: 20px;
+  padding: 12px 16px;
+  border: 1px dashed rgba(109, 40, 217, .35);
+  border-radius: $radius-sm;
+  background: #fbfaff;
+  p { margin: 0; flex: 1 1 260px; font-size: .86rem; color: #4b3a75; }
+}
+.ai-cta-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
+.ai-inline {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+  &:empty { display: none; }
 }
 
 /* ── Page ── */

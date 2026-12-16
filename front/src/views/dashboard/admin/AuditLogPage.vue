@@ -56,6 +56,7 @@ import { courseStatusLabel } from '../../../services/api/adminCourses';
 import { getApiErrorMessage } from '../../../services/api/errors';
 import { ROLE_LABELS } from '../../../types/api/userTypes';
 import { plural } from '../../../services/ui/plural';
+import { fcfa } from '../../../services/api/ai';
 
 /** Historique d'un compte supprimé : [singulier, pluriel]. */
 const HISTORY: Record<string, [string, string]> = {
@@ -111,6 +112,10 @@ const describe = (e: AuditEntry) => {
   }
   if (e.action === 'course.quiz_attempt_granted' && typeof d.attempts_allowed === 'number') {
     return `${plural(d.attempts_allowed, 'tentative autorisée', 'tentatives autorisées')} en tout`;
+  }
+  if (e.action === 'ai.plan_created' && typeof d.price === 'number') {
+    // « 5 000 FCFA, 60 crédits, valable 90 jours »
+    return `${fcfa(d.price)}, ${plural(Number(d.credits), 'crédit', 'crédits')}, valable ${plural(Number(d.validity_days), 'jour', 'jours')}`;
   }
   if (d.instructor) return `Formateur : ${d.instructor}`;
   if (d.author) return `Auteur : ${d.author}`;

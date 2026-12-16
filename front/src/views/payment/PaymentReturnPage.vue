@@ -17,6 +17,8 @@ const target = computed(() => {
   const p = payment.value
   if (!p) return null
   if (p.course_id) return { to: `/course/${p.course_id}`, label: 'Accéder au cours', title: p.course_title }
+  // Abonnement IA : retour à la page des crédits (solde relu à l'ouverture).
+  if (p.ai_plan_id) return { to: '/ai-credits', label: 'Voir mes crédits IA', title: p.ai_plan_name }
   if (p.content_id) {
     const isPodcast = p.content_type === 'podcast'
     return {
@@ -99,7 +101,10 @@ onBeforeUnmount(() => clearTimeout(timer))
           <template v-else-if="payment.status === 'completed'">
             <span class="return-icon return-icon--success"><i class="bi bi-check-lg" aria-hidden="true"></i></span>
             <h1 class="return-title pub-display">Paiement confirmé</h1>
-            <p class="return-text">
+            <p v-if="payment.ai_plan_id" class="return-text">
+              Les crédits de l'abonnement <strong>{{ target?.title }}</strong> sont disponibles.
+            </p>
+            <p v-else class="return-text">
               Vous avez maintenant accès à <strong>{{ target?.title }}</strong>.
             </p>
             <RouterLink v-if="target" :to="target.to" class="pub-btn pub-btn--gold">

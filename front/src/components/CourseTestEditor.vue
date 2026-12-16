@@ -76,8 +76,12 @@
             <div class="col-lg-8">
               <div class="card border-0 shadow-sm mb-4">
                 <div class="card-header bg-white py-3">
-                  <div class="d-flex justify-content-between align-items-center">
+                  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
                     <h6 class="mb-0">Questions</h6>
+                    <div class="d-flex flex-wrap align-items-start gap-2">
+                    <AiButton v-if="aiSources" action="course_quiz" label="Proposer des questions avec Claude" size="sm"
+                      :disabled-reason="isLoading ? 'Patientez pendant l’enregistrement du quiz.' : null"
+                      @click="aiQuizOpen = true" />
                     <div class="dropdown">
                       <button class="btn btn-outline-primary btn-sm dropdown-toggle" type="button" data-bs-toggle="dropdown" :disabled="isLoading">
                         <i class="bi bi-plus-circle me-2"></i>Ajouter une question
@@ -87,6 +91,7 @@
                         <li><button class="dropdown-item" @click="addQuestion('true-false')"><i class="bi bi-check2-circle me-2"></i>Vrai/Faux</button></li>
                         <li><button class="dropdown-item" @click="addQuestion('essay')"><i class="bi bi-text-paragraph me-2"></i>Réponse libre</button></li>
                       </ul>
+                    </div>
                     </div>
                   </div>
                 </div>
@@ -221,6 +226,15 @@
   </div>
   <div class="modal-backdrop fade show"></div>
   </Teleport>
+  <AiQuizDialog
+    v-if="aiSources"
+    :open="aiQuizOpen"
+    :course-title="aiCourseTitle || test.title"
+    :sources="aiSources"
+    :save-label="saveLabel"
+    @close="aiQuizOpen = false"
+    @apply="addAiQuestions"
+  />
 </template>
 
 <script lang="ts">
@@ -246,15 +260,23 @@ import type {
 } from '../types/api';
 import { confirmAction, notifyError, notifySuccess } from '../services/ui/feedback';
 import { getApiErrorMessage } from '../services/api/errors';
+import AiButton from './ai/AiButton.vue';
+import AiQuizDialog, { type QuizSource } from './ai/AiQuizDialog.vue';
+import type { AiQuizQuestion } from '../services/api/ai';
 
 // Props
 interface Props {
   sectionId: number | null;
   modalId?: string;
+  /** Assistant IA : titre du cours et textes des leçons, pour proposer des questions. */
+  aiCourseTitle?: string;
+  aiSources?: QuizSource[];
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  modalId: 'testEditorModal'
+  modalId: 'testEditorModal',
+  aiCourseTitle: '',
+  aiSources: undefined,
 });
 
 // `saved` / `deleted` let the course editor refresh its summary of this
@@ -421,6 +443,29 @@ const getQuestionTypeLabel = (type: string) => {
   };
   return labels[type as keyof typeof labels] || type;
 };
+
+// Questions proposées par Claude (déjà cochées dans l'aperçu) : ajoutées au quiz,
+// enregistrées ensuite avec le bouton habituel « Enregistrer ».
+const aiQuizOpen = ref(false);
+const addAiQuestions = (questions: AiQuizQuestion[]) => {
+  for (const q of questions) {
+    if (q.question_type === 'essay') {
+      test.value.questions.push({ question_text: q.question_text, question_type: 'essay', points: 1 });
+      continue;
+    }
+    const options = (q.options || []).map(opt => ({ text: opt.text, is_correct: !!opt.is_correct }));
+    const trueFalse = trueFalseAnswer({ question_type: 'multiple_choice', options } as TestQuestion);
+    test.value.questions.push(trueFalse !== null
+      ? { question_text: q.question_text, question_type: 'true-false', correct_answer: trueFalse, points: q.points || 1 }
+      : { question_text: q.question_text, question_type: 'multiple_choice', options, points: q.points || 1 });
+  }
+  notifySuccess(questions.length > 1
+    ? `${questions.length} questions ajoutées. Relisez-les, puis cliquez sur « ${saveLabel.value} ».`
+    : `Question ajoutée. Relisez-la, puis cliquez sur « ${saveLabel.value} ».`);
+};
+
+// Libellé du bouton d'enregistrement du quiz, repris dans les messages de Claude.
+const saveLabel = computed(() => (test.value.id ? 'Mettre à jour' : 'Enregistrer'));
 
 const addQuestion = (type: 'multiple_choice' | 'true-false' | 'essay') => {
   const newQuestion: FormTestQuestion = {

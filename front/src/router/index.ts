@@ -55,6 +55,8 @@ import AuditLogPage from '../views/dashboard/admin/AuditLogPage.vue'
 import ContentsAdminPage from '../views/dashboard/admin/ContentsAdminPage.vue'
 import AdminCoursesPage from '../views/dashboard/admin/AdminCoursesPage.vue'
 import SettingsPage from '../views/dashboard/admin/SettingsPage.vue'
+import AiSettingsPage from '../views/dashboard/admin/AiSettingsPage.vue'
+import AiCreditsPage from '../views/dashboard/ai/AiCreditsPage.vue'
 import { UserRole } from '../types/api/userTypes'
 
 const router = createRouter({
@@ -209,6 +211,13 @@ const router = createRouter({
       component: LiveSessionPage,
       meta: { requiresAuth: true, minRole: 'professor', layout: 'dashboard' }
     },
+    // Assistant IA : crédits des professeurs et de l'administration (droit vérifié par l'API).
+    {
+      path: '/ai-credits',
+      name: 'ai-credits',
+      component: AiCreditsPage,
+      meta: { requiresAuth: true, minRole: 'professor', layout: 'dashboard' }
+    },
     
     // Admin routes (accessible par admin, super_admin)
     {
@@ -290,6 +299,12 @@ const router = createRouter({
       path: '/settings',
       name: 'settings',
       component: SettingsPage,
+      meta: { requiresAuth: true, minRole: 'admin', layout: 'dashboard' }
+    },
+    {
+      path: '/ai-settings',
+      name: 'ai-settings',
+      component: AiSettingsPage,
       meta: { requiresAuth: true, minRole: 'admin', layout: 'dashboard' }
     },
 

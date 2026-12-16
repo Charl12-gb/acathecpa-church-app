@@ -16,6 +16,8 @@ class PaymentResponseSerializer(serializers.ModelSerializer):
     course_title = serializers.CharField(source="course.title", read_only=True, allow_null=True)
     content_title = serializers.CharField(source="content.title", read_only=True, allow_null=True)
     content_type = serializers.CharField(source="content.type", read_only=True, allow_null=True)
+    ai_plan_id = serializers.IntegerField(read_only=True, allow_null=True)
+    ai_plan_name = serializers.SerializerMethodField()
     failure_message = serializers.SerializerMethodField()
 
     class Meta:
@@ -28,6 +30,8 @@ class PaymentResponseSerializer(serializers.ModelSerializer):
             "content_id",
             "content_title",
             "content_type",
+            "ai_plan_id",
+            "ai_plan_name",
             "amount",
             "currency",
             "status",
@@ -42,6 +46,15 @@ class PaymentResponseSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
+    def get_ai_plan_name(self, obj: Payment):
+        """Nom de l'abonnement au moment de l'achat (il a pu être renommé depuis)."""
+        if not obj.ai_plan_id:
+            return None
+        batch = getattr(obj, "ai_credit_batch", None)  # absent : RelatedObjectDoesNotExist → None
+        if batch is not None:
+            return batch.plan_name
+        return obj.ai_plan.name if obj.ai_plan else None
+
     def get_failure_message(self, obj: Payment):
         return failure_message(obj.failure_reason) if obj.status == "failed" else None
 
@@ -49,6 +62,8 @@ class PaymentResponseSerializer(serializers.ModelSerializer):
 class PaymentCreateSerializer(serializers.Serializer):
     course_id = serializers.IntegerField(required=False, allow_null=True)
     content_id = serializers.IntegerField(required=False, allow_null=True)
+    # Abonnement de l'assistant IA (crédits).
+    ai_plan_id = serializers.IntegerField(required=False, allow_null=True)
     # Ignored: the server always charges the catalogue price.
     amount = serializers.FloatField(min_value=0, required=False)
     currency = serializers.CharField(max_length=10, default="XOF", required=False)
@@ -61,9 +76,8 @@ class PaymentCreateSerializer(serializers.Serializer):
     phone_number = serializers.CharField(max_length=32, required=False, allow_blank=True, allow_null=True)
 
     def validate(self, attrs):
-        course_id = attrs.get("course_id")
-        content_id = attrs.get("content_id")
-        if bool(course_id) == bool(content_id):
+        targets = [attrs.get("course_id"), attrs.get("content_id"), attrs.get("ai_plan_id")]
+        if sum(1 for t in targets if t) != 1:
             raise serializers.ValidationError("Choisissez le cours ou le contenu à acheter.")
         return attrs
 

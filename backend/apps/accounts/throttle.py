@@ -174,3 +174,15 @@ def resend_verification_retry_after(user) -> int:
         return 0
     started = cache.get(key) or time.time()
     return max(1, int(math.ceil(started + RESEND_VERIFICATION_SECONDS - time.time())))
+
+
+def quota_retry_after(key: str, limit: int, window: int) -> int:
+    """Seconds before ``key`` may be used again (0: allowed now), without counting."""
+    if _count(key) >= limit:
+        return _seconds_left(key, window)
+    return 0
+
+
+def quota_hit(key: str, window: int) -> None:
+    """Counts one use of ``key`` over ``window`` seconds (see quota_retry_after)."""
+    _hit(key, window)

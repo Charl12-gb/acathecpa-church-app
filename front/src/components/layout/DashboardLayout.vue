@@ -177,6 +177,8 @@ const pages = computed<Record<string, PageInfo>>(() => {
     'roles-permissions': { title: 'Rôles et permissions', section: { label: 'Administration' } },
     'audit-log': { title: 'Journal d’audit', section: { label: 'Administration' } },
     settings: { title: 'Paramètres', section: { label: 'Administration' } },
+    'ai-credits': { title: 'Mes crédits IA', section: { label: 'Professeur' } },
+    'ai-settings': { title: 'Assistant IA', section: { label: 'Administration' } },
   }
 })
 

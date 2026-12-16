@@ -58,6 +58,8 @@ ROLES_PERMISSIONS_DATA = {
         {'permission': 'view_any_user_profile_detail', 'title': 'View Any User Profile Detail', 'category': 'User Management'},
         {'permission': 'edit_any_user_profile_detail', 'title': 'Edit Any User Profile Detail', 'category': 'User Management'},
         {'permission': 'manage_professor_profiles', 'title': 'Manage Professor Profiles', 'category': 'User Management'},
+        {'permission': 'use_ai_assistant', 'title': 'Use AI Assistant', 'category': 'AI Assistant'},
+        {'permission': 'manage_ai_settings', 'title': 'Manage AI Assistant Settings', 'category': 'AI Assistant'},
     ],
     'admin': [
         {'permission': 'create_user', 'title': 'Create User', 'category': 'User Management'},
@@ -82,6 +84,8 @@ ROLES_PERMISSIONS_DATA = {
         {'permission': 'delete_live_session', 'title': 'Delete Any Live Session', 'category': 'Live Sessions'},
         {'permission': 'manage_professor_profiles', 'title': 'Manage Professor Profiles', 'category': 'User Management'},
         {'permission': 'edit_course_lesson', 'title': 'Edit Course Lesson (Own Course)', 'category': 'Course Content'},
+        {'permission': 'use_ai_assistant', 'title': 'Use AI Assistant', 'category': 'AI Assistant'},
+        {'permission': 'manage_ai_settings', 'title': 'Manage AI Assistant Settings', 'category': 'AI Assistant'},
     ],
     'professor': [
         {'permission': 'create_content', 'title': 'Create Content', 'category': 'Content Management'},
@@ -118,6 +122,7 @@ ROLES_PERMISSIONS_DATA = {
         {'permission': 'view_live_session_detail', 'title': 'View Live Session Detail (Own & Published)', 'category': 'Live Sessions'},
         {'permission': 'edit_live_session', 'title': 'Edit Live Session (Own Course)', 'category': 'Live Sessions'},
         {'permission': 'delete_live_session', 'title': 'Delete Live Session (Own Course)', 'category': 'Live Sessions'},
+        {'permission': 'use_ai_assistant', 'title': 'Use AI Assistant', 'category': 'AI Assistant'},
     ],
     'student': [
         {'permission': 'enroll_in_course', 'title': 'Enroll in Course', 'category': 'Course Enrollment'},

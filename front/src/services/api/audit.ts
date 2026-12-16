@@ -41,6 +41,10 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'category.updated': 'Catégorie de cours modifiée',
   'category.deleted': 'Catégorie de cours supprimée',
   'course.quiz_attempt_granted': 'Tentative supplémentaire accordée à un test',
+  'ai.plan_created': 'Abonnement IA créé',
+  'ai.plan_updated': 'Abonnement IA modifié',
+  'ai.plan_deleted': 'Abonnement IA supprimé',
+  'ai.costs_updated': 'Coûts de l’assistant IA modifiés',
 };
 
 /** Administrateurs et super administrateurs (lecture seule). */

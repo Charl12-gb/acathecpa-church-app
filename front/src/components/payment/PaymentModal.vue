@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Fenêtre de paiement commune (cours, articles et podcasts premium).
+// Fenêtre de paiement commune (cours, articles et podcasts premium, abonnements IA).
 // Le navigateur ne confirme jamais un paiement : il lance le paiement, puis
 // interroge le serveur, qui vérifie la transaction auprès de FeexPay.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -17,13 +17,15 @@ import { resendVerification } from '../../services/api/auth'
 import { getApiErrorMessage } from '../../services/api/errors'
 
 export interface PaymentTarget {
-  kind: 'course' | 'article' | 'podcast'
+  kind: 'course' | 'article' | 'podcast' | 'ai_plan'
   id: number
   title: string
   price: number
   currency?: string
   /** Formateur ou auteur, affiché dans le récapitulatif. */
   author?: string | null
+  /** Ligne de plus dans le récapitulatif (abonnement IA : « 60 crédits, valables 90 jours »). */
+  detail?: { label: string; value: string } | null
 }
 
 const props = defineProps<{ open: boolean; target: PaymentTarget | null }>()
@@ -53,8 +55,10 @@ const channel = ref('')
 const localNumber = ref('')
 const cardPhone = ref('')
 
-const KIND_LABELS = { course: 'Cours', article: 'Article premium', podcast: 'Podcast premium' }
-const SUCCESS_ACTIONS = { course: 'Accéder au cours', article: "Lire l'article", podcast: 'Écouter le podcast' }
+const KIND_LABELS = { course: 'Cours', article: 'Article premium', podcast: 'Podcast premium', ai_plan: 'Abonnement IA' }
+const SUCCESS_ACTIONS = {
+  course: 'Accéder au cours', article: "Lire l'article", podcast: 'Écouter le podcast', ai_plan: 'Voir mes crédits',
+}
 
 const currency = computed(() => props.target?.currency || 'XOF')
 const priceLabel = computed(() =>
@@ -197,7 +201,9 @@ const pay = async () => {
   if (!props.target || !canSubmit.value) return
   submitting.value = true
   error.value = ''
-  const targetField = props.target.kind === 'course' ? { course_id: props.target.id } : { content_id: props.target.id }
+  const targetField = props.target.kind === 'course'
+    ? { course_id: props.target.id }
+    : props.target.kind === 'ai_plan' ? { ai_plan_id: props.target.id } : { content_id: props.target.id }
   try {
     let result = await initiatePayment({
       ...targetField,
@@ -248,7 +254,10 @@ const retry = () => {
         <div v-if="step === 'success'" class="pay-state">
           <span class="pay-result pay-result--success"><i class="bi bi-check-lg" aria-hidden="true"></i></span>
           <h2 id="pay-modal-title" class="pay-title">Paiement confirmé</h2>
-          <p class="pay-text">
+          <p v-if="target.kind === 'ai_plan'" class="pay-text">
+            Les crédits de l'abonnement <strong>{{ target.title }}</strong> sont disponibles.
+          </p>
+          <p v-else class="pay-text">
             Vous avez maintenant accès à <strong>{{ target.title }}</strong>.
           </p>
           <button class="pub-btn pub-btn--gold" type="button" @click="emit('continue')">
@@ -343,6 +352,10 @@ const retry = () => {
                 <div class="pay-row">
                   <dt><i class="bi bi-bag" aria-hidden="true"></i> Achat</dt>
                   <dd>{{ KIND_LABELS[target.kind] }}</dd>
+                </div>
+                <div v-if="target.detail" class="pay-row">
+                  <dt><i class="bi bi-stars" aria-hidden="true"></i> {{ target.detail.label }}</dt>
+                  <dd>{{ target.detail.value }}</dd>
                 </div>
                 <div v-if="target.author" class="pay-row">
                   <dt><i class="bi bi-person" aria-hidden="true"></i> {{ target.kind === 'course' ? 'Formateur' : 'Auteur' }}</dt>

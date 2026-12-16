@@ -32,6 +32,26 @@ import type {
   CourseSectionCreatePayload,
 } from '../../../types/api';
 import { CourseStatus } from '../../../types/api';
+// Assistant IA (Claude) : la logique est dans components/ai.
+import AiBalanceBar from '../../../components/ai/AiBalanceBar.vue';
+import AiButton from '../../../components/ai/AiButton.vue';
+import AiFieldEditButton from '../../../components/ai/AiFieldEditButton.vue';
+import AiPhotoButton from '../../../components/ai/AiPhotoButton.vue';
+import AiCoursePlanDialog from '../../../components/ai/AiCoursePlanDialog.vue';
+import AiLessonDialog from '../../../components/ai/AiLessonDialog.vue';
+import AiBatchLessonsDialog from '../../../components/ai/AiBatchLessonsDialog.vue';
+import AiSectionEditDialog from '../../../components/ai/AiSectionEditDialog.vue';
+import {
+  applyCoursePlan,
+  courseHasInfo,
+  emptyTextLessons,
+  lessonByKey,
+  otherLessonTitles,
+  quizSources,
+  startedSections,
+} from '../../../components/ai/courseEditorAi';
+import { useAiStore } from '../../../stores/aiAssistant';
+import type { CourseLessonResult, CoursePlanResult, FieldValue, SectionEditResult } from '../../../services/api/ai';
 
 const route = useRoute();
 const router = useRouter();
@@ -693,6 +713,97 @@ const previewLessons = (section: any) => {
 };
 
 // Preview course removed as redundant
+
+// ── Assistant IA (Claude) ──
+// Claude propose, la personne voit l'aperçu et accepte : le texte va dans le
+// formulaire, enregistré comme d'habitude avec « Enregistrer le cours ».
+const ai = useAiStore();
+onMounted(() => { void ai.load(); });
+
+const aiContext = computed(() => ({
+  kind: 'course' as const,
+  title: courseForm.value.title?.trim() || undefined,
+  description: (courseForm.value.short_description || courseForm.value.description || '').trim().slice(0, 1000) || undefined,
+}));
+const aiCourse = computed(() => ({
+  title: courseForm.value.title?.trim() || '',
+  description: (courseForm.value.short_description || courseForm.value.description || '').trim().slice(0, 1000) || undefined,
+  level: courseForm.value.level,
+}));
+const noCourseTitle = computed(() => (courseForm.value.title?.trim() ? null : 'Donnez d’abord un titre au cours (étape 1).'));
+
+// Plan du cours
+const planOpen = ref(false);
+const applyPlan = ({ plan, replaceInfo }: { plan: CoursePlanResult; replaceInfo: boolean }) => {
+  applyCoursePlan(courseForm.value, plan, { replaceInfo, categories: categories.value, isBlankSection: sectionIsBlank });
+  planOpen.value = false;
+  notifySuccess('Plan ajouté à l’éditeur. Relisez-le, puis cliquez sur « Enregistrer le cours ».');
+};
+
+// Une leçon
+const lessonTarget = ref<{ si: number; li: number } | null>(null);
+const targetLesson = computed(() => {
+  const t = lessonTarget.value;
+  return t ? courseForm.value.sections[t.si]?.lessons?.[t.li] : null;
+});
+const targetSection = computed(() => (lessonTarget.value ? courseForm.value.sections[lessonTarget.value.si] : null));
+const lessonAiReason = (lesson: any) => noCourseTitle.value || (lesson.title?.trim() ? null : 'Donnez d’abord un titre à la leçon.');
+const applyLesson = (result: CourseLessonResult) => {
+  const lesson = targetLesson.value;
+  if (!lesson) return;
+  lesson.content = result.content_body;
+  if (result.duration) lesson.duration = result.duration;
+};
+
+// Toutes les leçons vides, l'une après l'autre
+const batchOpen = ref(false);
+const batchLessons = computed(() => emptyTextLessons(courseForm.value));
+const onBatchWritten = ({ key, result }: { key: string; result: CourseLessonResult }) => {
+  const lesson = lessonByKey(courseForm.value, key);
+  if (!lesson) return;
+  lesson.content = result.content_body;
+  if (result.duration) lesson.duration = result.duration;
+};
+
+// Une section (son texte et ses leçons)
+const sectionTarget = ref<number | null>(null);
+const sectionForAi = computed(() => {
+  const section = sectionTarget.value === null ? null : courseForm.value.sections[sectionTarget.value];
+  if (!section) return null;
+  return {
+    title: section.title?.trim() || '',
+    // Seule une section « Texte » a un texte ; les leçons vidéo n'envoient que leur titre.
+    text_content: section.content_type === 'text' ? (section.text_content || '') : undefined,
+    lessons: (section.lessons || []).map((l: any) =>
+      (l.type === 'text' ? { title: l.title || '', content_body: l.content || '' } : { title: l.title || '' })),
+  };
+});
+const applySectionEdit = (result: SectionEditResult['section']) => {
+  const section = sectionTarget.value === null ? null : courseForm.value.sections[sectionTarget.value];
+  if (!section) return;
+  if (result.title?.trim()) section.title = result.title;
+  if (section.content_type === 'text') section.text_content = result.text_content ?? section.text_content;
+  (section.lessons || []).forEach((lesson: any, i: number) => {
+    const proposed = result.lessons[i];
+    if (!proposed) return;
+    if (proposed.title?.trim()) lesson.title = proposed.title;
+    if (lesson.type === 'text') lesson.content = proposed.content_body ?? lesson.content;
+  });
+};
+
+const setField = (field: 'title' | 'short_description' | 'description', value: FieldValue) => {
+  courseForm.value[field] = Array.isArray(value) ? value.join('\n') : value;
+};
+const setList = (field: 'objectives' | 'prerequisites', value: FieldValue) => {
+  const list = (Array.isArray(value) ? value : String(value).split('\n')).map(v => v.trim()).filter(Boolean);
+  courseForm.value[field] = list.length ? list : [''];
+};
+const asText = (value: FieldValue) => (Array.isArray(value) ? value.join('\n') : value);
+const fieldLabel = (prefix: string, title: string | null | undefined) =>
+  (title?.trim() ? `${prefix} « ${title.trim()} »` : prefix).slice(0, 100);
+
+// Sources du quiz ouvert (texte des leçons, tel qu'il est dans l'éditeur)
+const quizAiSources = computed(() => quizSources(courseForm.value, courseSectionId.value));
 </script>
 
 <template>
@@ -768,6 +879,8 @@ const previewLessons = (section: any) => {
       <!-- ─ Form column ─ -->
       <div class="form-col">
 
+        <AiBalanceBar />
+
         <!-- Step error -->
         <div v-if="stepErrors" class="step-error-banner">
           <i class="bi bi-exclamation-circle"></i>
@@ -782,15 +895,28 @@ const previewLessons = (section: any) => {
             <h2>Informations de base</h2>
           </div>
           <div class="card-inner">
+            <div v-if="ai.available" class="ai-cta">
+              <p>Claude peut vous proposer le titre, les objectifs, les sections et les leçons de ce cours.</p>
+              <AiButton action="course_plan" label="Rédiger le plan avec Claude" @click="planOpen = true" />
+            </div>
+
             <div class="field">
               <label for="course-title">Titre du cours <span class="req">*</span></label>
               <input id="course-title" type="text" :class="{ invalid: errors.title }" v-model="courseForm.title" placeholder="Ex : Introduction à l'Ancien Testament">
               <span v-if="errors.title" class="field-error">{{ errors.title }}</span>
+              <div class="ai-inline">
+                <AiFieldEditButton label="Titre du cours" format="text" :value="courseForm.title" :context="aiContext"
+                  @apply="v => setField('title', v)" />
+              </div>
             </div>
 
             <div class="field">
               <label>Description courte</label>
               <textarea v-model="courseForm.short_description" rows="2" placeholder="Ex : Parcourir les grands livres de l'Ancien Testament et leur message"></textarea>
+              <div class="ai-inline">
+                <AiFieldEditButton label="Description courte du cours" format="text" :value="courseForm.short_description"
+                  :context="aiContext" @apply="v => setField('short_description', v)" />
+              </div>
             </div>
 
             <div class="field-row">
@@ -839,6 +965,7 @@ const previewLessons = (section: any) => {
             <div class="field">
               <label>Image du cours</label>
               <FileUploader v-model="courseForm.image_url" category="image" />
+              <AiPhotoButton :query="courseForm.title" @apply="p => courseForm.image_url = p.url" />
             </div>
 
             <div class="field-row">
@@ -864,6 +991,10 @@ const previewLessons = (section: any) => {
             <div class="field">
               <label>Description détaillée</label>
               <textarea v-model="courseForm.description" rows="4" placeholder="Décrivez votre cours en détail"></textarea>
+              <div class="ai-inline">
+                <AiFieldEditButton label="Description détaillée du cours" format="text" :value="courseForm.description"
+                  :context="aiContext" @apply="v => setField('description', v)" />
+              </div>
             </div>
           </div>
         </section>
@@ -884,7 +1015,11 @@ const previewLessons = (section: any) => {
                 <i class="bi bi-x-lg"></i>
               </button>
             </div>
-            <button class="btn-add" @click="addObjective"><i class="bi bi-plus-circle"></i> Ajouter un objectif</button>
+            <div class="list-actions">
+              <button class="btn-add" @click="addObjective"><i class="bi bi-plus-circle"></i> Ajouter un objectif</button>
+              <AiFieldEditButton label="Objectifs d'apprentissage" format="list" :value="courseForm.objectives"
+                :context="aiContext" @apply="v => setList('objectives', v)" />
+            </div>
           </div>
         </section>
 
@@ -902,7 +1037,11 @@ const previewLessons = (section: any) => {
                 <i class="bi bi-x-lg"></i>
               </button>
             </div>
-            <button class="btn-add" @click="addPrerequisite"><i class="bi bi-plus-circle"></i> Ajouter un prérequis</button>
+            <div class="list-actions">
+              <button class="btn-add" @click="addPrerequisite"><i class="bi bi-plus-circle"></i> Ajouter un prérequis</button>
+              <AiFieldEditButton label="Prérequis" format="list" :value="courseForm.prerequisites"
+                :context="aiContext" @apply="v => setList('prerequisites', v)" />
+            </div>
           </div>
         </section>
         </div>
@@ -915,6 +1054,16 @@ const previewLessons = (section: any) => {
             <h2>Contenu du cours</h2>
           </div>
           <div class="card-inner">
+            <div v-if="ai.available" class="ai-cta">
+              <p>Claude peut proposer un plan, puis rédiger les leçons de type texte.</p>
+              <div class="ai-cta-actions">
+                <AiButton action="course_plan" label="Rédiger le plan avec Claude" @click="planOpen = true" />
+                <AiButton action="course_lesson" label="Rédiger toutes les leçons vides" icon="bi-collection"
+                  :disabled-reason="noCourseTitle || (batchLessons.length ? null : 'Aucune leçon de type texte n’est vide.')"
+                  @click="batchOpen = true" />
+              </div>
+            </div>
+
 
             <div v-for="(section, sectionIndex) in courseForm.sections" :key="sectionIndex" class="section-block">
               <!-- Section header -->
@@ -946,6 +1095,11 @@ const previewLessons = (section: any) => {
                     @input="clearError(`section-${sectionIndex}`)"
                   >
                   <span v-if="errors[`section-${sectionIndex}`]" class="field-error">{{ errors[`section-${sectionIndex}`] }}</span>
+                  <div class="ai-inline">
+                    <AiButton action="section_edit" label="Modifier la section avec Claude" icon="bi-magic" size="sm"
+                      :disabled-reason="noCourseTitle || (section.title?.trim() ? null : 'Donnez d’abord un titre à la section.')"
+                      @click="sectionTarget = Number(sectionIndex)" />
+                  </div>
                 </div>
 
                 <div class="field">
@@ -970,6 +1124,10 @@ const previewLessons = (section: any) => {
                 <div v-if="section.content_type === 'text'" class="field">
                   <label>Contenu texte</label>
                   <ContentEditor v-model="section.text_content" compact placeholder="Saisissez le contenu texte de cette section…" />
+                  <div class="ai-inline">
+                    <AiFieldEditButton :label="fieldLabel('Texte de la section', section.title)" format="html"
+                      :value="section.text_content" :context="aiContext" @apply="v => section.text_content = asText(v)" />
+                  </div>
                 </div>
 
                 <!-- Video content -->
@@ -1055,7 +1213,16 @@ const previewLessons = (section: any) => {
                             <span v-if="errors[`lesson-${sectionIndex}-${lessonIndex}`]" class="field-error">{{ errors[`lesson-${sectionIndex}-${lessonIndex}`] }}</span>
                             <small v-else class="field-hint">Lien d'une vidéo YouTube ou Vimeo, par ex. https://www.youtube.com/watch?v=…</small>
                           </template>
-                          <ContentEditor v-else v-model="lesson.content" compact placeholder="Contenu texte de la leçon" />
+                          <template v-else>
+                            <ContentEditor v-model="lesson.content" compact placeholder="Contenu texte de la leçon" />
+                            <div class="ai-inline">
+                              <AiButton action="course_lesson" label="Rédiger avec Claude" size="sm"
+                                :disabled-reason="lessonAiReason(lesson)"
+                                @click="lessonTarget = { si: Number(sectionIndex), li: Number(lessonIndex) }" />
+                              <AiFieldEditButton :label="fieldLabel('Contenu de la leçon', lesson.title)" format="html"
+                                :value="lesson.content" :context="aiContext" @apply="v => lesson.content = asText(v)" />
+                            </div>
+                          </template>
                         </div>
                       </div>
                     </div>
@@ -1183,9 +1350,49 @@ const previewLessons = (section: any) => {
       :key="courseSectionId"
       :section-id="courseSectionId"
       modal-id="testEditorModal"
+      :ai-course-title="courseForm.title"
+      :ai-sources="quizAiSources"
       @saved="onQuizSaved"
       @deleted="onQuizDeleted"
       @close="closeTestModal"
+    />
+
+    <!-- Fenêtres de Claude -->
+    <AiCoursePlanDialog
+      :open="planOpen"
+      :categories="categories"
+      :initial-topic="courseForm.title"
+      :initial-level="courseForm.level"
+      :existing-sections="startedSections(courseForm, sectionIsBlank)"
+      :has-info="courseHasInfo(courseForm)"
+      @close="planOpen = false"
+      @apply="applyPlan"
+    />
+    <AiLessonDialog
+      v-if="targetLesson && targetSection"
+      :open="!!lessonTarget"
+      :course="aiCourse"
+      :section-title="targetSection.title?.trim() || `Section ${(lessonTarget?.si ?? 0) + 1}`"
+      :lesson-title="targetLesson.title?.trim() || ''"
+      :other-lessons="otherLessonTitles(courseForm, targetLesson)"
+      :has-content="!!targetLesson.content?.trim()"
+      @close="lessonTarget = null"
+      @apply="applyLesson"
+    />
+    <AiBatchLessonsDialog
+      :open="batchOpen"
+      :course="aiCourse"
+      :lessons="batchLessons"
+      @close="batchOpen = false"
+      @written="onBatchWritten"
+    />
+    <AiSectionEditDialog
+      v-if="sectionForAi"
+      :open="sectionTarget !== null"
+      :course="{ title: aiCourse.title, description: aiCourse.description }"
+      :section="sectionForAi"
+      @close="sectionTarget = null"
+      @apply="applySectionEdit"
     />
   </div>
 </template>
@@ -2121,6 +2328,37 @@ $yellow-soft: #fefce8;
   font-size: .85rem;
   font-weight: 500;
   i { font-size: 1.1rem; }
+}
+
+/* ── Assistant IA (Claude) ── */
+.ai-cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-bottom: 20px;
+  padding: 12px 16px;
+  border: 1px dashed rgba(109, 40, 217, .35);
+  border-radius: $radius-sm;
+  background: #fbfaff;
+  p { margin: 0; flex: 1 1 260px; font-size: .86rem; color: #4b3a75; }
+}
+.ai-cta-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
+.ai-inline {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+  &:empty { display: none; }
+}
+.list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 /* ── Responsive ── */

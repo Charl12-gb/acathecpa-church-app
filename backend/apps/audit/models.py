@@ -31,6 +31,10 @@ class AuditAction(models.TextChoices):
     CATEGORY_UPDATED = "category.updated", "Catégorie de cours modifiée"
     CATEGORY_DELETED = "category.deleted", "Catégorie de cours supprimée"
     COURSE_QUIZ_ATTEMPT_GRANTED = "course.quiz_attempt_granted", "Tentative supplémentaire accordée à un test"
+    AI_PLAN_CREATED = "ai.plan_created", "Abonnement IA créé"
+    AI_PLAN_UPDATED = "ai.plan_updated", "Abonnement IA modifié"
+    AI_PLAN_DELETED = "ai.plan_deleted", "Abonnement IA supprimé"
+    AI_COSTS_UPDATED = "ai.costs_updated", "Coûts de l'assistant IA modifiés"
 
 
 class AuditLog(models.Model):

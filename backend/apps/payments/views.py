@@ -5,7 +5,8 @@ Mounted at `/api/v1/payments/`.
 
     GET    /config                 What the checkout offers (provider, sandbox,
                                    Mobile Money networks, card).
-    POST   /                       Start a payment for a course OR content.
+    POST   /                       Start a payment for a course, a content OR
+                                   an AI plan (credits of the AI assistant).
                                    With FeexPay: USSD push on the phone, or a
                                    ``payment_url`` (card, Wave, Orange).
     GET    /{payment_id}           Detail (own payments only). A pending FeexPay
@@ -34,6 +35,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.models import User
+from apps.ai_assist.models import AIPlan
+from apps.permissions.permissions import check_permission
 from apps.content.models import Content, ContentStatus
 from apps.courses.models import Course, CourseStatus
 
@@ -66,6 +69,23 @@ def _refusal(errors) -> Response:
     if field and field not in ("non_field_errors", "detail"):
         body["field"] = field
     return Response(body, status=status.HTTP_400_BAD_REQUEST)
+
+
+def _ai_plan_refusal(user, plan_id: int) -> Response | None:
+    """An AI plan is sold only to those who may use the assistant, once it is configured."""
+    from apps.ai_assist import credits as ai_credits
+    from apps.ai_assist.views import AI_NOT_CONFIGURED, FORBIDDEN, PLAN_NOT_FOUND
+
+    if not check_permission(user, "use_ai_assistant"):
+        return Response({"detail": FORBIDDEN, "code": "FORBIDDEN"}, status=status.HTTP_403_FORBIDDEN)
+    if not ai_credits.is_configured():
+        return Response(
+            {"detail": AI_NOT_CONFIGURED, "code": "AI_NOT_CONFIGURED"},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+    if not AIPlan.objects.filter(pk=plan_id, is_active=True).exists():
+        return Response({"detail": PLAN_NOT_FOUND, "code": "PLAN_NOT_FOUND"}, status=status.HTTP_404_NOT_FOUND)
+    return None
 
 
 class PaymentConfigView(APIView):
@@ -113,7 +133,15 @@ class InitiatePaymentView(APIView):
             return Response({"detail": EMAIL_NOT_VERIFIED}, status=status.HTTP_403_FORBIDDEN)
 
         # --- What is bought: the price always comes from the catalogue -------
-        if data.get("course_id"):
+        if data.get("ai_plan_id"):
+            refusal = _ai_plan_refusal(request.user, data["ai_plan_id"])
+            if refusal is not None:
+                return refusal
+            plan = AIPlan.objects.get(pk=data["ai_plan_id"])
+            target = {"ai_plan_id": plan.id}
+            amount = plan.price
+            description = f"ACATHECPA abonnement IA {plan.id}"
+        elif data.get("course_id"):
             course = Course.objects.filter(pk=data["course_id"]).first()
             if not course:
                 return Response({"detail": "Cours introuvable."}, status=status.HTTP_404_NOT_FOUND)

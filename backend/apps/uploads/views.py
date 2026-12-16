@@ -208,88 +208,95 @@ class UploadView(APIView):
         client_category = (
             request.data.get("category") or request.query_params.get("category") or ""
         ).strip().lower() or None
+        return save_upload(request, upload, client_category)
 
-        original_name = upload.name or "file"
-        ext = Path(original_name).suffix.lower().lstrip(".")
 
-        if client_category and client_category not in UPLOAD_FORMATS:
-            return _error(
-                "Type de fichier demandé inconnu : choisissez une image, une vidéo, "
-                "un fichier audio ou un document."
-            )
-        category = client_category or _detect_category(ext)
-        if category is None:
-            # Never store a file of an unknown kind (a web page, a program…).
-            return _error(
-                "Ce type de fichier n'est pas accepté. Envoyez une image, une vidéo, "
-                "un fichier audio ou un document (PDF, Word, PowerPoint, Excel ou texte)."
-            )
+def save_upload(request, upload, client_category: str | None = None) -> Response:
+    """
+    Checks and stores one file (also used by the AI assistant's free photos):
+    201 with its URL, or the refusal (400/403) in French.
+    """
+    original_name = upload.name or "file"
+    ext = Path(original_name).suffix.lower().lstrip(".")
 
-        if not can_upload(request.user, category):
-            return Response(
-                {"detail": "Vous n'avez pas les droits nécessaires pour téléverser ce type de fichier."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        if ext not in ALLOWED_EXTENSIONS[category]:
-            return _error(
-                f"Ce type de fichier n'est pas accepté pour {CATEGORY_LABELS[category]}. "
-                f"Formats acceptés : {format_names(category)}.",
-                allowed=sorted(ALLOWED_EXTENSIONS[category]),
-            )
-
-        content_type = (upload.content_type or "").split(";")[0].strip().lower()
-        if content_type in MARKUP_CONTENT_TYPES:
-            return _error(
-                f"Ce type de fichier n'est pas accepté pour {CATEGORY_LABELS[category]}. "
-                f"Formats acceptés : {format_names(category)}.",
-                allowed=sorted(ALLOWED_EXTENSIONS[category]),
-            )
-
-        if not upload.size:
-            return _error("Ce fichier est vide. Choisissez un autre fichier.")
-
-        max_size = MAX_SIZE_BYTES_BY_CATEGORY[category]
-        if upload.size > max_size:
-            return _error(
-                f"Fichier trop lourd ({human_size(upload.size)}). "
-                f"Taille maximale pour {CATEGORY_LABELS[category]} : {human_size(max_size)}."
-            )
-
-        # The content itself: a web page or an SVG renamed « photo.png » is refused.
-        head = _read_head(upload)
-        if category == "image" and not is_raster_image(head):
-            return _error(
-                "Ce fichier n'est pas une vraie image : son contenu ne correspond à aucun format "
-                f"accepté ({format_names(category)}). Choisissez une autre image."
-            )
-        if is_markup(head):
-            return _error(
-                "Le contenu de ce fichier n'est pas accepté (page web ou dessin SVG). "
-                "Choisissez un autre fichier."
-            )
-
-        safe_stem = _SAFE_NAME_RE.sub("_", Path(original_name).stem)[:60] or "file"
-        unique = uuid.uuid4().hex[:12]
-        final_name = f"{safe_stem}-{unique}.{ext}"
-        relative_path = os.path.join("uploads", category, final_name)
-
-        saved_path = default_storage.save(relative_path, upload)
-        media_path = settings.MEDIA_URL + saved_path
-        if not media_path.startswith("/"):
-            media_path = "/" + media_path
-        # Toujours renvoyer une URL absolue pour qu'elle soit directement
-        # exploitable par <img>/<audio>/<video> sans transformation côté front.
-        absolute_url = request.build_absolute_uri(media_path)
-
-        return Response(
-            {
-                "url": absolute_url,
-                "filename": final_name,
-                "original_name": original_name,
-                "size": upload.size,
-                "content_type": upload.content_type,
-                "category": category,
-            },
-            status=status.HTTP_201_CREATED,
+    if client_category and client_category not in UPLOAD_FORMATS:
+        return _error(
+            "Type de fichier demandé inconnu : choisissez une image, une vidéo, "
+            "un fichier audio ou un document."
         )
+    category = client_category or _detect_category(ext)
+    if category is None:
+        # Never store a file of an unknown kind (a web page, a program…).
+        return _error(
+            "Ce type de fichier n'est pas accepté. Envoyez une image, une vidéo, "
+            "un fichier audio ou un document (PDF, Word, PowerPoint, Excel ou texte)."
+        )
+
+    if not can_upload(request.user, category):
+        return Response(
+            {"detail": "Vous n'avez pas les droits nécessaires pour téléverser ce type de fichier."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    if ext not in ALLOWED_EXTENSIONS[category]:
+        return _error(
+            f"Ce type de fichier n'est pas accepté pour {CATEGORY_LABELS[category]}. "
+            f"Formats acceptés : {format_names(category)}.",
+            allowed=sorted(ALLOWED_EXTENSIONS[category]),
+        )
+
+    content_type = (upload.content_type or "").split(";")[0].strip().lower()
+    if content_type in MARKUP_CONTENT_TYPES:
+        return _error(
+            f"Ce type de fichier n'est pas accepté pour {CATEGORY_LABELS[category]}. "
+            f"Formats acceptés : {format_names(category)}.",
+            allowed=sorted(ALLOWED_EXTENSIONS[category]),
+        )
+
+    if not upload.size:
+        return _error("Ce fichier est vide. Choisissez un autre fichier.")
+
+    max_size = MAX_SIZE_BYTES_BY_CATEGORY[category]
+    if upload.size > max_size:
+        return _error(
+            f"Fichier trop lourd ({human_size(upload.size)}). "
+            f"Taille maximale pour {CATEGORY_LABELS[category]} : {human_size(max_size)}."
+        )
+
+    # The content itself: a web page or an SVG renamed « photo.png » is refused.
+    head = _read_head(upload)
+    if category == "image" and not is_raster_image(head):
+        return _error(
+            "Ce fichier n'est pas une vraie image : son contenu ne correspond à aucun format "
+            f"accepté ({format_names(category)}). Choisissez une autre image."
+        )
+    if is_markup(head):
+        return _error(
+            "Le contenu de ce fichier n'est pas accepté (page web ou dessin SVG). "
+            "Choisissez un autre fichier."
+        )
+
+    safe_stem = _SAFE_NAME_RE.sub("_", Path(original_name).stem)[:60] or "file"
+    unique = uuid.uuid4().hex[:12]
+    final_name = f"{safe_stem}-{unique}.{ext}"
+    relative_path = os.path.join("uploads", category, final_name)
+
+    saved_path = default_storage.save(relative_path, upload)
+    media_path = settings.MEDIA_URL + saved_path
+    if not media_path.startswith("/"):
+        media_path = "/" + media_path
+    # Toujours renvoyer une URL absolue pour qu'elle soit directement
+    # exploitable par <img>/<audio>/<video> sans transformation côté front.
+    absolute_url = request.build_absolute_uri(media_path)
+
+    return Response(
+        {
+            "url": absolute_url,
+            "filename": final_name,
+            "original_name": original_name,
+            "size": upload.size,
+            "content_type": upload.content_type,
+            "category": category,
+        },
+        status=status.HTTP_201_CREATED,
+    )

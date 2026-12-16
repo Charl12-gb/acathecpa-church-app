@@ -49,3 +49,12 @@ FEEXPAY_SANDBOX = True
 # Cache en mémoire : chaque test repart d'un cache vide (conftest.py), sans
 # fichiers sur disque.
 CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+
+# Assistant IA : jamais de clé réelle ni d'appel réseau dans les tests (chaque
+# test règle ce dont il a besoin ; les appels à Claude et Pexels sont simulés).
+ANTHROPIC_API_KEY = ""
+AI_MODEL = "claude-opus-5-5"
+PEXELS_API_KEY = ""
+AI_PROVIDER = ""
+AI_SIMULATION_ALLOWED = False
+AI_SIMULATION_DELAY_SECONDS = 0

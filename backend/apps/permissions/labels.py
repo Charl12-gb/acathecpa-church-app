@@ -17,6 +17,7 @@ CATEGORY_TITLES = {
     "Course Assessment": "Évaluations",
     "Content Management": "Articles et podcasts",
     "Live Sessions": "Sessions en direct",
+    "AI Assistant": "Assistant IA",
 }
 
 PERMISSION_TITLES = {
@@ -86,6 +87,9 @@ PERMISSION_TITLES = {
     "delete_live_session": "Supprimer une session en direct (ses cours)",
     "view_live_sessions_for_course": "Voir les sessions d'un cours (suivi ou publié)",
     "view_live_session_detail": "Voir le détail d'une session (cours suivi ou publié)",
+    # Assistant IA
+    "use_ai_assistant": "Utiliser l'assistant IA",
+    "manage_ai_settings": "Gérer l'assistant IA : abonnements et coûts",
 }
 
 
