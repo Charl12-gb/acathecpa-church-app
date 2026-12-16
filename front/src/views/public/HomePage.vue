@@ -10,6 +10,7 @@ import { useAuthStore } from '../../stores/auth'
 import { PARTNERS, TESTIMONIALS } from '../../config'
 import logoMark from '../../assets/logo-mark.png'
 import { vReveal } from '../../directives/reveal'
+import BioTooltip from '../../components/ui/BioTooltip.vue'
 import type { Course, TeamMember } from '../../types/api'
 import type { PublicStats } from '../../types/api/authTypes'
 
@@ -434,8 +435,8 @@ onBeforeUnmount(() => {
               <i class="bi bi-camera-video tile-icon tile-icon--gold" aria-hidden="true"></i>
               <h3 class="tile-title display">Sessions en direct</h3>
               <p class="tile-text">
-                Retrouvez vos formateurs en visioconférence, posez vos questions et recevez un rappel par email
-                avant chaque session.
+                Retrouvez vos formateurs en visioconférence, posez vos questions et soyez prévenu par email
+                quand une session est programmée ou déplacée.
               </p>
             </div>
             <div class="live-mock" aria-hidden="true">
@@ -520,7 +521,15 @@ onBeforeUnmount(() => {
           <h2 class="section-title display">Des personnes engagées pour votre formation</h2>
         </div>
         <div v-reveal class="cards-row cards-row--team">
-          <article v-for="(member, i) in teamMembers" :key="member.id" class="team-card lift">
+          <!-- Biographie complète dans une infobulle : survol, focus au clavier ou toucher. -->
+          <BioTooltip
+            v-for="(member, i) in teamMembers"
+            :key="member.id"
+            tag="article"
+            class="team-card lift"
+            :text="member.bio"
+            :title="member.name"
+          >
             <div class="team-photo" :class="`team-photo--${i % 3}`">
               <img v-if="member.photo_url" :src="resolveMediaUrl(member.photo_url)" :alt="member.name" loading="lazy" />
               <span v-else aria-hidden="true">{{ initials(member.name) }}</span>
@@ -533,7 +542,12 @@ onBeforeUnmount(() => {
               <a v-if="member.social_links.facebook" :href="member.social_links.facebook" target="_blank" rel="noopener" :aria-label="`Facebook de ${member.name}`"><i class="bi bi-facebook"></i></a>
               <a v-if="member.social_links.email" :href="`mailto:${member.social_links.email}`" :aria-label="`Écrire à ${member.name}`"><i class="bi bi-envelope-fill"></i></a>
             </div>
-          </article>
+            <p v-if="member.bio?.trim()" class="team-bio-hint">
+              <i class="bi bi-info-circle" aria-hidden="true"></i>
+              <span class="team-bio-hint-hover">Survolez la carte pour lire sa biographie</span>
+              <span class="team-bio-hint-touch">Touchez la carte pour lire sa biographie</span>
+            </p>
+          </BioTooltip>
         </div>
       </div>
     </section>
@@ -1891,6 +1905,26 @@ $ease: cubic-bezier(0.2, 0.7, 0.2, 1);
   margin: 6px 0 0;
   font-size: 15px;
   color: $muted;
+}
+.team-bio-hint {
+  margin: 14px 0 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: $teal-ink;
+}
+.team-bio-hint-touch {
+  display: none;
+}
+// Écrans tactiles (pas de survol) : « Touchez la carte… ».
+@media (hover: none) {
+  .team-bio-hint-hover {
+    display: none;
+  }
+  .team-bio-hint-touch {
+    display: inline;
+  }
 }
 .team-socials {
   margin-top: 14px;

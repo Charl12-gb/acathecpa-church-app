@@ -140,12 +140,16 @@ DATABASES = {
 # --------------------------------------------------------------------------- #
 AUTH_USER_MODEL = "accounts.User"
 
+# Règles de Django avec des messages français (config/password_validators.py).
+# Appliquées à l'inscription, au changement et à la réinitialisation du mot de
+# passe et au premier mot de passe d'un compte invité (apps/accounts/views_auth.py).
 AUTH_PASSWORD_VALIDATORS = [
-    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
-    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
+    {"NAME": "config.password_validators.UserAttributeSimilarityValidator",
+     "OPTIONS": {"user_attributes": ("email", "name", "phone")}},
+    {"NAME": "config.password_validators.MinimumLengthValidator",
      "OPTIONS": {"min_length": 8}},
-    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
-    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+    {"NAME": "config.password_validators.CommonPasswordValidator"},
+    {"NAME": "config.password_validators.NumericPasswordValidator"},
 ]
 
 
@@ -153,8 +157,10 @@ AUTH_PASSWORD_VALIDATORS = [
 # REST Framework
 # --------------------------------------------------------------------------- #
 REST_FRAMEWORK = {
+    # Jetons liés au mot de passe : un changement de mot de passe ferme les
+    # sessions des autres appareils (voir config/auth_tokens.py).
     "DEFAULT_AUTHENTICATION_CLASSES": (
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "config.auth_tokens.PasswordBoundJWTAuthentication",
     ),
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.IsAuthenticated",
@@ -166,6 +172,8 @@ REST_FRAMEWORK = {
     ),
     "DEFAULT_PAGINATION_CLASS": None,
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    # Messages d'erreur en français (« introuvable », session expirée).
+    "EXCEPTION_HANDLER": "config.exceptions.api_exception_handler",
 }
 
 SIMPLE_JWT = {
@@ -275,6 +283,26 @@ FEEXPAY_CHANNELS = env_list(
 )
 FEEXPAY_CARD_ENABLED = env_bool("FEEXPAY_CARD_ENABLED", True)
 FEEXPAY_TIMEOUT_SECONDS = int(env("FEEXPAY_TIMEOUT_SECONDS", "30"))
+
+
+# --------------------------------------------------------------------------- #
+# Cache (compteurs anti-abus de la connexion et du formulaire de contact,
+# chiffres de l'accueil, page /documentation)
+# --------------------------------------------------------------------------- #
+# Fichiers sur disque : partagés par tous les processus de l'API (en production,
+# plusieurs processus tournent ; un cache en mémoire compterait par processus).
+# CACHE_DIR vide : dossier tmp/cache de l'API (tmp/ est conservé d'un déploiement
+# à l'autre). Un chemin relatif part du dossier de l'API.
+CACHE_DIR = Path(env("CACHE_DIR", "tmp/cache"))
+if not CACHE_DIR.is_absolute():
+    CACHE_DIR = BASE_DIR / CACHE_DIR
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+        "LOCATION": str(CACHE_DIR),
+        "OPTIONS": {"MAX_ENTRIES": 5000},
+    }
+}
 
 
 # --------------------------------------------------------------------------- #

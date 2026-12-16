@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from .models import TeamMember
-from .validators import clean_social_links
+from .validators import clean_photo_url, clean_social_links
 
 
 class TeamMemberSerializer(serializers.ModelSerializer):
@@ -20,3 +20,10 @@ class TeamMemberSerializer(serializers.ModelSerializer):
 
     def validate_social_links(self, value):
         return clean_social_links(value)
+
+    def validate_photo_url(self, value):
+        # Une photo déjà enregistrée reste acceptée telle quelle (anciennes fiches).
+        if self.instance is not None and value == self.instance.photo_url:
+            return value
+        return clean_photo_url(value)
+

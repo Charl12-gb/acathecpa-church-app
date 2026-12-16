@@ -12,13 +12,15 @@ from django.db import models
 
 
 class LiveSessionStatus(models.TextChoices):
-    SCHEDULED = "scheduled", "Scheduled"
-    LIVE = "live", "Live"
-    ENDED = "ended", "Ended"
+    SCHEDULED = "scheduled", "Programmée"
+    LIVE = "live", "En direct"
+    ENDED = "ended", "Terminée"
 
 
 class LiveSession(models.Model):
     id = models.BigAutoField(primary_key=True)
+    # Sans formation : la session n'est visible que si elle est ouverte à tous
+    # (open_to_all). Une session dont la formation a été supprimée reste privée.
     course = models.ForeignKey(
         "courses.Course",
         on_delete=models.SET_NULL,
@@ -27,6 +29,7 @@ class LiveSession(models.Model):
         null=True,
         blank=True,
     )
+    open_to_all = models.BooleanField(default=False)
     title = models.CharField(max_length=255)
     description = models.TextField(blank=True, null=True)
     scheduled_for = models.DateTimeField()
@@ -42,9 +45,13 @@ class LiveSession(models.Model):
     )
     actual_started_at = models.DateTimeField(blank=True, null=True)
     actual_ended_at = models.DateTimeField(blank=True, null=True)
+    # Toujours générée par l'API (jamais choisie par l'animateur) : voir jitsi.new_room_name.
     meeting_room_name = models.CharField(
         max_length=255, unique=True, blank=True, null=True
     )
+    # Limites d'envoi : sessions ouvertes créées par heure, emails « déplacée » rapprochés.
+    created_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    moved_notified_at = models.DateTimeField(blank=True, null=True)
 
     class Meta:
         db_table = "live_sessions"

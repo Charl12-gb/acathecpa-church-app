@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, computed, provide, onBeforeUnmount } from 'vue'
+import { ref, computed, provide, watch, onMounted, onBeforeUnmount } from 'vue'
 import { RouterView, RouterLink, useRoute } from 'vue-router'
 // @ts-ignore Vetur false positive on Vue SFC default export
 import DashboardSidebar from './DashboardSidebar.vue'
+import UserAvatar from './UserAvatar.vue'
 import { useAuthStore } from '../../stores/auth'
 import { resendVerification } from '../../services/api/auth'
 import { getApiErrorMessage } from '../../services/api/errors'
@@ -24,10 +25,21 @@ const startCooldown = (seconds = 60) => {
     if (resendCooldown.value <= 0) clearInterval(cooldownTimer)
   }, 1000)
 }
+const ALREADY_CONFIRMED = /déjà confirmée/i
 const resend = async () => {
   resending.value = true
   try {
-    resendMessage.value = (await resendVerification()).message
+    const { message } = await resendVerification()
+    if (ALREADY_CONFIRMED.test(message)) {
+      // Adresse confirmée entre-temps (sur un autre appareil) : compte relu, bandeau masqué.
+      await authStore.refreshMe().catch(() => undefined)
+      if (authStore.user && authStore.user.email_verified === false) {
+        authStore.user.email_verified = true
+      }
+      resendMessage.value = ''
+      return
+    }
+    resendMessage.value = message
     startCooldown()
   } catch (error) {
     resendMessage.value = getApiErrorMessage(error, "L'envoi a échoué, réessayez dans un instant.")
@@ -39,8 +51,27 @@ onBeforeUnmount(() => clearInterval(cooldownTimer))
 const currentUser = computed(() => authStore.user)
 const route = useRoute()
 
+// Menu latéral : ouvert par-dessus la page sur téléphone ; réductible sur ordinateur
+// (choix gardé d'une visite à l'autre).
 const mobileMenuOpen = ref(false)
 provide('mobileMenuOpen', mobileMenuOpen)
+const COLLAPSED_KEY = 'sidebarCollapsed'
+const sidebarCollapsed = ref(localStorage.getItem(COLLAPSED_KEY) === '1')
+provide('sidebarCollapsed', sidebarCollapsed)
+watch(sidebarCollapsed, value => localStorage.setItem(COLLAPSED_KEY, value ? '1' : '0'))
+
+// Menu ouvert sur téléphone : la page derrière ne défile pas ; Échap le ferme.
+watch(mobileMenuOpen, open => {
+  document.body.style.overflow = open ? 'hidden' : ''
+})
+const onKeydown = (event: KeyboardEvent) => {
+  if (event.key === 'Escape' && mobileMenuOpen.value) mobileMenuOpen.value = false
+}
+onMounted(() => document.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onKeydown)
+  document.body.style.overflow = ''
+})
 
 const handleLogout = async () => {
   const result = await Swal.fire({
@@ -69,6 +100,26 @@ interface PageInfo {
   section?: Breadcrumb
 }
 
+// Page d'où l'on vient (Vue Router la garde dans l'historique, même après un rechargement).
+const previousPath = ref('')
+watch(
+  () => route.fullPath,
+  () => {
+    const back = (window.history.state as { back?: unknown } | null)?.back
+    previousPath.value = typeof back === 'string' ? back : ''
+  },
+  { immediate: true },
+)
+
+// L'éditeur et la liste des étudiants d'un cours s'ouvrent depuis « Gérer les cours »
+// ou depuis « Tous les cours » (admin) : le fil d'Ariane suit la page d'origine.
+const courseListSection = computed<Breadcrumb>(() => {
+  const back = previousPath.value
+  if (/^\/all-courses(?:[?#]|$)/.test(back)) return { label: 'Tous les cours', to: back }
+  if (/^\/manage-courses(?:[?#]|$)/.test(back)) return { label: 'Gérer les cours', to: back }
+  return { label: 'Gérer les cours', to: '/manage-courses' }
+})
+
 // Titre et rubrique de chaque page privée (fil d'Ariane : Tableau de bord > rubrique > page).
 const pages = computed<Record<string, PageInfo>>(() => {
   const editing = !!route.params.id
@@ -91,13 +142,10 @@ const pages = computed<Record<string, PageInfo>>(() => {
     },
     'student-live-sessions': { title: 'Sessions en direct', section: { label: 'Étudiant' } },
     'professor-courses': { title: 'Gérer les cours', section: { label: 'Professeur' } },
-    'course-students': {
-      title: 'Étudiants du cours',
-      section: { label: 'Gérer les cours', to: '/manage-courses' },
-    },
+    'course-students': { title: 'Étudiants du cours', section: courseListSection.value },
     'course-editor': {
       title: editing ? 'Modifier le cours' : 'Nouveau cours',
-      section: { label: 'Gérer les cours', to: '/manage-courses' },
+      section: courseListSection.value,
     },
     'live-sessions': { title: 'Sessions en direct', section: { label: 'Professeur' } },
     'live-session': {
@@ -154,16 +202,27 @@ export default {
 </script>
 
 <template>
-  <div class="dashboard-wrapper">
+  <div class="dashboard-wrapper" :class="{ 'sidebar-is-collapsed': sidebarCollapsed }">
     <DashboardSidebar />
+    <!-- Téléphone : fond assombri sous le menu ; un toucher à côté le ferme. -->
+    <Transition name="backdrop">
+      <div v-if="mobileMenuOpen" class="sidebar-backdrop d-lg-none" aria-hidden="true" @click="mobileMenuOpen = false"></div>
+    </Transition>
 
     <!-- Main Content Area -->
     <div class="dashboard-main">
       <!-- Topbar -->
       <header class="dashboard-topbar">
         <div class="topbar-left">
-          <button class="btn-mobile-menu d-lg-none" @click="mobileMenuOpen = !mobileMenuOpen">
-            <i class="bi bi-list"></i>
+          <button
+            type="button"
+            class="btn-mobile-menu d-lg-none"
+            aria-label="Ouvrir le menu"
+            aria-controls="dashboard-sidebar"
+            :aria-expanded="mobileMenuOpen"
+            @click="mobileMenuOpen = !mobileMenuOpen"
+          >
+            <i class="bi bi-list" aria-hidden="true"></i>
           </button>
           <h1 class="topbar-title">{{ pageTitle }}</h1>
         </div>
@@ -182,9 +241,7 @@ export default {
               data-bs-toggle="dropdown"
               aria-expanded="false"
             >
-              <div class="user-avatar">
-                <i class="bi bi-person-fill"></i>
-              </div>
+              <UserAvatar :name="currentUser?.name" :avatar-url="currentUser?.avatar_url" :size="32" />
               <span class="user-name d-none d-md-inline">{{ currentUser?.name }}</span>
               <i class="bi bi-chevron-down ms-1 small"></i>
             </button>
@@ -227,11 +284,13 @@ export default {
         <div v-if="authStore.user && authStore.user.email_verified === false" class="verify-banner" role="status">
           <i class="bi bi-envelope-exclamation"></i>
           <span v-if="resendMessage">{{ resendMessage }}</span>
+          <!-- Vrai dans tous les cas : un compte créé par un admin avec un mot de passe n'a reçu aucun lien. -->
           <span v-else>
-            Confirmez votre adresse email<span class="d-none d-md-inline"> : un lien a été envoyé à <strong>{{ authStore.user.email }}</strong></span>.
+            Votre adresse email <strong class="d-none d-md-inline">{{ authStore.user.email }}</strong>
+            n'est pas encore confirmée.
           </span>
           <button type="button" class="btn btn-sm btn-outline-dark" :disabled="resending || resendCooldown > 0" @click="resend">
-            {{ resendCooldown > 0 ? `Renvoyer (${resendCooldown} s)` : 'Renvoyer le lien' }}
+            {{ resendCooldown > 0 ? `Envoyer le lien (${resendCooldown} s)` : 'Envoyer le lien de confirmation' }}
           </button>
         </div>
         <RouterView />
@@ -265,6 +324,18 @@ export default {
 }
 
 $sidebar-width: 250px;
+$sidebar-collapsed: 68px;
+
+.sidebar-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1035; // au-dessus de la barre du haut, sous le menu
+  background: rgba(15, 23, 42, 0.5);
+}
+.backdrop-enter-active,
+.backdrop-leave-active { transition: opacity 0.25s ease; }
+.backdrop-enter-from,
+.backdrop-leave-to { opacity: 0; }
 
 .dashboard-wrapper {
   display: flex;
@@ -275,6 +346,7 @@ $sidebar-width: 250px;
 .dashboard-main {
   flex: 1;
   margin-left: $sidebar-width;
+  .sidebar-is-collapsed & { margin-left: $sidebar-collapsed; }
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -345,17 +417,6 @@ $sidebar-width: 250px;
   &:hover { border-color: #d0d7e3; background: #f8f9fb; }
 }
 
-.user-avatar {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #2453a7, #2f6ed8);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #fff;
-  font-size: 0.9rem;
-}
 
 .user-name {
   font-size: 0.875rem;
@@ -431,7 +492,8 @@ $sidebar-width: 250px;
 
 // Mobile
 @media (max-width: 991.98px) {
-  .dashboard-main {
+  .dashboard-main,
+  .sidebar-is-collapsed .dashboard-main {
     margin-left: 0;
   }
 }

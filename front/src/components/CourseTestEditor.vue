@@ -50,16 +50,25 @@
                     <textarea class="form-control" v-model="test.description" rows="3" placeholder="Consignes données aux étudiants"></textarea>
                   </div>
                   <div class="mb-3">
-                    <label class="form-label">Durée (minutes)</label>
-                    <input type="number" class="form-control" v-model.number="test.duration_minutes" min="1" required>
+                    <label class="form-label" for="quiz-duration">Durée (minutes)</label>
+                    <input id="quiz-duration" type="number" class="form-control" :class="{ 'is-invalid': fieldErrors.duration_minutes }"
+                      v-model.number="test.duration_minutes" min="1" step="1" placeholder="Sans limite">
+                    <div v-if="fieldErrors.duration_minutes" class="invalid-feedback">{{ fieldErrors.duration_minutes }}</div>
+                    <div v-else class="form-text">Laissez vide pour ne pas limiter le temps.</div>
                   </div>
                   <div class="mb-3">
-                    <label class="form-label">Score minimum (%)</label>
-                    <input type="number" class="form-control" v-model.number="test.passing_score" min="0" max="100" required>
+                    <label class="form-label" for="quiz-passing-score">Score minimum (%)</label>
+                    <input id="quiz-passing-score" type="number" class="form-control" :class="{ 'is-invalid': fieldErrors.passing_score }"
+                      v-model.number="test.passing_score" min="0" max="100" step="1" required>
+                    <div v-if="fieldErrors.passing_score" class="invalid-feedback">{{ fieldErrors.passing_score }}</div>
+                    <div v-else class="form-text">De 0 à 100 %.</div>
                   </div>
                   <div class="mb-3">
-                    <label class="form-label">Nombre de tentatives maximum</label>
-                    <input type="number" class="form-control" v-model.number="test.max_attempts" min="1" required>
+                    <label class="form-label" for="quiz-max-attempts">Nombre de tentatives maximum</label>
+                    <input id="quiz-max-attempts" type="number" class="form-control" :class="{ 'is-invalid': fieldErrors.max_attempts }"
+                      v-model.number="test.max_attempts" min="1" step="1" placeholder="Illimité">
+                    <div v-if="fieldErrors.max_attempts" class="invalid-feedback">{{ fieldErrors.max_attempts }}</div>
+                    <div v-else class="form-text">Laissez vide pour des tentatives illimitées.</div>
                   </div>
                 </div>
               </div>
@@ -76,7 +85,7 @@
                       <ul class="dropdown-menu">
                         <li><button class="dropdown-item" @click="addQuestion('multiple_choice')"><i class="bi bi-list-check me-2"></i>Choix multiple</button></li>
                         <li><button class="dropdown-item" @click="addQuestion('true-false')"><i class="bi bi-check2-circle me-2"></i>Vrai/Faux</button></li>
-                        <li><button class="dropdown-item" @click="addQuestion('essay')"><i class="bi bi-text-paragraph me-2"></i>Question ouverte</button></li>
+                        <li><button class="dropdown-item" @click="addQuestion('essay')"><i class="bi bi-text-paragraph me-2"></i>Réponse libre</button></li>
                       </ul>
                     </div>
                   </div>
@@ -169,11 +178,13 @@
                     <div v-if="question.question_type === 'essay'" class="mb-3">
                       <div class="alert alert-info">
                         <i class="bi bi-info-circle me-2"></i>
-                        Cette question sera évaluée manuellement par l'enseignant.
+                        Réponse libre : l'étudiant écrit sa réponse, elle n'entre pas dans la note.
+                        Vous pourrez la lire dans la page Étudiants du cours.
                       </div>
                     </div>
 
-                    <div class="row g-3">
+                    <!-- A free answer is not graded: no points to give. -->
+                    <div v-if="question.question_type !== 'essay'" class="row g-3">
                       <div class="col-md-6">
                         <label class="form-label">Points</label>
                         <input type="number" class="form-control" v-model.number="question.points" min="1" required>
@@ -187,6 +198,15 @@
         </div>
 
         <div class="modal-footer">
+          <button
+            v-if="test.id"
+            type="button"
+            class="btn btn-outline-danger me-auto"
+            :disabled="isLoading || saving"
+            @click="deleteQuiz"
+          >
+            <i class="bi bi-trash me-2"></i>Supprimer le quiz
+          </button>
           <button type="button" class="btn btn-secondary" :disabled="saving" @click="close">
             Annuler
           </button>
@@ -215,6 +235,7 @@ import {
   getCourseTestBySectionId,
   createCourseTest,
   updateCourseTest,
+  deleteCourseTest,
   createTestQuestion,
   updateTestQuestion,
   deleteTestQuestion
@@ -222,7 +243,6 @@ import {
 import type {
   CourseTest,
   TestQuestion,
-  CourseTestCreatePayload,
 } from '../types/api';
 import { confirmAction, notifyError, notifySuccess } from '../services/ui/feedback';
 import { getApiErrorMessage } from '../services/api/errors';
@@ -237,9 +257,9 @@ const props = withDefaults(defineProps<Props>(), {
   modalId: 'testEditorModal'
 });
 
-// `saved` lets the course editor refresh its summary of this section's quiz;
-// `close` asks it to remove the window.
-const emit = defineEmits<{ (e: 'saved', test: CourseTest): void; (e: 'close'): void }>();
+// `saved` / `deleted` let the course editor refresh its summary of this
+// section's quiz; `close` asks it to remove the window.
+const emit = defineEmits<{ (e: 'saved', test: CourseTest): void; (e: 'deleted'): void; (e: 'close'): void }>();
 
 // Closing is always possible, except while the quiz is being saved.
 const saving = ref(false);
@@ -261,13 +281,15 @@ interface FormTestQuestion {
   correct_answer?: boolean;
 }
 
+// Empty duration: no time limit. Empty attempts: unlimited (same meaning as the API).
+type FormNumber = number | null | '';
 const test = ref<{
   id?: number;
   title: string;
   description: string;
-  duration_minutes: number;
-  passing_score: number;
-  max_attempts: number;
+  duration_minutes: FormNumber;
+  passing_score: FormNumber;
+  max_attempts: FormNumber;
   questions: FormTestQuestion[];
 }>({
   title: 'Nouveau Quiz',
@@ -277,6 +299,36 @@ const test = ref<{
   max_attempts: 3,
   questions: [],
 });
+
+const isEmpty = (value: FormNumber) => value === null || value === '' || value === undefined;
+
+// Bounds of the quiz settings (the API checks the same ones).
+const fieldErrors = computed(() => {
+  const errors: Record<string, string> = {};
+  const { duration_minutes: duration, passing_score: score, max_attempts: attempts } = test.value;
+  if (!isEmpty(duration) && !(Number.isInteger(duration) && (duration as number) >= 1)) {
+    errors.duration_minutes = 'Au moins 1 minute, ou laissez vide pour ne pas limiter le temps.';
+  }
+  if (isEmpty(score) || !(Number.isInteger(score) && (score as number) >= 0 && (score as number) <= 100)) {
+    errors.passing_score = 'Indiquez un score entre 0 et 100 %.';
+  }
+  if (!isEmpty(attempts) && !(Number.isInteger(attempts) && (attempts as number) >= 1)) {
+    errors.max_attempts = 'Au moins 1 tentative, ou laissez vide pour des tentatives illimitées.';
+  }
+  return errors;
+});
+
+// A « Vrai/Faux » question is stored as a choice between « Vrai » and « Faux »:
+// recognised as such when the quiz is opened again.
+const norm = (text: string | undefined) => (text || '').trim().toLowerCase();
+const trueFalseAnswer = (q: TestQuestion): boolean | null => {
+  const options = q.options || [];
+  if (q.question_type !== 'multiple_choice' || options.length !== 2) return null;
+  const yes = options.find(o => ['vrai', 'true'].includes(norm(o.text)));
+  const no = options.find(o => ['faux', 'false'].includes(norm(o.text)));
+  if (!yes || !no || yes.is_correct === no.is_correct) return null;
+  return !!yes.is_correct;
+};
 
 const isFormValid = computed(() => {
   if (!test.value.title.trim()) return false;
@@ -320,30 +372,31 @@ const loadTest = async () => {
       return;
     }
     
+    // The saved values, as saved: 0 % stays 0 %, empty stays empty.
     test.value = {
       id: fetchedTest.id,
       title: fetchedTest.title,
       description: fetchedTest.description ?? '',
-      duration_minutes: fetchedTest.duration_minutes || 60,
-      passing_score: fetchedTest.passing_score || 70,
-      max_attempts: fetchedTest.max_attempts || 3,
+      duration_minutes: fetchedTest.duration_minutes || null,
+      passing_score: fetchedTest.passing_score ?? 70,
+      max_attempts: fetchedTest.max_attempts || null,
       questions: (fetchedTest.questions || []).map((q: TestQuestion) => {
+        const trueFalse = trueFalseAnswer(q);
         const formQuestion: FormTestQuestion = {
           id: q.id,
           question_text: q.question_text,
-          question_type: q.question_type === 'multiple_choice' ? 'multiple_choice' : 'essay',
+          question_type: trueFalse !== null ? 'true-false' : q.question_type === 'multiple_choice' ? 'multiple_choice' : 'essay',
           points: q.points || 1,
         };
-        
-        if (formQuestion.question_type === 'multiple_choice') {
+
+        if (trueFalse !== null) {
+          formQuestion.correct_answer = trueFalse;
+        } else if (formQuestion.question_type === 'multiple_choice') {
           formQuestion.options = q.options && q.options.length > 0
             ? q.options.map(opt => ({ text: opt.text, is_correct: opt.is_correct }))
             : [{ text: '', is_correct: false }, { text: '', is_correct: false }];
-        } else if (formQuestion.question_type === 'true-false') {
-          const trueOption = q.options?.find(opt => opt.text.toLowerCase() === 'vrai' || opt.text.toLowerCase() === 'true');
-          formQuestion.correct_answer = trueOption?.is_correct || false;
         }
-        
+
         return formQuestion;
       }),
     };
@@ -364,7 +417,7 @@ const getQuestionTypeLabel = (type: string) => {
   const labels = {
     'multiple_choice': 'Choix multiple',
     'true-false': 'Vrai/Faux',
-    'essay': 'Question ouverte'
+    'essay': 'Réponse libre'
   };
   return labels[type as keyof typeof labels] || type;
 };
@@ -458,12 +511,48 @@ const prepareQuestionForAPI = (question: FormTestQuestion) => {
   }
 };
 
+// Empty fields are sent as null: no time limit, unlimited attempts.
+const settingsPayload = () => ({
+  duration_minutes: isEmpty(test.value.duration_minutes) ? null : test.value.duration_minutes,
+  passing_score: test.value.passing_score,
+  max_attempts: isEmpty(test.value.max_attempts) ? null : test.value.max_attempts,
+});
+
+// The whole quiz, with its questions. Students' progress is recalculated by the server.
+const deleteQuiz = async () => {
+  if (!test.value.id) return;
+  const confirmed = await confirmAction({
+    title: 'Supprimer ce quiz ?',
+    text: 'Le quiz et toutes ses questions seront supprimés définitivement. La progression des étudiants inscrits sera recalculée sans ce quiz.',
+    confirmText: 'Supprimer le quiz',
+    danger: true,
+  });
+  if (!confirmed) return;
+  saving.value = true;
+  error.value = null;
+  try {
+    await deleteCourseTest(test.value.id);
+    notifySuccess('Quiz supprimé.');
+    emit('deleted');
+    saving.value = false;
+    emit('close');
+  } catch (err) {
+    error.value = getApiErrorMessage(err, 'Le quiz n’a pas pu être supprimé. Réessayez dans un instant.');
+  } finally {
+    saving.value = false;
+  }
+};
+
 const saveTest = async () => {
   if (!props.sectionId) {
     error.value = 'Enregistrez d’abord le cours pour pouvoir créer le quiz de cette section.';
     return;
   }
 
+  if (Object.keys(fieldErrors.value).length) {
+    error.value = 'Corrigez les paramètres du quiz signalés en rouge.';
+    return;
+  }
   if (!isFormValid.value) {
     error.value = test.value.questions.length === 0
       ? 'Ajoutez au moins une question.'
@@ -482,9 +571,7 @@ const saveTest = async () => {
       const testPayload: any = {
         title: test.value.title,
         description: test.value.description as string | undefined,
-        duration_minutes: test.value.duration_minutes,
-        passing_score: test.value.passing_score,
-        max_attempts: test.value.max_attempts,
+        ...settingsPayload(),
       };
 
       savedTest = await updateCourseTest(test.value.id, testPayload);
@@ -504,14 +591,12 @@ const saveTest = async () => {
       }
 
     } else {
-      const testPayload: CourseTestCreatePayload = {
+      const testPayload: any = {
         title: test.value.title,
         description: test.value.description || undefined,
-        duration_minutes: test.value.duration_minutes,
-        passing_score: test.value.passing_score,
-        max_attempts: test.value.max_attempts,
+        ...settingsPayload(),
         section_id: props.sectionId,
-        questions: [], 
+        questions: [],
       };
 
       savedTest = await createCourseTest(props.sectionId, testPayload);

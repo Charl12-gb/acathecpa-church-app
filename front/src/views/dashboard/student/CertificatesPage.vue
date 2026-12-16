@@ -233,7 +233,7 @@ const handleShareCertificate = async (cert: CertificateDisplay) => {
 </template>
 
 <style scoped lang="scss">
-@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700&family=Lato:wght@300;400;700&display=swap');
+/* Pas de police chargée depuis un site extérieur : serif du système pour l'aperçu. */
 
 .certificates-page {
   max-width: 1100px;
@@ -304,7 +304,7 @@ const handleShareCertificate = async (cert: CertificateDisplay) => {
 
 .cert-full-watermark {
   position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
-  font-size: 6rem; font-family: 'Playfair Display', serif; color: rgba(180,160,100,0.04);
+  font-size: 6rem; font-family: 'Playfair Display', Georgia, 'Times New Roman', serif; color: rgba(180,160,100,0.04);
   font-weight: 700; pointer-events: none; white-space: nowrap;
 }
 .cert-full-content {
@@ -312,10 +312,10 @@ const handleShareCertificate = async (cert: CertificateDisplay) => {
   align-items: center; justify-content: center; text-align: center; z-index: 2;
 }
 .cert-full-institution { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 5px; color: #b8860b; font-weight: 700; margin-bottom: 4px; }
-.cert-full-title { font-family: 'Playfair Display', serif; font-size: 2rem; font-weight: 700; color: #1a2332; margin-bottom: 12px; }
+.cert-full-title { font-family: 'Playfair Display', Georgia, 'Times New Roman', serif; font-size: 2rem; font-weight: 700; color: #1a2332; margin-bottom: 12px; }
 .cert-full-divider { width: 60px; height: 2px; background: linear-gradient(90deg, transparent, #b8860b, transparent); margin: 0 auto 14px; }
 .cert-full-label { font-size: 0.65rem; color: #9ca3af; margin-bottom: 4px; }
-.cert-full-name { font-family: 'Playfair Display', serif; font-size: 1.6rem; color: #1a2332; font-weight: 700; margin-bottom: 14px; }
+.cert-full-name { font-family: 'Playfair Display', Georgia, 'Times New Roman', serif; font-size: 1.6rem; color: #1a2332; font-weight: 700; margin-bottom: 14px; }
 .cert-full-for { font-size: 0.65rem; color: #9ca3af; margin-bottom: 4px; }
 .cert-full-course { font-size: 1.05rem; font-weight: 700; color: #2453a7; margin-bottom: 16px; }
 .cert-full-date { font-size: 0.65rem; color: #6b7280; }

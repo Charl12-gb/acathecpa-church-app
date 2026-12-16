@@ -134,7 +134,8 @@
                 <div class="d-flex flex-wrap gap-3 mb-3">
                   <div class="d-flex align-items-center">
                     <i class="bi bi-calendar me-2 text-muted"></i>
-                    <span>{{ new Date(content.created_at).toLocaleDateString('fr-FR') }}</span>
+                    <span v-if="content.status === 'published' && content.published_at">Publié le {{ formatDay(content.published_at) }}</span>
+                    <span v-else>Créé le {{ formatDay(content.created_at) }}</span>
                   </div>
                   <div class="d-flex align-items-center">
                     <i class="bi bi-file-earmark me-2 text-muted"></i>
@@ -201,20 +202,26 @@
 
 <script setup lang="ts">
 import { fallbackImage, formatLabel, imageOrPlaceholder } from '../../../services/ui/media'
+import { resolveMediaUrl } from '../../../services/api/upload'
 import { confirmAction, notifyError, notifySuccess } from '../../../services/ui/feedback'
 import { getApiErrorMessage } from '../../../services/api/errors'
+import { updateContentStatus } from '../../../services/api/content'
 import { ref, computed, onMounted } from 'vue'
 import { useContentStore } from '../../../stores/content'
 import type { Content } from '../../../stores/content'
 import SearchableSelect from '../../../components/ui/SearchableSelect.vue'
 import PageLoader from '../../../components/ui/PageLoader.vue'
 
-// media_url may be an audio, video or PDF file: only use it as a cover when it is an image.
-const coverOf = (content: { media_url?: string | null; type?: string }) =>
+// The cover chosen by the author. media_url may be an audio, video or PDF file:
+// older posts without a cover use it only when it is an image.
+const coverOf = (content: { media_url?: string | null; cover_url?: string | null; type?: string }) =>
   imageOrPlaceholder(
-    content.media_url && /\.(jpe?g|png|gif|webp|avif|svg)(\?|$)/i.test(content.media_url) ? content.media_url : null,
+    resolveMediaUrl(content.cover_url)
+      || (content.media_url && /\.(jpe?g|png|gif|webp|avif|svg)(\?|$)/i.test(content.media_url) ? content.media_url : null),
     content.type === 'podcast' ? 'podcast' : 'article',
   )
+
+const formatDay = (iso: string) => new Date(iso).toLocaleDateString('fr-FR')
 
 const contentStore = useContentStore()
 
@@ -306,7 +313,33 @@ const deleteContent = async (contentId: number) => {
     notifySuccess('Contenu supprimé.')
     await loadContents()
   } catch (err) {
-    notifyError(getApiErrorMessage(err, 'Le contenu n’a pas pu être supprimé.'))
+    const message = getApiErrorMessage(err, 'Le contenu n’a pas pu être supprimé.')
+    const content = userContents.value.find(c => c.id === contentId)
+    // Already bought: it stays, but can be taken off the site.
+    if (content?.status === 'published' && isBadRequest(err)) {
+      const unpublish = await confirmAction({
+        title: 'Suppression impossible',
+        text: message,
+        confirmText: 'Dépublier',
+        cancelText: 'Fermer',
+      })
+      if (unpublish) await unpublishContent(contentId)
+      return
+    }
+    notifyError(message)
+  }
+}
+
+const isBadRequest = (err: unknown) =>
+  (err as { response?: { status?: number } } | null)?.response?.status === 400
+
+const unpublishContent = async (contentId: number) => {
+  try {
+    await updateContentStatus(contentId, 'draft')
+    notifySuccess('Contenu dépublié : il n’apparaît plus sur le site.')
+    await loadContents()
+  } catch (err) {
+    notifyError(getApiErrorMessage(err, 'Le contenu n’a pas pu être dépublié.'))
   }
 }
 
@@ -389,6 +422,17 @@ onMounted(() => {
   &:hover {
     transform: translateY(-2px);
     border-color: #d7e3f4;
+  }
+}
+
+// The type and status lists open over the content cards: no movement on hover
+// (a transform would trap the list under the next card) and a higher layer.
+.filter-card {
+  position: relative;
+  z-index: 20;
+  &:hover {
+    transform: none;
+    box-shadow: none !important;
   }
 }
 

@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.hierarchy import ADMIN, is_super_admin, role_name
+from apps.permissions.labels import permission_title
 
 from .models import AuditLog
 
@@ -17,6 +18,15 @@ class AuditLogSerializer(serializers.ModelSerializer):
         model = AuditLog
         fields = ("id", "created_at", "actor_email", "action", "action_label",
                   "target_type", "target_id", "target_label", "details")
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        details = data.get("details")
+        # Libellé français de la permission (les anciennes lignes n'ont que le code).
+        if isinstance(details, dict) and details.get("permission") and not details.get("permission_title"):
+            data["details"] = {**details, "permission_title": permission_title(details["permission"],
+                                                                            details["permission"])}
+        return data
 
 
 def can_read_audit_log(user) -> bool:

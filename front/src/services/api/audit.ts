@@ -32,6 +32,15 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'course.reassigned': 'Cours confié à un autre formateur',
   'course.deleted': 'Cours supprimé',
   'settings.certificates_updated': 'Signataire des certificats modifié',
+  'professor.profile_updated': 'Profil public d’un professeur modifié',
+  'team.member_created': 'Membre de l’équipe ajouté',
+  'team.member_updated': 'Membre de l’équipe modifié',
+  'team.member_deleted': 'Membre de l’équipe supprimé',
+  'users.newsletter_exported': 'Export des abonnés aux actualités',
+  'category.created': 'Catégorie de cours créée',
+  'category.updated': 'Catégorie de cours modifiée',
+  'category.deleted': 'Catégorie de cours supprimée',
+  'course.quiz_attempt_granted': 'Tentative supplémentaire accordée à un test',
 };
 
 /** Administrateurs et super administrateurs (lecture seule). */

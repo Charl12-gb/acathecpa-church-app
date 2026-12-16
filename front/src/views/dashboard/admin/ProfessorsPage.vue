@@ -10,6 +10,10 @@ import type { ProfessorStat } from '../../../types/api/admin_dashboard';
 import { getApiErrorMessage } from '../../../services/api/errors';
 import { confirmAction, notifyError, notifySuccess } from '../../../services/ui/feedback';
 import { plural, pluralWord } from '../../../services/ui/plural';
+import UserAvatar from './UserAvatar.vue';
+import UserDeletionDialog from './UserDeletionDialog.vue';
+
+const SUPER_ADMIN_UNDELETABLE = 'Le compte super administrateur ne peut pas être supprimé.';
 
 const professorStore = useProfessorStore();
 
@@ -88,14 +92,25 @@ const filteredProfessors = computed(() => {
   return filtered;
 });
 
-// Delete professor action: an account with history is deactivated, except by
-// a super admin, who deletes it permanently with its courses (rules of the API).
-const handleDeleteProfessor = async (professor: Professor) => {
-  const changed = await professorStore.confirmAndDeleteProfessor(professor);
-  if (changed) {
-    delete professorInsights.value[professor.id];
-    await loadProfessorInsights();
-  }
+// Suppression : même fenêtre que la page Utilisateurs (historique, désactivation
+// à la place, ou suppression définitive en tapant l'email pour un super admin).
+const deletionTarget = ref<Professor | null>(null);
+const handleDeleteProfessor = (professor: Professor) => { deletionTarget.value = professor; };
+const roleName = (p: Professor) => (typeof p.role === 'object' && p.role ? (p.role as any).name : p.role) as string;
+const canDelete = (p: Professor) => roleName(p) !== 'super_admin';
+
+const onDeleted = async (id: number) => {
+  deletionTarget.value = null;
+  professorStore.professors = professorStore.professors.filter(p => p.id !== id);
+  delete professorInsights.value[id];
+  await loadProfessorInsights();
+};
+
+const onDeactivated = async (id: number) => {
+  deletionTarget.value = null;
+  const prof = professorStore.professors.find(p => p.id === id);
+  if (prof) prof.is_active = false;
+  await loadProfessorInsights();
 };
 
 // Toggle professor status action
@@ -153,6 +168,15 @@ const profRows = computed(() => filteredProfessors.value.map((professor) => {
       </div>
     </div>
 
+    <UserDeletionDialog
+      v-if="deletionTarget"
+      :user="deletionTarget"
+      @close="deletionTarget = null"
+      @load-error="notifyError"
+      @deleted="onDeleted"
+      @deactivated="onDeactivated"
+    />
+
     <!-- Loading State -->
     <div v-if="isLoadingList" class="text-center py-5">
       <div class="spinner-border text-primary" role="status" style="width: 3rem; height: 3rem;">
@@ -171,7 +195,7 @@ const profRows = computed(() => filteredProfessors.value.map((professor) => {
       <!-- Filters -->
       <div class="row mb-4">
         <div class="col-12">
-          <div class="card border-0 shadow-sm">
+          <div class="card filter-card border-0 shadow-sm">
             <div class="card-body">
               <div class="row g-3">
                 <div class="col-md-4">
@@ -236,9 +260,7 @@ const profRows = computed(() => filteredProfessors.value.map((professor) => {
               <tr v-for="professor in profRows" :key="professor.id">
                 <td>
                   <div class="d-flex align-items-center gap-2">
-                    <div class="avatar-placeholder rounded-circle bg-primary text-white d-flex align-items-center justify-content-center flex-shrink-0">
-                      <span class="fs-6 fw-bold">{{ (professor.name || professor.email || 'P').charAt(0).toUpperCase() }}</span>
-                    </div>
+                    <UserAvatar :url="(professor as any).avatar_url" :name="professor.name || professor.email" :size="40" />
                     <div class="prof-ident">
                       <div class="fw-semibold text-dark text-break">
                         {{ professor.name || professor.email }}
@@ -316,6 +338,7 @@ const profRows = computed(() => filteredProfessors.value.map((professor) => {
                       <i :class="['bi', professor.is_active ? 'bi-toggle-on' : 'bi-toggle-off']"></i>
                     </button>
                     <button
+                      v-if="canDelete(professor)"
                       type="button"
                       class="btn action-btn danger"
                       @click="handleDeleteProfessor(professor)"
@@ -324,6 +347,10 @@ const profRows = computed(() => filteredProfessors.value.map((professor) => {
                     >
                       <i class="bi bi-trash"></i>
                     </button>
+                    <span v-else class="undeletable" tabindex="0" :title="SUPER_ADMIN_UNDELETABLE"
+                      :aria-label="SUPER_ADMIN_UNDELETABLE">
+                      <i class="bi bi-shield-lock"></i>
+                    </span>
                   </div>
                 </td>
               </tr>
@@ -345,11 +372,6 @@ const profRows = computed(() => filteredProfessors.value.map((professor) => {
 </template>
 
 <style scoped>
-.avatar-placeholder {
-  width: 40px; /* Standardized avatar size */
-  height: 40px;
-}
-
 .badge.fs-xs { /* Custom small badge */
   font-size: 0.75em;
   padding: 0.4em 0.6em;
@@ -470,8 +492,27 @@ const profRows = computed(() => filteredProfessors.value.map((professor) => {
   transition: box-shadow 0.2s ease-in-out;
 }
 
+/* Pas de déplacement au survol (thème global) : il ouvrait un nouveau contexte
+   d'empilement et les listes des filtres passaient derrière la carte suivante. */
 .card:hover {
-  box-shadow: 0 .5rem 1rem rgba(0,0,0,.1)!important; /* Enhanced shadow on hover */
+  transform: none;
+  box-shadow: 0 .5rem 1rem rgba(0,0,0,.1)!important;
+}
+
+/* La carte des filtres reste au-dessus de la liste (listes déroulantes ouvertes). */
+.filter-card {
+  position: relative;
+  z-index: 5;
+}
+
+.undeletable {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #9ca3af;
+  cursor: help;
 }
 
 .input-group-text {

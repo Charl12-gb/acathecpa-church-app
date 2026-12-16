@@ -17,6 +17,8 @@ export interface User {
   is_visible?: boolean;
   /** False until the link sent at sign-up is opened. */
   email_verified?: boolean;
+  /** Photo du compte (adresse renvoyée par /uploads/) ; vide : initiales. */
+  avatar_url?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -27,6 +29,8 @@ export interface MeUpdatePayload {
   country?: string | null;
   birthdate?: string | null;
   is_visible?: boolean;
+  /** Chaîne vide : retire la photo. */
+  avatar_url?: string;
 }
 
 export interface UserCreatePayload {

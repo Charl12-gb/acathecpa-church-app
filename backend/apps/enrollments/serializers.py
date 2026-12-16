@@ -28,6 +28,10 @@ class TestAttemptInputSerializer(serializers.Serializer):
 class EnrollmentProgressSerializer(serializers.ModelSerializer):
     user_id = serializers.IntegerField(read_only=True)
     course_id = serializers.IntegerField(read_only=True)
+    # Quiz commencés et pas encore envoyés, avec l'heure de fin s'ils sont minutés.
+    quizzes_in_progress = serializers.SerializerMethodField()
+    # Désinscription possible : formation gratuite et aucun quiz passé ou commencé.
+    can_unenroll = serializers.SerializerMethodField()
 
     class Meta:
         model = Enrollment
@@ -36,13 +40,42 @@ class EnrollmentProgressSerializer(serializers.ModelSerializer):
             "course_id",
             "enrolled_at",
             "completed_at",
+            "last_activity_at",
             "progress_percentage",
             "completed_lessons",
             "completed_sections",
             "test_attempts",
             "test_scores",
+            "quizzes_in_progress",
+            "extra_attempts",
+            "can_unenroll",
         ]
         read_only_fields = fields
+
+    def get_can_unenroll(self, obj) -> bool:
+        from .services import unenroll_blocker
+
+        return unenroll_blocker(obj) is None
+
+    def get_quizzes_in_progress(self, obj) -> dict:
+        from apps.courses.models import CourseTest
+
+        from .services import quiz_state
+
+        pending = obj.quizzes_in_progress or {}
+        ids = [int(k) for k in pending if str(k).isdigit()]
+        if not ids:
+            return {}
+        out = {}
+        for test in CourseTest.objects.filter(pk__in=ids, section__course_id=obj.course_id):
+            state = quiz_state(obj, test)
+            out[str(test.id)] = {
+                "started_at": state["started_at"],
+                "deadline": state["deadline"],
+                "remaining_seconds": state["remaining_seconds"],
+                "answers": state["answers"],
+            }
+        return out
 
 
 class EnrollmentSerializer(serializers.ModelSerializer):

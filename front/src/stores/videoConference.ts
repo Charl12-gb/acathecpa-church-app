@@ -2,6 +2,10 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import apiClient from '../services/api'
 import { getApiErrorMessage } from '../services/api/errors'
+import { SESSION_ENDED_MESSAGE } from '../services/api/liveSession'
+
+/** Vérification de l'état de la session pendant la réunion (fin par l'animateur). */
+export const END_CHECK_INTERVAL_MS = 15_000
 
 export interface Participant {
   uid: number
@@ -77,6 +81,35 @@ export const useVideoConferenceStore = defineStore('videoConference', () => {
   const participants = ref(new Map<number, Participant>())
   const messages = ref<ChatMessage[]>([])
   const error = ref('')
+  // « La session est terminée. » quand l'animateur l'a terminée pendant la réunion.
+  const endedMessage = ref('')
+  let endWatch: ReturnType<typeof setInterval> | null = null
+
+  function stopEndWatch() {
+    if (endWatch) clearInterval(endWatch)
+    endWatch = null
+  }
+
+  // La visioconférence est une simple iframe (sans l'API de Jitsi) : la page vérifie
+  // l'état de la session et ferme la réunion quand elle est terminée (ou supprimée).
+  async function checkSessionEnded() {
+    const sessionId = activeSessionId.value
+    if (!sessionId) return
+    try {
+      const { data } = await apiClient.get(`/live-sessions/${sessionId}`)
+      if (data?.status !== 'ended') return
+    } catch (e: any) {
+      if (e?.response?.status !== 404) return // coupure réseau : on réessaiera
+    }
+    if (activeSessionId.value !== sessionId) return
+    await leaveMeeting()
+    endedMessage.value = SESSION_ENDED_MESSAGE
+  }
+
+  function startEndWatch() {
+    stopEndWatch()
+    endWatch = setInterval(() => { void checkSessionEnded() }, END_CHECK_INTERVAL_MS)
+  }
 
   const participantList = computed(() => Array.from(participants.value.values()))
   const participantCount = computed(() => participants.value.size + 1)
@@ -121,6 +154,7 @@ export const useVideoConferenceStore = defineStore('videoConference', () => {
   // Join a meeting via backend /join and expose the Jitsi URL for in-page embedding.
   async function joinMeeting(sessionId: number, userName: string) {
     error.value = ''
+    endedMessage.value = ''
 
     try {
       const { data: joinConfig } = await apiClient.post(`/live-sessions/${sessionId}/join`)
@@ -143,6 +177,7 @@ export const useVideoConferenceStore = defineStore('videoConference', () => {
       isVideoOn.value = true
       activeMeetingUrl.value = joinUrl.toString()
       activeSessionId.value = sessionId
+      startEndWatch()
 
     } catch (e: any) {
       // 503: the API words it for the audience (precise for the trainers,
@@ -157,6 +192,7 @@ export const useVideoConferenceStore = defineStore('videoConference', () => {
 
   // Leave meeting
   async function leaveMeeting() {
+    stopEndWatch()
     // Notify backend of leave
     if (activeSessionId.value) {
       try {
@@ -252,6 +288,8 @@ export const useVideoConferenceStore = defineStore('videoConference', () => {
     participantCount,
     messages,
     error,
+    endedMessage,
+    checkSessionEnded,
     createLocalTracks,
     disposeLocalTracks,
     joinMeeting,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
 import Navbar from './components/layout/Navbar.vue'
 import Footer from './components/layout/Footer.vue'
@@ -8,6 +8,9 @@ import { useAuthStore } from './stores/auth'
 
 const route = useRoute()
 const authStore = useAuthStore()
+
+// Compte relu au démarrage puis au retour sur la fenêtre (au plus une fois par minute).
+onMounted(() => authStore.startAccountSync())
 
 const hideLayoutRoutes = ['/login', '/register', '/forgot-password', '/reset-password']
 

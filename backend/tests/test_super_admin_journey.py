@@ -88,9 +88,10 @@ def test_super_admin_grants_and_revokes_a_role_permission(sup, roles):
     assert c.delete(f"{API}/permissions/role-permissions/{resp.data['id']}/").status_code == 204
     assert not check_permission(student, "create_content")
     actions = list(AuditLog.objects.order_by("id").values_list("action", "target_label", "details"))
+    title = "Créer un article ou un podcast"
     assert actions == [
-        ("role.permission_granted", "student", {"permission": "create_content"}),
-        ("role.permission_revoked", "student", {"permission": "create_content"}),
+        ("role.permission_granted", "student", {"permission": "create_content", "permission_title": title}),
+        ("role.permission_revoked", "student", {"permission": "create_content", "permission_title": title}),
     ]
 
 
@@ -151,13 +152,15 @@ def test_sensitive_account_actions_are_logged_for_super_admins(sup, roles):
     admin = _user("admin@acathecpa.test", roles["admin"])
     prof = _user("prof@acathecpa.test", roles["professor"])
     student = _user("eleve@acathecpa.test", roles["student"])
+    former = _user("ancien@acathecpa.test", roles["student"])
     course = Course.objects.create(title="Fiscalité", instructor=prof, status=CourseStatus.PUBLISHED, is_free=True)
     Enrollment.objects.create(user=student, course=course)
+    Enrollment.objects.create(user=former, course=course)
 
     a = _client(admin)
     a.patch(f"{API}/users/{student.id}", {"role": "professor"}, format="json")
     a.patch(f"{API}/users/{student.id}", {"is_active": False, "password": "Nouveau123!"}, format="json")
-    _client(sup).delete(f"{API}/users/{prof.id}")
+    assert _client(sup).delete(f"{API}/users/{former.id}").status_code == 200
 
     # Admins read the journal too (read only).
     assert a.get(f"{API}/audit-logs").status_code == 200
@@ -167,11 +170,11 @@ def test_sensitive_account_actions_are_logged_for_super_admins(sup, roles):
         ("admin@acathecpa.test", "user.role_changed", "eleve@acathecpa.test"),
         ("admin@acathecpa.test", "user.deactivated", "eleve@acathecpa.test"),
         ("admin@acathecpa.test", "user.password_reset", "eleve@acathecpa.test"),
-        ("super@acathecpa.test", "user.deleted_with_data", "prof@acathecpa.test"),
+        ("super@acathecpa.test", "user.deleted_with_data", "ancien@acathecpa.test"),
     ]
     deletion = entries[0]
     assert deletion["action_label"] == "Compte supprimé définitivement avec ses données"
-    assert deletion["details"]["history"]["courses"] == 1
+    assert deletion["details"]["history"]["enrollments"] == 1
     assert entries[-1]["details"] == {"old": "student", "new": "professor"}
 
     filtered = _client(sup).get(f"{API}/audit-logs", {"action": "user.deactivated"}).data

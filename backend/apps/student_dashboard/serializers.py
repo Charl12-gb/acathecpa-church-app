@@ -16,6 +16,7 @@ class EnrolledCourseSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     title = serializers.CharField()
     progress = serializers.FloatField()
+    completed = serializers.BooleanField()
     last_activity_timestamp = serializers.CharField(allow_null=True)
     image_url = serializers.CharField(allow_null=True)
 

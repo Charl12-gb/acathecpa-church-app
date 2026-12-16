@@ -4,17 +4,17 @@ Content endpoints (articles + podcasts).
 Mounted at `/api/v1/contents/`.
 
     POST   /                  create_content
-    GET    /                  view_any_content       (published only)
+    GET    /                  public                 (published only)
     GET    /user              view_own_content
-    GET    /{id}/             view_content
+    GET    /{id}/             public                 (drafts: author, admins, buyers)
     PUT    /{id}/             edit_own_content       (+ ownership)
     PATCH  /{id}/             edit_own_content       (+ ownership)
-    DELETE /{id}/             delete_own_content     (+ ownership)
+    DELETE /{id}/             delete_own_content     (+ ownership ; refused once bought)
     POST   /{id}/publish/     publish_own_content    (+ ownership)
 """
 from __future__ import annotations
 
-from django.db.models import Q
+from django.db.models import ProtectedError, Q
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
@@ -25,8 +25,12 @@ from apps.audit.models import AuditAction
 from apps.audit.services import record
 from apps.permissions.permissions import HasPermission
 
+from . import services
 from .models import Content, ContentStatus
 from .serializers import ContentSerializer, ContentWriteSerializer
+
+
+NOT_PUBLISHED = "Ce contenu n'est pas publié."
 
 
 def _is_admin(user) -> bool:
@@ -46,9 +50,8 @@ class ContentViewSet(viewsets.ModelViewSet):
     queryset = Content.objects.select_related("author").all()
 
     permission_map = {
-        "list": "view_any_content",
+        # list and retrieve are public
         "create": "create_content",
-        "retrieve": "view_content",
         "update": "edit_own_content",
         "partial_update": "edit_own_content",
         "destroy": "delete_own_content",
@@ -59,7 +62,7 @@ class ContentViewSet(viewsets.ModelViewSet):
 
     filterset_fields = ["type", "status", "is_premium"]
     search_fields = ["title", "description"]
-    ordering_fields = ["created_at", "updated_at", "title"]
+    ordering_fields = ["created_at", "updated_at", "published_at", "title"]
 
     def get_serializer_class(self):
         if self.action in {"create", "update", "partial_update"}:
@@ -79,8 +82,8 @@ class ContentViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         qs = super().get_queryset()
         if self.action == "list":
-            # Public listing: published only (mirrors FastAPI default)
-            qs = qs.filter(status=ContentStatus.PUBLISHED)
+            # Public listing: published only, most recently published first.
+            qs = qs.filter(status=ContentStatus.PUBLISHED).order_by("-published_at", "-created_at")
         return qs
 
     def list(self, request, *args, **kwargs):
@@ -128,22 +131,45 @@ class ContentViewSet(viewsets.ModelViewSet):
                    target_id=content.id, target_label=content.title, old=old_status, new=content.status)
 
     def perform_destroy(self, instance):
+        content_id, title = instance.id, instance.title
+        author_email = getattr(instance.author, "email", "")
+        services.delete_content(instance)
+        # Recorded once the deletion really happened.
         if instance.author_id != self.request.user.id:
             record(self.request.user, AuditAction.CONTENT_DELETED, target_type="content",
-                   target_id=instance.id, target_label=instance.title,
-                   author=getattr(instance.author, "email", ""))
-        instance.delete()
+                   target_id=content_id, target_label=title, author=author_email)
 
     def perform_create(self, serializer):
         serializer.save(author=self.request.user)
 
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        self.perform_create(serializer)
+        # The full content (id, dates, author), not only the fields sent.
+        return Response(ContentSerializer(serializer.instance).data, status=status.HTTP_201_CREATED)
+
     def update(self, request, *args, **kwargs):
-        _assert_can_edit(request.user, self.get_object())
-        return super().update(request, *args, **kwargs)
+        instance = self.get_object()
+        _assert_can_edit(request.user, instance)
+        serializer = self.get_serializer(instance, data=request.data, partial=kwargs.pop("partial", False))
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+        return Response(ContentSerializer(serializer.instance).data)
 
     def destroy(self, request, *args, **kwargs):
-        _assert_can_edit(request.user, self.get_object())
-        return super().destroy(request, *args, **kwargs)
+        instance = self.get_object()
+        _assert_can_edit(request.user, instance)
+        # A bought content stays (its buyers keep it): it can only be unpublished.
+        refusal = services.deletion_refusal(instance)
+        if refusal:
+            return Response({"detail": refusal}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            self.perform_destroy(instance)
+        except ProtectedError:
+            # A purchase started meanwhile: its payment is kept, so is the content.
+            return Response({"detail": services.PURCHASE_IN_PROGRESS}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
@@ -152,18 +178,20 @@ class ContentViewSet(viewsets.ModelViewSet):
         is_owner = is_authed and user.id == instance.author_id
         is_admin = is_authed and _is_admin(user)
 
-        # Drafts: only author or admin can view
-        if instance.status == ContentStatus.DRAFT and not (is_owner or is_admin):
-            raise PermissionDenied("Ce contenu n'est pas encore publié.")
+        from apps.payments.services import has_completed_content_payment
+
+        paid = is_authed and not (is_owner or is_admin) and has_completed_content_payment(user.id, instance.id)
+
+        # Drafts: only the author and admins can view them, and the buyers of a
+        # premium content unpublished after their purchase (they keep it).
+        if instance.status == ContentStatus.DRAFT and not (is_owner or is_admin or paid):
+            raise PermissionDenied(NOT_PUBLISHED)
 
         data = self.get_serializer(instance).data
 
         # Premium gate: redact body if user has not paid.
         # The author and admins (who may edit it) see everything.
         if instance.is_premium and not (is_owner or is_admin):
-            from apps.payments.services import has_completed_content_payment
-
-            paid = is_authed and has_completed_content_payment(user.id, instance.id)
             if not paid:
                 data["content_body"] = None
                 data["media_url"] = None

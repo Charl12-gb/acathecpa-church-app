@@ -260,9 +260,12 @@ def test_students_never_see_the_jitsi_configuration(prof, student, settings):
     assert resp.data["detail"] == "Session indisponible pour le moment, contactez le formateur."
     assert "JITSI" not in resp.data["detail"]
 
+    # The trainer gets a plain message too: the technical detail goes to the server logs.
     resp = _client(prof).post(f"{API}/live-sessions/{session.id}/join")
     assert resp.status_code == 503
-    assert "JITSI_APP_ID" in resp.data["detail"]
+    assert resp.data["detail"] == (
+        "La visioconférence n'est pas encore configurée sur la plateforme. Prévenez l'administrateur."
+    )
 
 
 def test_students_only_see_the_public_profile_of_the_host(prof, student):

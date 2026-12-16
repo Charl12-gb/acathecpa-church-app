@@ -6,15 +6,30 @@
       <p>Chargement de la formation…</p>
     </div>
 
+    <!-- Formation inexistante, en brouillon ou retirée -->
+    <div v-else-if="notFound" class="cd-state">
+      <i class="bi bi-journal-x cd-state-icon" aria-hidden="true"></i>
+      <component :is="tags.title" class="cd-state-title">Cette formation n'existe pas ou n'est plus disponible.</component>
+      <p>Le lien est peut-être ancien, ou la formation a été retirée du catalogue.</p>
+      <RouterLink to="/browse-courses" class="pub-btn pub-btn--gold">
+        <i class="bi bi-grid" aria-hidden="true"></i> Voir le catalogue
+      </RouterLink>
+    </div>
+
     <!-- Erreur -->
     <div v-else-if="error" class="cd-state">
       <div class="pub-alert pub-alert--error" role="alert">
         <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
         <span>{{ error }}</span>
       </div>
-      <RouterLink to="/browse-courses" class="pub-btn pub-btn--outline">
-        <i class="bi bi-arrow-left" aria-hidden="true"></i> Retour au catalogue
-      </RouterLink>
+      <div class="cd-state-actions">
+        <button type="button" class="pub-btn pub-btn--gold" @click="loadCourseDetailsAndProgress">
+          <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Réessayer
+        </button>
+        <RouterLink to="/browse-courses" class="pub-btn pub-btn--outline">
+          <i class="bi bi-arrow-left" aria-hidden="true"></i> Retour au catalogue
+        </RouterLink>
+      </div>
     </div>
 
     <template v-else-if="course">
@@ -50,7 +65,14 @@
               </p>
               <ul class="cd-facts pub-rise" style="animation-delay: 0.24s">
                 <li class="cd-fact-teacher">
-                  <span class="cd-fact-avatar" aria-hidden="true">{{ instructorInitials }}</span>
+                  <img
+                    v-if="instructorPhoto"
+                    :src="instructorPhoto"
+                    :alt="`Photo de ${course.instructor.name}`"
+                    class="cd-fact-avatar cd-avatar-photo"
+                    @error="photoBroken = true"
+                  >
+                  <span v-else class="cd-fact-avatar" aria-hidden="true">{{ instructorInitials }}</span>
                   {{ course.instructor.name }}
                 </li>
                 <li><i class="bi bi-collection" aria-hidden="true"></i>{{ plural(course.sections.length, 'section') }}</li>
@@ -75,10 +97,7 @@
                 >
                   <span :class="progressBarClass" :style="{ width: effectiveProgress + '%' }"></span>
                 </div>
-                <p>
-                  {{ completedLessonsTotal }} / {{ plural(totalLessonsCount, 'leçon') }}
-                  terminée{{ completedLessonsTotal > 1 ? 's' : '' }}
-                </p>
+                <p>{{ lessonsDoneLabel }}</p>
               </div>
             </div>
 
@@ -183,11 +202,11 @@
                     </button>
                   </component>
 
-                  <ul v-show="sectionIndex === activeSection" :id="`cd-section-${section.id}`" class="cd-lessons">
+                  <ul v-show="sectionIndex === activeSection" :id="`cd-section-${section.id}`" class="cd-lessons" :class="{ 'has-actions': isEnrolled }">
                     <li v-for="lesson in section.lessons" :key="lesson.id" class="cd-lesson" :class="{ 'is-done': lesson.is_completed }">
                       <i
                         class="bi cd-lesson-icon"
-                        :class="lesson.is_completed ? 'bi-check-circle-fill' : 'bi-play-circle'"
+                        :class="lesson.is_completed ? 'bi-check-circle-fill' : lessonIcon(lesson.type)"
                         aria-hidden="true"
                       ></i>
                       <span class="cd-lesson-info">
@@ -209,7 +228,7 @@
                         aria-hidden="true"
                       ></i>
                       <span class="cd-lesson-info">
-                        <span class="cd-lesson-title">Quiz : {{ section.test.title }}</span>
+                        <span class="cd-lesson-title">{{ quizLabel(section.test.title) }}</span>
                         <span v-if="questionCount(section)" class="cd-lesson-meta">{{ plural(questionCount(section), 'question') }}</span>
                       </span>
                       <router-link v-if="isEnrolled" :to="`/lesson/${course.id}/section/${section.id}/quiz`" class="cd-lesson-action">
@@ -244,7 +263,11 @@
                 <li><i class="bi bi-clock-history" aria-hidden="true"></i>À votre rythme, en ligne</li>
                 <li><i class="bi bi-award" aria-hidden="true"></i>Certificat à la fin du cours</li>
               </ul>
-              <button type="button" class="pub-btn pub-btn--gold pub-btn--block cd-offer-cta" @click="openEnrollModal">
+              <p v-if="authStore.isAuthenticated && !canEnroll" class="cd-offer-reserved" role="note">
+                <i class="bi bi-info-circle" aria-hidden="true"></i>
+                L'inscription est réservée aux comptes étudiants.
+              </p>
+              <button v-else type="button" class="pub-btn pub-btn--gold pub-btn--block cd-offer-cta" @click="openEnrollModal">
                 <i
                   class="bi"
                   :class="!authStore.isAuthenticated ? 'bi-box-arrow-in-right' : isFreeCourse ? 'bi-bookmark-plus' : 'bi-lock-fill'"
@@ -257,7 +280,7 @@
                 Pas encore de compte ?
                 <RouterLink :to="{ name: 'register', query: { redirect: route.fullPath } }">Créer un compte</RouterLink>
               </p>
-              <p v-else-if="!isFreeCourse" class="cd-offer-hint">
+              <p v-else-if="!isFreeCourse && canEnroll" class="cd-offer-hint">
                 <i class="bi bi-shield-lock" aria-hidden="true"></i> Mobile Money ou carte bancaire, via FeexPay
               </p>
             </div>
@@ -290,13 +313,13 @@
 
               <div class="cd-side-actions">
                 <button v-if="effectiveProgress < 100" type="button" class="pub-btn pub-btn--gold pub-btn--block" @click="continueLastLesson">
-                  <i class="bi bi-play-fill" aria-hidden="true"></i> Continuer le cours
+                  <i class="bi bi-play-fill" aria-hidden="true"></i> {{ hasStarted ? 'Continuer le cours' : 'Commencer le cours' }}
                 </button>
                 <button
-                  v-else-if="!certificate?.certificate_url"
+                  v-else
                   type="button"
                   class="pub-btn pub-btn--teal pub-btn--block"
-                  @click="continueLastLesson"
+                  @click="reviewCourse"
                 >
                   <i class="bi bi-arrow-repeat" aria-hidden="true"></i> Revoir le cours
                 </button>
@@ -309,7 +332,7 @@
                 >
                   <span v-if="isCertificateLoading" class="spinner-border spinner-border-sm" role="status"></span>
                   <i v-else-if="certificate?.certificate_url" class="bi bi-award" aria-hidden="true"></i>
-                  <i v-else-if="effectiveProgress === 100" class="bi bi-patch-check" aria-hidden="true"></i>
+                  <i v-else-if="effectiveProgress >= 100" class="bi bi-patch-check" aria-hidden="true"></i>
                   <i v-else class="bi bi-lock" aria-hidden="true"></i>
                   {{ certificateButtonText }}
                 </button>
@@ -318,13 +341,38 @@
                 <i class="bi bi-info-circle-fill" aria-hidden="true"></i>
                 <span>{{ certificateError }}</span>
               </div>
+
+              <!-- Désinscription : formations gratuites, tant qu'aucun quiz n'a été passé -->
+              <div v-if="canUnenroll" class="cd-unenroll">
+                <button v-if="isFreeCourse && !quizAlreadyTaken" type="button" class="cd-unenroll-btn" :disabled="unenrolling" @click="confirmUnenroll">
+                  <span v-if="unenrolling" class="spinner-border spinner-border-sm" role="status"></span>
+                  <i v-else class="bi bi-box-arrow-left" aria-hidden="true"></i>
+                  Se désinscrire
+                </button>
+                <p v-else-if="isFreeCourse" class="cd-unenroll-note">
+                  Vous avez déjà passé un quiz de cette formation : la désinscription n'est plus possible.
+                  <RouterLink to="/contact">Contactez l'académie</RouterLink> si besoin.
+                </p>
+                <p v-else class="cd-unenroll-note">
+                  Pour vous désinscrire d'une formation payante,
+                  <RouterLink to="/contact">contactez l'académie</RouterLink>.
+                </p>
+                <p v-if="unenrollError" class="cd-unenroll-error" role="alert">{{ unenrollError }}</p>
+              </div>
             </div>
 
             <!-- Formateur -->
             <div v-if="course.instructor" class="pub-card cd-teacher instructor-card">
               <component :is="tags.block" class="cd-side-title">Votre formateur</component>
               <div class="cd-teacher-head">
-                <span class="cd-teacher-avatar" aria-hidden="true">{{ instructorInitials }}</span>
+                <img
+                  v-if="instructorPhoto"
+                  :src="instructorPhoto"
+                  :alt="`Photo de ${course.instructor.name}`"
+                  class="cd-teacher-avatar cd-avatar-photo"
+                  @error="photoBroken = true"
+                >
+                <span v-else class="cd-teacher-avatar" aria-hidden="true">{{ instructorInitials }}</span>
                 <div class="cd-teacher-id">
                   <p class="instructor-name">{{ course.instructor.name }}</p>
                   <p v-if="instructorProfile?.specialization" class="instructor-spec">{{ instructorProfile.specialization }}</p>
@@ -414,11 +462,16 @@
 import { percent } from '../../../services/ui/percent';
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import axios from 'axios'
 import { useAuthStore } from '../../../stores/auth'
 import { getCourseById, getMyCertificateForCourse, getMyCourseEnrollmentProgress, triggerStudentCertificateCheck, enrollInCourse } from '../../../services/api/course';
+import { getEnrollmentRights, unenrollFromCourse } from '../../../services/api/enrollment';
 import PaymentModal, { type PaymentTarget } from '../../../components/payment/PaymentModal.vue';
 import { getApiErrorMessage } from '../../../services/api/errors';
 import { resolveMediaUrl } from '../../../services/api/upload';
+import { confirmAction, notifySuccess } from '../../../services/ui/feedback';
+import { plural, pluralWord } from '../../../services/ui/plural';
+import { firstStep, resumeStep, stepPath, lessonIcon, quizLabel } from '../../../services/course/steps';
 import { vReveal } from '../../../directives/reveal';
 import type { Course, CourseSection, EnrollmentProgress } from '../../../types/api';
 import type { CertificateDisplay } from '../../../types/api';
@@ -442,11 +495,18 @@ const levelLabel = computed(() => {
 })
 const instructorInitials = computed(() =>
   (course.value?.instructor?.name || '').split(' ').filter(Boolean).slice(0, 2).map(w => w[0]?.toUpperCase()).join(''))
+// Photo du formateur (avatar_url, s'il en a une) ; sinon ses initiales.
+const photoBroken = ref(false)
+const instructorPhoto = computed(() => {
+  const url = (course.value?.instructor as { avatar_url?: string | null } | undefined)?.avatar_url
+  return url && !photoBroken.value ? resolveMediaUrl(url) : ''
+})
 
 // State
 const course = ref<Course | null>(null)
 const loading = ref(true)
 const error = ref('')
+const notFound = ref(false)
 const activeSection = ref(0)
 // Public part of the instructor's profile, sent with the course.
 const instructorProfile = computed(() =>
@@ -468,13 +528,27 @@ const enrolling = ref(false);
 const enrollError = ref<string | null>(null);
 const enrollSuccess = ref(false);
 
-const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`;
+// Droits de l'utilisateur connecté : un professeur n'a pas, par défaut, le droit de s'inscrire.
+const canEnroll = ref(true);
+const canUnenrollRight = ref(false);
+const unenrolling = ref(false);
+const unenrollError = ref<string | null>(null);
+const canUnenroll = computed(() => isEnrolled.value && canUnenrollRight.value);
 
 // Image du bandeau : celle du cours, sinon un fond uni (pas d'image « Cours » sous le titre).
 const heroBroken = ref(false);
 const heroImage = computed(() => (heroBroken.value ? '' : resolveMediaUrl(course.value?.image_url)));
 
 const isFreeCourse = computed(() => !!course.value && (course.value.is_free || !course.value.price || course.value.price <= 0));
+// Un quiz passé ou commencé : se désinscrire puis se réinscrire remettrait les tentatives
+// à zéro, l'API refuse donc la désinscription (elle renvoie can_unenroll).
+const quizAlreadyTaken = computed(() => {
+    const p = currentEnrollmentProgress.value as
+        (EnrollmentProgress & { can_unenroll?: boolean; quizzes_in_progress?: Record<string, unknown> }) | null;
+    if (!p) return false;
+    if (typeof p.can_unenroll === 'boolean') return !p.can_unenroll;
+    return (p.test_attempts?.length ?? 0) > 0 || Object.keys(p.quizzes_in_progress ?? {}).length > 0;
+});
 const priceLabel = computed(() =>
   course.value?.price != null ? `${Math.round(course.value.price).toLocaleString('fr-FR')} XOF` : '');
 
@@ -526,9 +600,20 @@ const completedLessonsTotal = computed(() => {
     return course.value.sections.reduce((acc, s) => acc + getCompletedLessonsCount(s), 0);
 });
 
+// « 0 leçon terminée sur 5 », « 3 leçons terminées sur 5 »
+const lessonsDoneLabel = computed(() => {
+    const done = completedLessonsTotal.value;
+    return `${plural(done, 'leçon')} ${pluralWord(done, 'terminée')} sur ${totalLessonsCount.value.toLocaleString('fr-FR')}`;
+});
+
+// L'étudiant a-t-il déjà avancé (leçon terminée ou quiz passé) ?
+const hasStarted = computed(() =>
+    !!currentEnrollmentProgress.value?.completed_lessons?.length
+    || !!currentEnrollmentProgress.value?.test_attempts?.length);
+
 const progressLabel = computed(() => {
     const p = effectiveProgress.value;
-    if (p === 100) return 'Terminé';
+    if (p >= 100) return 'Terminé';
     if (p >= 75) return 'Bientôt fini';
     if (p >= 50) return 'Mi-parcours';
     if (p > 0) return 'En cours';
@@ -537,7 +622,7 @@ const progressLabel = computed(() => {
 
 const progressBadgeClass = computed(() => {
     const p = effectiveProgress.value;
-    if (p === 100) return 'bg-success';
+    if (p >= 100) return 'bg-success';
     if (p >= 50) return 'bg-warning text-dark';
     if (p > 0) return 'bg-info';
     return 'bg-secondary';
@@ -545,7 +630,7 @@ const progressBadgeClass = computed(() => {
 
 const progressBarClass = computed(() => {
     const p = effectiveProgress.value;
-    if (p === 100) return 'bg-success';
+    if (p >= 100) return 'bg-success';
     if (p >= 75) return 'bg-success';
     if (p >= 50) return 'bg-warning';
     if (p > 0) return 'bg-info';
@@ -554,7 +639,7 @@ const progressBarClass = computed(() => {
 
 const progressTextClass = computed(() => {
     const p = effectiveProgress.value;
-    if (p === 100) return 'text-success';
+    if (p >= 100) return 'text-success';
     if (p >= 50) return 'text-warning';
     if (p > 0) return 'text-info';
     return 'text-muted';
@@ -562,7 +647,7 @@ const progressTextClass = computed(() => {
 
 const progressCircleClass = computed(() => {
     const p = effectiveProgress.value;
-    if (p === 100) return 'circle-success';
+    if (p >= 100) return 'circle-success';
     if (p >= 50) return 'circle-warning';
     if (p > 0) return 'circle-info';
     return 'circle-muted';
@@ -601,7 +686,9 @@ const getSectionCountClass = (section: CourseSection) => {
 const loadCourseDetailsAndProgress = async () => {
     loading.value = true
     error.value = ''
+    notFound.value = false
     heroBroken.value = false;
+    photoBroken.value = false;
     certificate.value = null;
     currentEnrollmentProgress.value = null;
     certificateEligibilityChecked.value = false; // Reset on load
@@ -610,10 +697,11 @@ const loadCourseDetailsAndProgress = async () => {
     try {
         const courseIdParam = parseInt(route.params.id as string);
         if (isNaN(courseIdParam)) {
-            error.value = "Cours introuvable.";
+            notFound.value = true;
             loading.value = false;
             return;
         }
+        if (authStore.isAuthenticated) void loadRights();
 
         // Fetch full course details from API
         const fetchedCourse = await getCourseById(courseIdParam);
@@ -644,7 +732,7 @@ const loadCourseDetailsAndProgress = async () => {
 
             // Certificate logic based on (potentially updated) progress
             const finalProgress = currentEnrollmentProgress.value?.progress_percentage ?? course.value.progress ?? 0;
-            if (finalProgress === 100) {
+            if (finalProgress >= 100) {
                 // Silently check for an existing certificate
                 try {
                     const existingCert = await getMyCertificateForCourse(course.value.id);
@@ -662,12 +750,14 @@ const loadCourseDetailsAndProgress = async () => {
                 certificate.value = null; // Ensure no cert if progress < 100
                 certificateEligibilityChecked.value = false;
             }
-            activeSection.value = findNextIncompleteSection(); // This should now use updated is_completed
+            activeSection.value = findNextIncompleteSection();
         } else {
-            error.value = 'Cours introuvable.';
+            notFound.value = true;
         }
     } catch (err: any) {
-        error.value = getApiErrorMessage(err, 'Impossible de charger ce cours.');
+        // Formation inexistante, ou en brouillon pour qui n'y est pas inscrit.
+        if (axios.isAxiosError(err) && err.response?.status === 404) notFound.value = true;
+        else error.value = getApiErrorMessage(err, 'Impossible de charger ce cours. Vérifiez votre connexion et réessayez.');
     } finally {
         loading.value = false
     }
@@ -679,88 +769,66 @@ const getCompletedLessonsCount = (section: CourseSection) => {
     return section.lessons.filter(lesson => lesson.is_completed).length;
 }
 
+/** Section à ouvrir dans le programme : celle de la prochaine étape à faire. */
 const findNextIncompleteSection = () => {
     if (!course.value) return 0;
-
-    for (let i = 0; i < course.value.sections.length; i++) {
-        const section = course.value.sections[i];
-        if (getCompletedLessonsCount(section) < section.lessons.length) {
-            return i;
-        }
-    }
-    return 0; // Default to first section or handle as fully completed
+    const step = resumeStep(course.value.sections, currentEnrollmentProgress.value);
+    const index = step ? course.value.sections.findIndex(s => s.id === step.section.id) : -1;
+    return index === -1 ? 0 : index;
 }
 
 // Actions
+/** « Commencer / Continuer le cours » : première étape pas encore faite (quiz non réussi compris). */
 const continueLastLesson = () => {
     if (!course.value) return;
+    const step = resumeStep(course.value.sections, currentEnrollmentProgress.value);
+    if (step) router.push(stepPath(course.value.id, step));
+}
 
-    const sectionIndex = findNextIncompleteSection();
-    const section = course.value.sections[sectionIndex];
-
-    if (section) {
-        const incompleteLesson = section.lessons.find(lesson => !lesson.is_completed);
-        if (incompleteLesson) {
-            // Assuming startLesson was meant to navigate to the lesson viewer
-            router.push(`/lesson/${course.value?.id}/${incompleteLesson.id}`);
-        } else if (sectionIndex + 1 < course.value.sections.length) {
-            // If all lessons in current section completed, try first lesson of next section
-            const nextSection = course.value.sections[sectionIndex + 1];
-            if (nextSection && nextSection.lessons.length > 0) {
-                 router.push(`/lesson/${course.value?.id}/${nextSection.lessons[0].id}`);
-            }
-        }
-    }
+/** « Revoir le cours » : la toute première étape du cours. */
+const reviewCourse = () => {
+    if (!course.value) return;
+    const step = firstStep(course.value.sections);
+    if (step) router.push(stepPath(course.value.id, step));
 }
 
 const handleGetCertificate = async () => {
-  certificateError.value = null; // Clear previous errors
+  certificateError.value = null;
 
   if (certificate.value?.certificate_url) {
     router.push({ name: 'certificates' });
     return;
   }
 
-  if (effectiveProgress.value === 100 && course.value?.id) {
+  if (effectiveProgress.value >= 100 && course.value?.id) {
     isCertificateLoading.value = true;
     try {
-      // This now calls the POST endpoint that attempts to issue if needed
+      // Délivre le certificat si toutes les conditions sont remplies.
       const result = await triggerStudentCertificateCheck(course.value.id);
-      if (result && typeof result === 'object' && result.certificate_url) { // Successfully issued or found
+      if (result && typeof result === 'object') {
         certificate.value = result;
-        certificateEligibilityChecked.value = true;
-        // Optional: show a success message here using a toast or notification
-      } else if (typeof result === 'string') { // Backend returned an error/info message string
-        certificateError.value = result; // e.g., "NotAllLessonsCompleted", "PointsNotMet"
-        certificateEligibilityChecked.value = true; // Checked, but failed
-      } else if (!result) { // Should ideally be caught by string check, but if null/undefined
-        certificateError.value = "Les conditions pour le certificat ne sont pas encore remplies ou le certificat existe déjà sans URL.";
-        certificateEligibilityChecked.value = true;
+        notifySuccess('Votre certificat est prêt.');
+      } else {
+        certificateError.value = "Les conditions pour obtenir le certificat ne sont pas encore remplies.";
       }
     } catch (err: any) {
-      console.error('Error checking/issuing certificate:', err);
-      certificateError.value = getApiErrorMessage(err, "Erreur lors de la vérification du certificat.");
-      certificateEligibilityChecked.value = true;
+      certificateError.value = getApiErrorMessage(err, "Le certificat n'a pas pu être délivré. Réessayez dans un instant.");
     } finally {
+      certificateEligibilityChecked.value = true;
       isCertificateLoading.value = false;
     }
-  } else if (effectiveProgress.value < 100) {
-    certificateError.value = "Vous devez compléter 100\u00a0% du cours pour obtenir le certificat.";
+  } else {
+    certificateError.value = "Terminez tout le cours (100\u00a0%) pour obtenir le certificat.";
   }
 };
 
 // Computed property for button text
 const certificateButtonText = computed(() => {
-  if (certificate.value?.certificate_url) {
-    return "Voir le certificat";
+  if (certificate.value?.certificate_url) return "Voir le certificat";
+  if (effectiveProgress.value >= 100) {
+    return certificateEligibilityChecked.value && certificateError.value ? "Réessayer" : "Obtenir mon certificat";
   }
-  if (effectiveProgress.value === 100) {
-    if (certificateEligibilityChecked.value && certificateError.value) {
-        return "Réessayer la vérification";
-    }
-    return "Vérifier l'éligibilité au certificat";
-  }
-  return "Certificat (compléter à 100\u00a0%)";
+  return "Certificat (cours terminé à 100\u00a0%)";
 });
 
 // Computed property for button disabled state
@@ -770,7 +838,43 @@ const isCertificateButtonDisabled = computed(() => {
   return false;
 });
 
+const loadRights = async () => {
+  try {
+    const rights = await getEnrollmentRights();
+    canEnroll.value = rights.can_enroll;
+    canUnenrollRight.value = rights.can_unenroll;
+  } catch {
+    // Sans réponse, le bouton reste proposé : le serveur contrôle de toute façon.
+    canEnroll.value = true;
+    canUnenrollRight.value = false;
+  }
+};
 
+/** Désinscription d'une formation gratuite, après confirmation. */
+const confirmUnenroll = async () => {
+  if (!course.value) return;
+  const ok = await confirmAction({
+    title: 'Se désinscrire de cette formation ?',
+    text: 'Votre progression sera perdue : les leçons terminées. '
+      + 'Vous pourrez vous réinscrire plus tard, mais il faudra tout recommencer.',
+    confirmText: 'Me désinscrire',
+    cancelText: 'Rester inscrit',
+    danger: true,
+  });
+  if (!ok) return;
+  unenrolling.value = true;
+  unenrollError.value = null;
+  try {
+    await unenrollFromCourse(course.value.id);
+    notifySuccess('Vous êtes désinscrit de cette formation.');
+    isEnrolled.value = false;
+    await loadCourseDetailsAndProgress();
+  } catch (err) {
+    unenrollError.value = getApiErrorMessage(err, "La désinscription n'a pas pu aboutir. Réessayez dans un instant.");
+  } finally {
+    unenrolling.value = false;
+  }
+};
 
 // ── Enrollment actions ──────────────────────────
 const openEnrollModal = () => {
@@ -804,21 +908,16 @@ const closePaymentModal = () => {
   }
 };
 
-/** Première leçon du cours (ou premier quiz si le cours commence par un quiz). */
+/** Juste après l'inscription : la première étape du cours (introduction de la section comprise). */
 const startCourse = () => {
   showEnrollModal.value = false;
   showPaymentModal.value = false;
   const c = course.value;
   if (!c) return;
-  for (const section of c.sections) {
-    if (section.lessons.length) {
-      router.push(`/lesson/${c.id}/${section.lessons[0].id}`);
-      return;
-    }
-    if (section.test?.id) {
-      router.push(`/lesson/${c.id}/section/${section.id}/quiz`);
-      return;
-    }
+  const step = firstStep(c.sections);
+  if (step) {
+    router.push(stepPath(c.id, step));
+    return;
   }
   loadCourseDetailsAndProgress();
 };
@@ -862,6 +961,28 @@ onMounted(() => {
     max-width: 560px;
     text-align: left;
   }
+}
+.cd-state-icon {
+  font-size: 48px;
+  color: $teal;
+}
+.cd-state-title {
+  max-width: 560px;
+  margin: 0;
+  font-family: $display;
+  font-size: 24px;
+  font-weight: 700;
+  color: $ink;
+}
+.cd-state p {
+  max-width: 480px;
+  margin: 0;
+}
+.cd-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
 }
 .cd-spinner {
   width: 44px;
@@ -974,6 +1095,13 @@ onMounted(() => {
 .cd-fact-teacher {
   font-weight: 600;
   color: $cream;
+}
+/* Photo du formateur : ronde et recadrée, à la place des initiales
+   (img.… l'emporte sur l'arrondi carré de .cd-teacher-avatar, défini plus bas). */
+img.cd-avatar-photo {
+  display: inline-block;
+  object-fit: cover;
+  border-radius: 50%;
 }
 .cd-fact-avatar {
   display: inline-grid;
@@ -1610,6 +1738,59 @@ onMounted(() => {
   display: grid;
   gap: 10px;
 }
+.cd-offer-reserved {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: $teal-soft;
+  color: $teal-ink;
+  font-size: 14px;
+  font-weight: 600;
+}
+.cd-unenroll {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid $line;
+  text-align: center;
+}
+.cd-unenroll-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: $muted;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  &:hover:not(:disabled) {
+    color: $brick;
+  }
+  &:disabled {
+    opacity: 0.6;
+    cursor: wait;
+  }
+}
+.cd-unenroll-note,
+.cd-unenroll-error {
+  margin: 0;
+  font-size: 13px;
+  color: $muted;
+  a {
+    color: $teal-ink;
+    font-weight: 600;
+  }
+}
+.cd-unenroll-error {
+  margin-top: 8px;
+  color: $brick;
+}
 .cd-cert-error {
   margin-top: 14px;
   font-size: 14px;
@@ -1940,10 +2121,20 @@ onMounted(() => {
     padding: 4px 6px 8px;
   }
   .cd-lesson {
-    gap: 10px;
+    gap: 8px 10px;
     padding: 12px 10px;
   }
+  /* Le bouton passe sous le titre : un long titre de quiz garde toute la largeur. */
+  .cd-lessons.has-actions {
+    .cd-lesson {
+      flex-wrap: wrap;
+    }
+    .cd-lesson-info {
+      flex-basis: calc(100% - 30px);
+    }
+  }
   .cd-lesson-action {
+    margin-left: 30px;
     padding: 6px 12px;
   }
   .cd--dash {

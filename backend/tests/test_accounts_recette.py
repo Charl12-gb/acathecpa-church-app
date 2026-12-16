@@ -204,6 +204,17 @@ def test_confirmation_link_at_most_once_a_minute(roles):
 # --------------------------------------------------------------------------- #
 # Account created by an administrator (24d, 13a)
 # --------------------------------------------------------------------------- #
+def test_admin_created_account_with_a_password_gets_no_invitation(roles):
+    # Même règle que les pages Utilisateurs et Professeurs : l'admin communique le mot de passe.
+    admin = _user("admin@acathecpa.test", roles["admin"])
+    resp = _client(admin).post(f"{API}/auth/register", {
+        "email": "avecmdp@acathecpa.test", "name": "Avec Mot de passe", "password": "Cantique-de-Moise-7",
+    }, format="json")
+    assert resp.status_code == 201, resp.data
+    assert len(mail.outbox) == 0
+    assert _login("avecmdp@acathecpa.test", "Cantique-de-Moise-7").status_code == 200
+
+
 def test_admin_created_account_gets_an_invitation_to_choose_a_password(roles):
     admin = _user("admin@acathecpa.test", roles["admin"])
     resp = _client(admin).post(f"{API}/auth/register", {
@@ -261,10 +272,12 @@ def test_admin_phone_update_is_checked_and_normalised(roles):
     assert student.phone == "+22997000000"
 
 
-def test_users_cannot_be_created_through_the_users_endpoint(roles):
+def test_only_account_managers_create_users_through_the_users_endpoint(roles):
+    # POST /users/ sert à la page Utilisateurs ; il faut le droit « Créer un utilisateur ».
     student = _user("eleve@acathecpa.test", roles["student"])
     count = User.objects.count()
-    assert _client(student).post(f"{API}/users/", {}, format="json").status_code == 405
+    assert _client(student).post(f"{API}/users/", {"email": "x@acathecpa.test", "name": "X"},
+                                 format="json").status_code == 403
     assert User.objects.count() == count
 
 

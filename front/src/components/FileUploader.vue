@@ -4,7 +4,7 @@
       ref="inputRef"
       type="file"
       class="file-uploader__input"
-      :accept="accept"
+      :accept="acceptAttr"
       @change="onFileSelected"
     />
 
@@ -13,7 +13,7 @@
       <i class="bi" :class="iconClass"></i>
       <div class="file-uploader__label">
         <strong>Cliquer pour téléverser</strong>
-        <span>{{ helpText }}</span>
+        <span v-if="helpLine">{{ helpLine }}</span>
       </div>
     </div>
 
@@ -23,7 +23,7 @@
       <div class="file-uploader__progress-info">
         <strong>Téléversement en cours…</strong>
         <div class="progress-bar"><div class="progress-bar__fill" :style="{ width: progress + '%' }"></div></div>
-        <span>{{ progress }}%</span>
+        <span>{{ progress }} %</span>
       </div>
     </div>
 
@@ -60,22 +60,46 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue';
-import { uploadFile, resolveMediaUrl, type UploadCategory } from '../services/api/upload';
+import { ref, computed, onMounted } from 'vue';
+import {
+  uploadFile, resolveMediaUrl, getUploadRules, acceptOf, helpOf, uploadProblem,
+  type UploadCategory, type UploadRule, type UploadRules,
+} from '../services/api/upload';
 import { getApiErrorMessage } from '../services/api/errors';
 
 interface Props {
   modelValue: string | null | undefined;
   category?: UploadCategory;     // image | video | audio | document
-  accept?: string;               // attribut HTML accept
+  /**
+   * Utilisés seulement sans `category` : avec une catégorie, l'aide et le filtre
+   * de la fenêtre de choix viennent de la liste du serveur (GET /uploads/rules).
+   */
+  accept?: string;
   helpText?: string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   category: undefined,
-  accept: '*/*',
-  helpText: 'PNG, JPG, MP4, MP3, PDF…',
+  accept: undefined,
+  helpText: undefined,
 });
+
+// Formats et taille maximale acceptés par le serveur, pour cette catégorie.
+const rules = ref<UploadRules | null>(null);
+onMounted(async () => {
+  try {
+    rules.value = await getUploadRules();
+  } catch {
+    rules.value = null; // le serveur vérifiera quand même le fichier envoyé
+  }
+});
+const rule = computed<UploadRule | null>(() => {
+  const category = props.category;
+  if (!category || category === 'other' || !rules.value) return null;
+  return rules.value[category] ?? null;
+});
+const acceptAttr = computed(() => (rule.value ? acceptOf(rule.value) : props.category ? undefined : props.accept));
+const helpLine = computed(() => (rule.value ? helpOf(rule.value) : props.category ? '' : props.helpText ?? ''));
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: string | null): void;
@@ -126,6 +150,14 @@ const onFileSelected = async (e: Event) => {
   if (!file) return;
 
   error.value = null;
+  // Même règle que le serveur, vérifiée avant d'envoyer quoi que ce soit.
+  const problem = rule.value ? uploadProblem(file, rule.value) : null;
+  if (problem) {
+    error.value = problem;
+    emit('error', problem);
+    target.value = '';
+    return;
+  }
   uploading.value = true;
   progress.value = 0;
 

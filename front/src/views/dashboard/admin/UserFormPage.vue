@@ -1,16 +1,33 @@
 <template>
   <div class="container-fluid">
+    <!-- Adresse d'un compte qui n'existe pas (ou plus) : pas de formulaire. -->
+    <AdminNotFound
+      v-if="notFound"
+      title="Utilisateur introuvable"
+      text="Ce compte n’existe pas ou a été supprimé."
+      :back-to="{ path: '/manage-users' }"
+      back-label="Retour aux utilisateurs"
+    />
+
+    <div v-else-if="isLoading" class="text-center py-5 text-muted" role="status">
+      <div class="spinner-border spinner-border-sm me-2"></div> Chargement du compte…
+    </div>
+
+    <template v-else>
     <!-- Header -->
     <div class="row mb-4">
       <div class="col-12">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
           <div>
-            <h1 class="mb-1">{{ isEditing ? 'Modifier l\'utilisateur' : 'Ajouter un utilisateur' }}</h1>
+            <h1 class="mb-1">{{ isProtectedAccount ? 'Compte super administrateur' : isEditing ? 'Modifier l\'utilisateur' : 'Ajouter un utilisateur' }}</h1>
             <p class="text-muted mb-0">
-              {{ isEditing ? 'Modifiez les informations de l\'utilisateur' : 'Créez un nouvel utilisateur' }}
+              {{ isProtectedAccount ? 'Consultation seule' : isEditing ? 'Modifiez les informations de l\'utilisateur' : 'Créez un nouvel utilisateur' }}
             </p>
           </div>
-          <button class="btn btn-primary" @click="saveUser" :disabled="isSaving || isProtectedAccount">
+          <RouterLink v-if="isProtectedAccount" to="/manage-users" class="btn btn-cancel">
+            <i class="bi bi-arrow-left me-2"></i>Retour aux utilisateurs
+          </RouterLink>
+          <button v-else class="btn btn-primary" @click="saveUser" :disabled="isSaving || !!loadError">
             <span v-if="isSaving" class="spinner-border spinner-border-sm me-2"></span>
             <i v-else class="bi bi-check-circle me-2"></i>
             {{ isSaving ? 'Enregistrement...' : 'Enregistrer' }}
@@ -22,14 +39,18 @@
     <div class="row">
       <div class="col-lg-8">
         <!-- Error message -->
+        <div v-if="loadError" class="alert alert-danger mb-3" role="alert">{{ loadError }}</div>
         <div v-if="errorMsg" class="alert alert-danger mb-3 error-summary" role="alert">{{ errorMsg }}</div>
-        <div v-if="isProtectedAccount" class="alert alert-warning mb-3">
-          Ce compte est un super administrateur : seul un super administrateur peut le modifier.
+        <div v-if="isProtectedAccount" class="alert alert-warning mb-3 d-flex gap-2 align-items-start protected-notice" role="status">
+          <i class="bi bi-shield-lock mt-1"></i>
+          <span>Seul un super administrateur peut modifier ce compte.</span>
         </div>
         <!-- User Form -->
         <div class="card border-0 shadow-sm">
           <div class="card-body">
             <form @submit.prevent="saveUser">
+              <!-- Lecture seule pour un compte protégé : tous les champs sont grisés. -->
+              <fieldset :disabled="isProtectedAccount" class="border-0 p-0 m-0">
               <!-- Basic Information -->
               <h5 class="mb-4">Informations de base</h5>
               <div class="row g-3 mb-4">
@@ -79,6 +100,7 @@
                     :options="countries"
                     placeholder="Sélectionner un pays"
                     :invalid="!!fieldErrors.country"
+                    :disabled="isProtectedAccount"
                     clearable
                   />
                   <div v-if="fieldErrors.country" class="text-danger small mt-1">{{ fieldErrors.country }}</div>
@@ -123,11 +145,25 @@
                       { value: 'inactive', label: 'Inactif' },
                     ]"
                     :searchable="false"
+                    :disabled="isProtectedAccount"
                   />
                 </div>
               </div>
 
+              <!-- Photo -->
+              <template v-if="!isProtectedAccount">
+                <h5 class="mb-3">Photo</h5>
+                <div class="row g-3 mb-4">
+                  <div class="col-md-6">
+                    <FileUploader v-model="userForm.avatar_url" category="image" />
+                    <div v-if="fieldErrors.avatar_url" class="text-danger small mt-1">{{ fieldErrors.avatar_url }}</div>
+                    <div class="form-text">Facultative. Elle remplace les initiales dans l’administration et, pour un professeur, sur ses cours.</div>
+                  </div>
+                </div>
+              </template>
+
               <!-- Password -->
+              <template v-if="!isProtectedAccount">
               <h5 class="mb-4">Sécurité</h5>
               <div class="row g-3">
                 <div class="col-md-6">
@@ -143,8 +179,8 @@
                   <div v-if="fieldErrors.password" class="invalid-feedback">{{ fieldErrors.password }}</div>
                   <div class="form-text">
                     {{ isEditing
-                      ? 'Laissez vide pour conserver le mot de passe actuel.'
-                      : 'Laissez vide pour envoyer une invitation par email : la personne choisira elle-même son mot de passe. Sinon, au moins 8 caractères.' }}
+                      ? 'Laissez vide pour conserver le mot de passe actuel. Sinon, au moins 8 caractères, pas uniquement des chiffres, ni un mot de passe trop courant.'
+                      : 'Laissez vide pour envoyer une invitation par email : la personne choisira elle-même son mot de passe. Si vous le saisissez, aucun email n’est envoyé : communiquez-le-lui vous-même (au moins 8 caractères, pas uniquement des chiffres, ni un mot de passe trop courant).' }}
                   </div>
                 </div>
 
@@ -162,6 +198,8 @@
                   <div v-if="fieldErrors.confirm_password" class="invalid-feedback">{{ fieldErrors.confirm_password }}</div>
                 </div>
               </div>
+              </template>
+              </fieldset>
             </form>
           </div>
         </div>
@@ -175,8 +213,8 @@
           </div>
           <div class="card-body">
             <div class="text-center mb-4">
-              <div class="avatar-placeholder rounded-circle mx-auto mb-3">
-                <span class="display-4">{{ (userForm.name || userForm.email || '?').charAt(0).toUpperCase() }}</span>
+              <div class="mb-3">
+                <UserAvatar :url="userForm.avatar_url" :name="userForm.name || userForm.email" :size="100" />
               </div>
               <h5 class="mb-1">{{ userForm.name || 'Nom de l\'utilisateur' }}</h5>
               <span
@@ -215,20 +253,24 @@
         </div>
       </div>
     </div>
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { getUserById, updateUser } from '../../../services/api/user'
-import { register } from '../../../services/api/auth'
+import { ref, computed, onMounted, defineAsyncComponent } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import axios from 'axios'
+import { createUser, getUserById, updateUser } from '../../../services/api/user'
 import { UserRole, roleLabel } from '../../../types/api/userTypes'
 import { countries } from '../../../services/utils'
 import SearchableSelect from '../../../components/ui/SearchableSelect.vue'
 import { useAuthStore } from '../../../stores/auth'
 import { getApiErrorMessage, getApiFieldErrors } from '../../../services/api/errors'
-import { notifySuccess } from '../../../services/ui/feedback'
+import { notifyError, notifySuccess } from '../../../services/ui/feedback'
+import AdminNotFound from './AdminNotFound.vue'
+import UserAvatar from './UserAvatar.vue'
+const FileUploader = defineAsyncComponent(() => import('../../../components/FileUploader.vue'))
 
 const route = useRoute()
 const authStore = useAuthStore()
@@ -238,20 +280,25 @@ const roleOptions = computed(() => [
   { value: 'student', label: 'Étudiant' },
   { value: 'professor', label: 'Professeur' },
   { value: 'admin', label: 'Administrateur' },
-  ...(isSuperAdmin.value ? [{ value: 'super_admin', label: 'Super administrateur' }] : []),
+  // Affiché aussi (en lecture seule) quand un admin consulte un compte super administrateur.
+  ...(isSuperAdmin.value || userForm.value.role === 'super_admin'
+    ? [{ value: 'super_admin', label: 'Super administrateur' }] : []),
 ])
 const isProtectedAccount = computed(() => userForm.value.role === 'super_admin' && !isSuperAdmin.value)
 const router = useRouter()
 
 const isEditing = computed(() => !!route.params.id)
 const isSaving = ref(false)
+const isLoading = ref(isEditing.value)
+const notFound = ref(false)
+const loadError = ref('')
 const errorMsg = ref('')
 /** Server and local errors shown under each field. */
 const fieldErrors = ref<Record<string, string>>({})
 const clearFieldError = (field: string) => {
   if (fieldErrors.value[field]) delete fieldErrors.value[field]
 }
-const FIELD_LABELS: Record<string, string> = { confirm_password: 'Confirmation du mot de passe' }
+const FIELD_LABELS: Record<string, string> = { confirm_password: 'Confirmation du mot de passe', avatar_url: 'Photo' }
 
 const userForm = ref({
   name: '',
@@ -261,6 +308,7 @@ const userForm = ref({
   birthdate: '',
   role: 'student' as string,
   status: 'active',
+  avatar_url: null as string | null,
   password: '',
   confirm_password: ''
 })
@@ -281,11 +329,15 @@ onMounted(async () => {
         birthdate: user.birthdate || '',
         role: roleName,
         status: user.is_active ? 'active' : 'inactive',
+        avatar_url: user.avatar_url || null,
         password: '',
         confirm_password: ''
       }
     } catch (err) {
-      errorMsg.value = getApiErrorMessage(err, 'Impossible de charger cet utilisateur.')
+      if (axios.isAxiosError(err) && err.response?.status === 404) notFound.value = true
+      else loadError.value = getApiErrorMessage(err, 'Impossible de charger cet utilisateur.')
+    } finally {
+      isLoading.value = false
     }
   }
 })
@@ -309,6 +361,7 @@ const validate = (): boolean => {
 }
 
 const saveUser = async () => {
+  if (isProtectedAccount.value || loadError.value) return
   errorMsg.value = ''
   fieldErrors.value = {}
   if (!validate()) return
@@ -325,6 +378,7 @@ const saveUser = async () => {
         birthdate: userForm.value.birthdate || null,
         role: userForm.value.role,
         is_active: userForm.value.status === 'active',
+        avatar_url: userForm.value.avatar_url || null,
       }
       if (userForm.value.password) {
         payload.password = userForm.value.password
@@ -332,8 +386,9 @@ const saveUser = async () => {
       await updateUser(userId, payload)
       notifySuccess('Utilisateur enregistré.')
     } else {
-      // Sans mot de passe, le serveur envoie une invitation par email.
-      await register({
+      // Sans mot de passe, le serveur envoie une invitation par email ;
+      // avec un mot de passe, aucun email : l'admin le communique lui-même.
+      const created = await createUser({
         name: userForm.value.name,
         email: userForm.value.email,
         password: userForm.value.password || undefined,
@@ -341,10 +396,16 @@ const saveUser = async () => {
         country: userForm.value.country || undefined,
         birthdate: userForm.value.birthdate || undefined,
         role: userForm.value.role as UserRole,
+        avatar_url: userForm.value.avatar_url || undefined,
       })
-      notifySuccess(userForm.value.password
-        ? 'Utilisateur créé.'
-        : 'Utilisateur créé : une invitation lui a été envoyée par email pour choisir son mot de passe.')
+      if (created.invitation_sent) {
+        notifySuccess('Utilisateur créé : une invitation lui a été envoyée par email pour choisir son mot de passe.')
+      } else if (userForm.value.password) {
+        notifySuccess('Utilisateur créé. Communiquez-lui son mot de passe.')
+      } else {
+        // Sans mot de passe saisi, l'invitation était le seul moyen d'accès : son échec doit se voir.
+        notifyError("Utilisateur créé, mais l'email d'invitation n'a pas pu être envoyé. Fixez-lui un mot de passe depuis sa fiche, puis communiquez-le-lui.")
+      }
     }
     router.push('/manage-users')
   } catch (err) {
@@ -357,15 +418,12 @@ const saveUser = async () => {
 }
 </script>
 
-<style scoped>
-.avatar-placeholder {
-  width: 100px;
-  height: 100px;
-  background-color: var(--bs-primary);
-  color: white;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+<style scoped lang="scss">
+@use './admin-buttons';
+
+fieldset:disabled .form-control {
+  background-color: #f3f4f6;
+  cursor: not-allowed;
 }
 
 .sticky-top {

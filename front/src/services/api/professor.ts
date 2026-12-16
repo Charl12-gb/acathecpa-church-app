@@ -21,15 +21,20 @@ export interface ProfessorUserAndProfileCreatePayload {
     experience?: any[];
     skills?: string[];
     social_links?: any;
+    /** Photo envoyée par /uploads/ (catégorie image). */
+    avatar_url?: string | null;
 }
+
+/** Réponse de la création : `invitation_sent` dit si un email d'invitation est parti. */
+export type ProfessorCreateResult = Professor & { invitation_sent?: boolean };
 
 export async function getProfessor(userId: number): Promise<Professor> {
     const user = await getUserById(userId);
     return user as Professor;
 }
 
-export async function createProfessorUserAndProfile(payload: ProfessorUserAndProfileCreatePayload): Promise<Professor> {
-    const response = await apiClient.post<Professor>(`/professors/`, payload);
+export async function createProfessorUserAndProfile(payload: ProfessorUserAndProfileCreatePayload): Promise<ProfessorCreateResult> {
+    const response = await apiClient.post<ProfessorCreateResult>(`/professors/`, payload);
     return response.data;
 }
 

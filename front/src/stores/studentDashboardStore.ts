@@ -36,6 +36,8 @@ export interface StudentDashboardState {
 // Message montré à l'utilisateur : jamais le message technique (« Request failed with status code 403 »).
 const LOAD_ERROR = 'Impossible de charger votre tableau de bord pour le moment. Réessayez dans quelques instants.';
 
+// Chaque chargement attrape sa propre erreur : le tableau de bord affiche ce qui
+// a pu être chargé, et un seul message simple si quelque chose manque.
 export const useStudentDashboardStore = defineStore('studentDashboard', {
   state: (): StudentDashboardState => ({
     stats: null,
@@ -49,80 +51,56 @@ export const useStudentDashboardStore = defineStore('studentDashboard', {
   }),
   actions: {
     async loadStudentDashboardStats(): Promise<void> {
-      this.isLoading = true;
-      this.error = null;
       try {
         this.stats = await fetchStudentDashboardStats();
       } catch (err) {
         this.error = LOAD_ERROR;
         console.error('Error loading student dashboard stats:', err);
-      } finally {
-        this.isLoading = false;
       }
     },
 
     async loadStudentEnrolledCourses(): Promise<void> {
-      this.isLoading = true;
-      this.error = null;
       try {
         this.enrolledCourses = await fetchStudentEnrolledCourses();
       } catch (err) {
         this.error = LOAD_ERROR;
         console.error('Error loading student enrolled courses:', err);
-      } finally {
-        this.isLoading = false;
       }
     },
 
     async loadStudentOverallProgress(): Promise<void> {
-      this.isLoading = true;
-      this.error = null;
       try {
         this.overallProgress = await fetchStudentOverallProgress();
       } catch (err) {
         this.error = LOAD_ERROR;
         console.error('Error loading student overall progress:', err);
-      } finally {
-        this.isLoading = false;
       }
     },
 
     async loadStudentWeeklyActivity(): Promise<void> {
-      this.isLoading = true;
-      this.error = null;
       try {
         this.weeklyActivity = await fetchStudentWeeklyActivity();
       } catch (err) {
         this.error = LOAD_ERROR;
         console.error('Error loading student weekly activity:', err);
-      } finally {
-        this.isLoading = false;
       }
     },
 
     async loadStudentRecommendedCourses(): Promise<void> {
-      this.isLoading = true;
-      this.error = null;
       try {
         this.recommendedCourses = await fetchStudentRecommendedCourses();
       } catch (err) {
         this.error = LOAD_ERROR;
         console.error('Error loading student recommended courses:', err);
-      } finally {
-        this.isLoading = false;
       }
     },
 
     async loadStudentRecentCertificates(): Promise<void> {
-      this.isLoading = true;
-      this.error = null;
       try {
         this.recentCertificates = await fetchStudentRecentCertificates();
       } catch (err) {
         this.error = LOAD_ERROR;
         console.error('Error loading student recent certificates:', err);
-      } finally {
-        this.isLoading = false;
       }
     },
 
@@ -132,8 +110,7 @@ export const useStudentDashboardStore = defineStore('studentDashboard', {
     async loadAllStudentDashboardData(): Promise<void> {
       this.isLoading = true;
       this.error = null;
-
-      const results = await Promise.allSettled([
+      await Promise.allSettled([
         this.loadStudentDashboardStats(),
         this.loadStudentEnrolledCourses(),
         this.loadStudentOverallProgress(),
@@ -141,16 +118,6 @@ export const useStudentDashboardStore = defineStore('studentDashboard', {
         this.loadStudentRecommendedCourses(),
         this.loadStudentRecentCertificates(),
       ]);
-
-      results.forEach(result => {
-        if (result.status === 'rejected') {
-          console.error('A student dashboard data load action failed:', result.reason);
-          if (!this.error) { // Set first error encountered
-            this.error = result.reason instanceof Error ? result.reason.message : 'One or more student dashboard data loads failed.';
-          }
-        }
-      });
-
       this.isLoading = false;
     }
   },

@@ -118,32 +118,34 @@ def get_dashboard_stats(user) -> dict:
 # Enrolled courses (with progress)
 # --------------------------------------------------------------------------- #
 def get_enrolled_courses(user) -> List[dict]:
-    enrollments = (
-        Enrollment.objects.filter(user_id=user.id)
-        .select_related("course")
-        .prefetch_related("course__sections__lessons")
-    )
+    """Cours suivis, du plus récemment travaillé au plus ancien.
 
-    out: List[dict] = []
+    « Dernière activité » : leçon terminée, quiz commencé ou envoyé, certificat,
+    ou à défaut l'inscription. `completed` : cours terminé (100 % ou certificat).
+    """
+    from apps.enrollments.services import last_activity
+
+    enrollments = Enrollment.objects.filter(user_id=user.id).select_related("course")
+
+    rows = []
     for enrollment in enrollments:
         course = enrollment.course
         if not course:
             continue
-        last_activity = max(
-            [d for d in (enrollment.completed_at, enrollment.enrolled_at) if d] + _attempt_times(enrollment),
-            default=None,
-        )
-        out.append(
-            {
-                "id": course.id,
-                "title": course.title,
-                # Même calcul que la fiche cours (leçons et quiz).
-                "progress": round(enrollment.progress_percentage or 0, 1),
-                "last_activity_timestamp": last_activity.isoformat() if last_activity else None,
-                "image_url": course.image_url or None,
-            }
-        )
-    return out
+        activity = last_activity(enrollment)
+        progress = round(enrollment.progress_percentage or 0, 1)
+        rows.append((activity, {
+            "id": course.id,
+            "title": course.title,
+            # Même calcul que la fiche cours (leçons et quiz).
+            "progress": progress,
+            "completed": bool(enrollment.completed_at) or progress >= 100,
+            "last_activity_timestamp": activity.isoformat() if activity else None,
+            "image_url": course.image_url or None,
+        }))
+    oldest = timezone.make_aware(datetime(2000, 1, 1))
+    rows.sort(key=lambda pair: pair[0] or oldest, reverse=True)
+    return [row for _, row in rows]
 
 
 # --------------------------------------------------------------------------- #

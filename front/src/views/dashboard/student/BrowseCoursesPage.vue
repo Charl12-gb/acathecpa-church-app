@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
 import { getAllCourses, getMyEnrolledCourses, enrollInCourse } from '../../../services/api/course';
+import { getEnrollmentRights } from '../../../services/api/enrollment';
 import { getCategories } from '../../../services/api/category';
 import { getApiErrorMessage } from '../../../services/api/errors';
 import { resolveMediaUrl } from '../../../services/api/upload';
@@ -75,6 +76,17 @@ const fetchActiveCategories = async () => {
   }
 };
 
+// Un compte sans droit d'inscription (professeur par défaut) ne voit pas les boutons « S'inscrire ».
+const canEnroll = ref(true);
+const fetchRights = async () => {
+  if (!authStore.isAuthenticated) return;
+  try {
+    canEnroll.value = (await getEnrollmentRights()).can_enroll;
+  } catch {
+    canEnroll.value = true; // le serveur contrôle de toute façon
+  }
+};
+
 const fetchMyEnrolledCourseIds = async () => {
   if (!authStore.isAuthenticated) return;
   try {
@@ -87,7 +99,7 @@ const fetchMyEnrolledCourseIds = async () => {
 };
 
 onMounted(() => {
-  Promise.all([fetchAllPublishedCourses(), fetchActiveCategories(), fetchMyEnrolledCourseIds()]);
+  Promise.all([fetchAllPublishedCourses(), fetchActiveCategories(), fetchMyEnrolledCourseIds(), fetchRights()]);
 });
 
 const isFree = (course: Course) => !!course.is_free || !course.price || course.price <= 0;
@@ -101,13 +113,22 @@ const hasActiveFilters = computed(() => {
   return f.category !== ALL || !!f.search.trim() || f.level !== 'all' || f.priceRange !== 'all';
 });
 
+// Recherche sans tenir compte des accents ni des majuscules (« evangile » trouve
+// « Évangile »), dans les mêmes champs que l'API (?search=) : titre, résumé,
+// description, catégorie et nom du formateur.
+const fold = (value: string | null | undefined) =>
+  (value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’‘]/g, "'").toLowerCase();
+const matchesSearch = (course: Course, search: string) =>
+  [course.title, course.short_description, course.description, course.category, course.instructor?.name]
+    .some((field) => fold(field).includes(search));
+
 const filteredCourses = computed(() => {
-  const search = filters.value.search.trim().toLowerCase();
+  const search = fold(filters.value.search.trim());
   return courses.value.filter(course => {
     // Hide courses where the student is already enrolled.
     if (enrolledCourseIds.value.has(course.id)) return false;
     if (filters.value.category !== ALL && course.category !== filters.value.category) return false;
-    if (search && !course.title.toLowerCase().includes(search)) return false;
+    if (search && !matchesSearch(course, search)) return false;
     if (filters.value.level !== 'all' && course.level !== filters.value.level) return false;
     if (filters.value.priceRange === 'free') return isFree(course);
     if (filters.value.priceRange !== 'all') {
@@ -296,6 +317,11 @@ const confirmEnroll = async () => {
           </div>
         </div>
 
+        <p v-if="authStore.isAuthenticated && !canEnroll" class="pub-alert pub-alert--info catalog-reserved" role="note">
+          <i class="bi bi-info-circle-fill" aria-hidden="true"></i>
+          <span>L'inscription est réservée aux comptes étudiants. Vous pouvez consulter le détail de chaque formation.</span>
+        </p>
+
         <!-- Chargement : cartes fantômes -->
         <div v-if="isLoading" class="catalog-grid" role="status">
           <span class="visually-hidden">Chargement des formations…</span>
@@ -353,6 +379,7 @@ const confirmEnroll = async () => {
                   </p>
                   <div class="catalog-card-actions">
                     <button
+                      v-if="!authStore.isAuthenticated || canEnroll"
                       type="button"
                       class="pub-btn pub-btn--sm catalog-card-cta"
                       :class="isFree(course) ? 'pub-btn--teal' : 'pub-btn--ink'"
@@ -808,6 +835,10 @@ const confirmEnroll = async () => {
   }
 }
 
+.catalog-reserved {
+  margin: 0 0 20px;
+  align-items: center;
+}
 .catalog-error {
   align-items: center;
   flex-wrap: wrap;

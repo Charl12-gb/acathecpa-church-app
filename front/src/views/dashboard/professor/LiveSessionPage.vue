@@ -36,7 +36,7 @@
       ></iframe>
       <div v-else class="meeting-fallback">
         <i class="bi bi-camera-video-off"></i>
-        <p>Impossible de charger la salle Jitsi.</p>
+        <p>Impossible d'ouvrir la visioconférence.</p>
         <button class="meeting-topbar-btn" @click="handleLeaveMeeting">Retour</button>
       </div>
     </div>
@@ -61,7 +61,7 @@
       <div class="page-header mb-4">
         <div class="d-flex justify-content-between align-items-start">
           <div>
-            <h1 class="page-title mb-1">{{ isNewSession ? 'Nouvelle session live' : (session ? session.title : 'Session') }}</h1>
+            <h1 class="page-title mb-1">{{ isNewSession ? 'Nouvelle session en direct' : (session ? session.title : 'Session') }}</h1>
             <p class="page-subtitle mb-0">{{ isNewSession ? 'Programmez une nouvelle session en direct' : 'Gérez votre session en direct' }}</p>
           </div>
           <div v-if="!isNewSession && session" class="d-flex gap-2">
@@ -73,6 +73,10 @@
         </div>
       </div>
 
+      <div v-if="videoStore.endedMessage && !isNewSession" class="alert alert-info d-flex align-items-center" role="status">
+        <i class="bi bi-info-circle me-2"></i>{{ videoStore.endedMessage }}
+      </div>
+
       <!-- ==================== CREATE / EDIT FORM ==================== -->
       <div v-if="isNewSession || isEditing" class="row g-4">
         <div class="col-lg-8">
@@ -82,7 +86,8 @@
               {{ isNewSession ? 'Détails de la session' : 'Modifier la session' }}
             </div>
             <div class="form-card-body">
-              <form @submit.prevent="isNewSession ? createSession() : saveSession()">
+              <!-- novalidate : nos messages en français sous les champs, pas ceux du navigateur -->
+              <form novalidate @submit.prevent="isNewSession ? createSession() : saveSession()">
                 <div class="form-group mb-3" v-if="isNewSession">
                   <label class="form-label-custom">Type de session</label>
                   <div class="d-flex gap-2">
@@ -90,19 +95,28 @@
                       <i class="bi bi-calendar-event me-1"></i>Programmée
                     </button>
                     <button type="button" class="btn flex-fill" :class="sessionForm.isInstant ? 'btn-primary-custom' : 'btn-outline-custom'" @click="setInstantMeet()">
-                      <i class="bi bi-lightning-fill me-1"></i>Meet instantané
+                      <i class="bi bi-lightning-fill me-1"></i>Immédiate
                     </button>
                   </div>
                 </div>
-                <div class="form-group mb-3">
-                  <label class="form-label-custom">Cours associé <span class="text-danger">*</span></label>
+                <div class="form-group mb-3" v-if="isNewSession">
+                  <label class="form-label-custom" for="session-course">Formation <span class="text-danger">*</span></label>
                   <SearchableSelect
-                    v-model="sessionForm.course_id"
+                    id="session-course"
+                    v-model="sessionForm.course_choice"
                     :options="courseOptions"
-                    :disabled="!isNewSession"
-                    placeholder="Choisir le cours concerné"
+                    :invalid="!!courseError"
+                    placeholder="Choisir une formation, ou « Aucune formation »"
                   />
-                  <small class="text-muted">Les étudiants inscrits à ce cours sont prévenus par email et peuvent rejoindre la session.</small>
+                  <div v-if="courseError" class="field-error-text" role="alert"><i class="bi bi-exclamation-circle me-1"></i>{{ courseError }}</div>
+                  <small class="text-muted d-block mt-1">{{ courseHelp }}</small>
+                </div>
+                <div class="form-group mb-3" v-else-if="session">
+                  <span class="form-label-custom">Formation</span>
+                  <div class="readonly-value">
+                    <i class="bi me-1" :class="session.open_to_all ? 'bi-globe2' : 'bi-journal-bookmark'"></i>{{ liveSessionCourseLabel(session) }}
+                  </div>
+                  <small class="text-muted">La formation d'une session ne peut pas être changée.</small>
                 </div>
                 <div class="form-group mb-3">
                   <label class="form-label-custom">Titre <span class="text-danger">*</span></label>
@@ -122,26 +136,30 @@
                     <input id="session-time" type="time" class="form-input-custom" :class="{ 'is-invalid': dateError }" v-model="sessionForm.time" required>
                   </div>
                   <div class="col-md-4">
-                    <label class="form-label-custom">Durée (minutes)</label>
-                    <input type="number" class="form-input-custom" v-model.number="sessionForm.duration_minutes" min="15" max="480" placeholder="60">
+                    <label class="form-label-custom" for="session-duration">Durée (minutes)</label>
+                    <input id="session-duration" type="number" class="form-input-custom" :class="{ 'is-invalid': durationFieldError }" v-model.number="sessionForm.duration_minutes" :min="MIN_DURATION_MINUTES" :max="MAX_DURATION_MINUTES" placeholder="60">
                   </div>
                   <div v-if="dateError" class="col-12">
                     <div class="field-error-text" role="alert"><i class="bi bi-exclamation-circle me-1"></i>{{ dateError }}</div>
                   </div>
+                  <div v-if="durationFieldError" class="col-12">
+                    <div class="field-error-text" role="alert"><i class="bi bi-exclamation-circle me-1"></i>{{ durationFieldError }}</div>
+                  </div>
                   <div class="col-12">
                     <small class="text-muted">Heure de votre appareil ({{ timeZoneLabel }}). Les étudiants voient l'heure de leur propre fuseau.</small>
+                    <small v-if="isEditing && session?.status === 'scheduled'" class="text-muted d-block">Si vous changez la date ou l'heure, les étudiants sont prévenus par email que la session est déplacée.</small>
                   </div>
                 </div>
                 <div v-else class="mb-3">
                   <div class="alert alert-info-custom mb-0 d-flex align-items-center">
                     <i class="bi bi-lightning-fill me-2"></i>
-                    La session démarrera immédiatement après sa création.
+                    La session démarrera dès sa création.
                   </div>
                 </div>
                 <div class="d-flex gap-2 mt-4">
                   <button type="submit" class="btn btn-primary-custom" :disabled="formLoading || !sessionForm.title.trim()">
                     <span v-if="formLoading" class="spinner-border spinner-border-sm me-2"></span>
-                    {{ isNewSession ? (sessionForm.isInstant ? 'Démarrer le meet' : 'Programmer la session') : 'Enregistrer les modifications' }}
+                    {{ isNewSession ? (sessionForm.isInstant ? 'Démarrer maintenant' : 'Programmer la session') : 'Enregistrer les modifications' }}
                   </button>
                   <button v-if="isEditing" type="button" class="btn btn-outline-custom" @click="isEditing = false">Annuler</button>
                 </div>
@@ -190,12 +208,13 @@
                 <div class="prejoin-meta">
                   <span v-if="session.actual_started_at"><i class="bi bi-broadcast me-1"></i>En direct depuis {{ formatTime(session.actual_started_at) }}</span>
                   <span v-else><i class="bi bi-clock me-1"></i>{{ formatDate(session.scheduled_for) }}</span>
+                  <span class="d-block mt-1"><i class="bi me-1" :class="session.open_to_all ? 'bi-globe2' : 'bi-journal-bookmark'"></i>{{ liveSessionCourseLabel(session) }}</span>
                 </div>
                 <div v-if="videoStore.error" class="alert alert-danger mt-3 small">
                   {{ videoStore.error }}
                 </div>
                 <div class="alert alert-info mt-2 small">
-                  La session sera intégrée directement dans cette page via Jitsi.
+                  La visioconférence s'ouvre directement dans cette page.
                 </div>
                 <div class="d-flex flex-wrap gap-2 mt-4">
                   <button
@@ -208,7 +227,7 @@
                     Rejoindre maintenant
                   </button>
                   <button v-if="canManage" class="btn btn-outline-custom" @click="copySessionLink">
-                    <i class="bi bi-link-45deg me-1"></i>Copier le lien étudiants
+                    <i class="bi bi-link-45deg me-1"></i>Copier le lien à partager
                   </button>
                   <button v-if="canManage" class="btn btn-outline-danger" @click="changeStatus('ended')" :disabled="actionLoading">
                     <i class="bi bi-stop-circle me-1"></i>Terminer la session
@@ -225,7 +244,7 @@
             <div class="detail-card">
               <div class="detail-card-header d-flex justify-content-between align-items-center">
                 <span><i class="bi bi-info-circle me-2"></i>Informations de la session</span>
-                <button v-if="session.status !== 'ended'" class="btn btn-sm btn-outline-custom" @click="startEditing">
+                <button v-if="session.status !== 'ended' && canManage" class="btn btn-sm btn-outline-custom" @click="startEditing">
                   <i class="bi bi-pencil me-1"></i>Modifier
                 </button>
               </div>
@@ -233,6 +252,10 @@
                 <div class="detail-row">
                   <span class="detail-label">Titre</span>
                   <span class="detail-value">{{ session.title }}</span>
+                </div>
+                <div class="detail-row">
+                  <span class="detail-label">Formation</span>
+                  <span class="detail-value" :class="{ 'text-success': session.open_to_all }">{{ liveSessionCourseLabel(session) }}</span>
                 </div>
                 <div class="detail-row" v-if="session.description">
                   <span class="detail-label">Description</span>
@@ -268,11 +291,11 @@
             </div>
           </div>
           <div class="col-lg-4">
-            <div class="action-card">
+            <div v-if="canManage" class="action-card">
               <div class="action-card-header">Actions rapides</div>
               <div class="action-card-body">
                 <button v-if="session.status !== 'ended'" class="action-btn" @click="copySessionLink">
-                  <i class="bi bi-link-45deg"></i><span>Copier le lien étudiants</span>
+                  <i class="bi bi-link-45deg"></i><span>Copier le lien à partager</span>
                 </button>
                 <button v-if="session.status === 'scheduled'" class="action-btn action-btn-success" @click="changeStatus('live')" :disabled="actionLoading">
                   <i class="bi bi-play-fill"></i><span>Démarrer la session</span>
@@ -288,14 +311,14 @@
 
             <!-- Quick attendance summary in sidebar for ended sessions -->
             <div v-if="session.status === 'ended' && attendance" class="action-card mt-3">
-              <div class="action-card-header"><i class="bi bi-people me-2"></i>Résumé présence</div>
-              <div class="attendance-summary-mini">
+              <div class="action-card-header"><i class="bi bi-people me-2"></i>Résumé de présence</div>
+              <div class="attendance-summary-mini" :class="{ 'two-cols': !hasAttendanceRate }">
                 <div class="att-mini-stat">
                   <span class="att-mini-value">{{ attendance.unique_attendees }}</span>
-                  <span class="att-mini-label">Participants</span>
+                  <span class="att-mini-label">{{ pluralWord(attendance.unique_attendees, 'Participant') }}</span>
                 </div>
-                <div class="att-mini-stat">
-                  <span class="att-mini-value text-success">{{ attendance.attendance_rate ? Math.round(attendance.attendance_rate) + '%' : '—' }}</span>
+                <div v-if="hasAttendanceRate" class="att-mini-stat">
+                  <span class="att-mini-value text-success">{{ percent(attendance.attendance_rate) }}</span>
                   <span class="att-mini-label">Taux</span>
                 </div>
                 <div class="att-mini-stat">
@@ -303,6 +326,7 @@
                   <span class="att-mini-label">Durée</span>
                 </div>
               </div>
+              <p class="att-mini-note">{{ attendanceNote }}</p>
             </div>
           </div>
 
@@ -377,25 +401,27 @@
     <!-- Reschedule Modal -->
     <Teleport to="body">
       <div v-if="showRescheduleModal" class="modal-overlay" @click.self="closeRescheduleModal">
-        <div class="modal-dialog-custom">
+        <div class="modal-dialog-custom" role="dialog" aria-modal="true" aria-labelledby="reschedule-title">
           <div class="modal-header-custom">
-            <h5 class="modal-title-custom"><i class="bi bi-arrow-repeat me-2"></i>Reprogrammer la session</h5>
-            <button class="modal-close-btn" @click="closeRescheduleModal">&times;</button>
+            <h5 id="reschedule-title" class="modal-title-custom"><i class="bi bi-arrow-repeat me-2"></i>Reprogrammer la session</h5>
+            <button class="modal-close-btn" aria-label="Fermer" @click="closeRescheduleModal">&times;</button>
           </div>
           <div class="modal-body-custom">
             <div class="form-group mb-3">
-              <label class="form-label-custom">Nouvelle date <span class="text-danger">*</span></label>
-              <input type="date" class="form-input-custom" v-model="rescheduleForm.date" :min="todayLocal" required>
+              <label class="form-label-custom" for="reschedule-date">Nouvelle date <span class="text-danger">*</span></label>
+              <input id="reschedule-date" type="date" class="form-input-custom" :class="{ 'is-invalid': rescheduleError }" v-model="rescheduleForm.date" :min="todayLocal" required>
             </div>
             <div class="form-group mb-3">
-              <label class="form-label-custom">Nouvelle heure <span class="text-danger">*</span></label>
-              <input type="time" class="form-input-custom" v-model="rescheduleForm.time" required>
+              <label class="form-label-custom" for="reschedule-time">Nouvelle heure <span class="text-danger">*</span></label>
+              <input id="reschedule-time" type="time" class="form-input-custom" :class="{ 'is-invalid': rescheduleError }" v-model="rescheduleForm.time" required>
             </div>
             <div class="form-group mb-3">
-              <label class="form-label-custom">Durée (minutes) <span class="text-muted fw-normal">(optionnel)</span></label>
-              <input type="number" class="form-input-custom" v-model.number="rescheduleForm.duration_minutes" min="15" max="480" placeholder="60">
+              <label class="form-label-custom" for="reschedule-duration">Durée (minutes) <span class="text-muted fw-normal">(facultatif)</span></label>
+              <input id="reschedule-duration" type="number" class="form-input-custom" :class="{ 'is-invalid': rescheduleDurationError }" v-model.number="rescheduleForm.duration_minutes" :min="MIN_DURATION_MINUTES" :max="MAX_DURATION_MINUTES" placeholder="60">
+              <div v-if="rescheduleDurationError" class="field-error-text" role="alert"><i class="bi bi-exclamation-circle me-1"></i>{{ rescheduleDurationError }}</div>
             </div>
             <div v-if="rescheduleError" class="field-error-text" role="alert"><i class="bi bi-exclamation-circle me-1"></i>{{ rescheduleError }}</div>
+            <small class="text-muted">Heure de votre appareil. Une nouvelle session est créée et les étudiants sont prévenus par email.</small>
           </div>
           <div class="modal-footer-custom">
             <button class="btn btn-outline-custom" @click="closeRescheduleModal">Annuler</button>
@@ -422,20 +448,38 @@ import {
   updateLiveSessionStatus,
   deleteLiveSession as apiDelete,
   getLiveSessionAttendance,
+  getLiveSessionCourseOptions,
   rescheduleLiveSession,
   localDateTimeToIso,
   isoToLocalDateTime,
   defaultLocalDateTime,
   isPastLocalDateTime,
+  liveSessionCourseLabel,
+  liveSessionPhase,
+  linkCopiedMessage,
+  notificationFeedback,
+  durationError,
+  MIN_DURATION_MINUTES,
+  MAX_DURATION_MINUTES,
+  OPEN_TO_ALL_CHOICE,
+  OPEN_TO_ALL_OPTION_LABEL,
   PAST_DATE_MESSAGE,
+  type LiveSessionAction,
 } from '../../../services/api/liveSession'
-import type { LiveSessionAttendanceSummary, LiveSessionCreatePayload, LiveSessionReschedulePayload } from '../../../types/api/liveSessionTypes'
-import { getInstructorCourses } from '../../../services/api/course'
-import type { LiveSession } from '../../../types/api/liveSessionTypes'
+import type {
+  LiveSession,
+  LiveSessionAttendanceSummary,
+  LiveSessionCourseOption,
+  LiveSessionCreatePayload,
+  LiveSessionNotification,
+  LiveSessionReschedulePayload,
+} from '../../../types/api/liveSessionTypes'
 import { UserRole } from '../../../types/api/userTypes'
 import SearchableSelect from '../../../components/ui/SearchableSelect.vue'
 import { confirmAction, notifyError, notifySuccess } from '../../../services/ui/feedback'
 import { getApiErrorMessage, getApiFieldErrors } from '../../../services/api/errors'
+import { percent } from '../../../services/ui/percent'
+import { plural, pluralWord } from '../../../services/ui/plural'
 
 const route = useRoute()
 const router = useRouter()
@@ -451,24 +495,50 @@ const canManage = computed(() =>
 
 // Management state
 const session = ref<LiveSession | null>(null)
-const courses = ref<{ id: number; title: string }[]>([])
-const courseOptions = computed(() => courses.value.map(c => ({ value: c.id, label: c.title })))
+const courses = ref<LiveSessionCourseOption[]>([])
+const isAdmin = computed(() => authStore.hasMinRole(UserRole.ADMIN))
+// « Aucune formation » en premier, puis les formations (toutes, avec leur formateur, pour un admin).
+const courseOptions = computed(() => [
+  { value: OPEN_TO_ALL_CHOICE, label: OPEN_TO_ALL_OPTION_LABEL },
+  ...courses.value.map(c => ({
+    value: c.id,
+    label: isAdmin.value && c.instructor_name ? `${c.title} (${c.instructor_name})` : c.title,
+  })),
+])
 const pageLoading = ref(true)
 const formLoading = ref(false)
 const actionLoading = ref(false)
 const isEditing = ref(false)
 const toastMessage = ref('')
 const dateError = ref('')
+const courseError = ref('')
+const durationFieldError = ref('')
+const COURSE_CHOICE_MESSAGE = 'Choisissez une formation, ou « Aucune formation : session ouverte à tous ».'
 
 const sessionForm = ref({
-  course_id: null as number | null,
+  // Identifiant de la formation, « open » (aucune formation : ouverte à tous) ou rien.
+  course_choice: null as number | string | null,
   title: '',
   description: '',
   date: '',
   time: '',
-  duration_minutes: 60,
+  duration_minutes: 60 as number | '' | null,
   isInstant: false,
 })
+
+const courseHelp = computed(() => {
+  const choice = sessionForm.value.course_choice
+  if (choice === OPEN_TO_ALL_CHOICE) {
+    return 'Toute personne connectée à la plateforme peut rejoindre la session ; tous les étudiants sont prévenus par email (sauf ceux qui ont refusé ces emails).'
+  }
+  if (choice) return 'Les étudiants inscrits à cette formation sont prévenus par email et peuvent rejoindre la session.'
+  return 'Choisissez la formation concernée, ou « Aucune formation » pour une session ouverte à tous.'
+})
+
+// Les erreurs disparaissent dès que l'on corrige le champ concerné.
+watch(() => [sessionForm.value.date, sessionForm.value.time], () => { dateError.value = '' })
+watch(() => sessionForm.value.duration_minutes, () => { durationFieldError.value = '' })
+watch(() => sessionForm.value.course_choice, () => { courseError.value = '' })
 
 // The date fields hold the browser's local time (converted to UTC when sent).
 const todayLocal = computed(() => defaultLocalDateTime(0).date)
@@ -524,10 +594,30 @@ const showToast = (message: string) => {
 }
 const dateErrorOf = (err: unknown) => getApiFieldErrors(err).scheduled_for || ''
 
+// Message après une action, selon l'email envoyé aux étudiants (ou son échec).
+const showFeedback = (action: LiveSessionAction, notification: LiveSessionNotification | null | undefined) => {
+  const feedback = notificationFeedback(action, notification)
+  if (feedback.ok) notifySuccess(feedback.message)
+  else notifyError(feedback.message)
+}
+
+// Présence : pas de taux pour une session ouverte à tous (pas d'inscrits attendus).
+const hasAttendanceRate = computed(() =>
+  attendance.value?.attendance_rate !== null && attendance.value?.attendance_rate !== undefined)
+const attendanceNote = computed(() => {
+  const a = attendance.value
+  if (!a) return ''
+  if (a.open_to_all) return 'Session ouverte à tous : le nombre de participants seulement, sans taux de présence.'
+  if (!a.expected_attendees) return 'Aucun étudiant n’est inscrit à la formation : pas de taux de présence.'
+  const came = a.enrolled_attendees ?? 0
+  return `${plural(came, 'inscrit')} ${pluralWord(came, 'présent')} sur ${a.expected_attendees} (l’animateur n’est pas compté).`
+})
+
 // Reload data when the id changes (e.g. after a reschedule, which creates a new session)
 watch(() => route.params.id, async (newId, oldId) => {
   if (newId !== oldId) {
     if (inMeeting.value) await handleLeaveMeeting()
+    videoStore.endedMessage = ''
     inMeeting.value = false
     isEditing.value = false
     session.value = null
@@ -542,12 +632,17 @@ watch(() => route.params.id, async (newId, oldId) => {
 const loadData = async () => {
   pageLoading.value = true
   try {
-    try { courses.value = await getInstructorCourses() } catch { courses.value = [] }
-
     if (!isNewSession.value) {
       const id = parseInt(route.params.id as string)
       session.value = await getLiveSessionById(id)
+      // Session d'un autre animateur (ouverte à tous, ou d'une formation suivie) :
+      // on la rejoint depuis la page des participants.
+      if (!canManage.value) {
+        router.replace(`/my-live-sessions?session=${id}`)
+        return
+      }
     } else {
+      try { courses.value = await getLiveSessionCourseOptions() } catch { courses.value = [] }
       initFormDefaults()
     }
   } catch (err) {
@@ -617,21 +712,37 @@ const handleJoinMeeting = async () => {
 // Leave meeting
 const handleLeaveMeeting = async () => {
   await videoStore.leaveMeeting()
-  inMeeting.value = false
-  if (durationInterval.value) { clearInterval(durationInterval.value); durationInterval.value = null }
-  sessionDuration.value = 0
+  closeMeeting()
   // Reload session data
   if (session.value) {
     try { session.value = await getLiveSessionById(session.value.id) } catch { /* keep the current data */ }
   }
 }
 
-// End meeting for all (host / admin)
+const closeMeeting = () => {
+  inMeeting.value = false
+  if (durationInterval.value) { clearInterval(durationInterval.value); durationInterval.value = null }
+  sessionDuration.value = 0
+}
+
+// La session a été terminée (par un autre animateur ou un admin) pendant la réunion :
+// le magasin a quitté la visioconférence, la page revient au détail de la session.
+watch(() => videoStore.endedMessage, async (message) => {
+  if (!message || !inMeeting.value) return
+  closeMeeting()
+  if (session.value) {
+    try { session.value = await getLiveSessionById(session.value.id) } catch { /* supprimée */ }
+  }
+  afterSessionLoaded()
+})
+
+// End meeting for all (host / admin). Les pages des participants vérifient l'état
+// de la session et ferment la visioconférence (voir le magasin videoConference).
 const handleEndMeeting = async () => {
   if (!session.value) return
   const ok = await confirmAction({
     title: 'Terminer la session pour tous ?',
-    text: 'Les participants seront déconnectés de la visioconférence.',
+    text: 'Les participants seront déconnectés de la visioconférence dans les secondes qui suivent, et la session ne pourra plus être rejointe.',
     confirmText: 'Terminer',
     danger: true,
   })
@@ -639,6 +750,7 @@ const handleEndMeeting = async () => {
   try {
     await updateLiveSessionStatus(session.value.id, 'ended')
     await handleLeaveMeeting()
+    notifySuccess('Session terminée.')
     afterSessionLoaded()
   } catch (err) {
     notifyError(getApiErrorMessage(err, 'La session n’a pas pu être terminée.'))
@@ -661,39 +773,55 @@ const focusDateField = async () => {
   el?.focus()
 }
 
+const MISSING_DATE_MESSAGE = 'Indiquez la date et l’heure de la session.'
+const scheduleDateError = (date: string, time: string) =>
+  !date || !time ? MISSING_DATE_MESSAGE : isPastLocalDateTime(date, time) ? PAST_DATE_MESSAGE : ''
+
+const focusField = async (id: string) => {
+  await nextTick()
+  const el = document.getElementById(id)
+  el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  el?.focus()
+}
+
+// Erreurs de l'API affichées sous les champs concernés.
+const showFieldErrors = (err: unknown) => {
+  const fields = getApiFieldErrors(err)
+  dateError.value = fields.scheduled_for || ''
+  durationFieldError.value = fields.duration_minutes || ''
+  courseError.value = fields.course_id || ''
+}
+
 const createSession = async () => {
   if (!sessionForm.value.title.trim()) return
-  if (!sessionForm.value.course_id) {
-    notifyError('Choisissez le cours concerné par cette session.')
-    return
-  }
-  dateError.value = ''
-  if (!sessionForm.value.isInstant && isPastLocalDateTime(sessionForm.value.date, sessionForm.value.time)) {
-    dateError.value = PAST_DATE_MESSAGE
-    await focusDateField()
-    return
-  }
+  const choice = sessionForm.value.course_choice
+  courseError.value = choice ? '' : COURSE_CHOICE_MESSAGE
+  dateError.value = sessionForm.value.isInstant ? '' : scheduleDateError(sessionForm.value.date, sessionForm.value.time)
+  durationFieldError.value = sessionForm.value.isInstant ? '' : durationError(sessionForm.value.duration_minutes)
+  if (courseError.value) return focusField('session-course')
+  if (dateError.value) return focusDateField()
+  if (durationFieldError.value) return focusField('session-duration')
   formLoading.value = true
   try {
     const scheduled_for = sessionForm.value.isInstant
       ? new Date().toISOString()
       : localDateTimeToIso(sessionForm.value.date, sessionForm.value.time)
     const payload: LiveSessionCreatePayload = {
-      course_id: sessionForm.value.course_id,
+      ...(choice === OPEN_TO_ALL_CHOICE ? { open_to_all: true } : { course_id: Number(choice) }),
       title: sessionForm.value.title,
       description: sessionForm.value.description || undefined,
       scheduled_for,
-      duration_minutes: sessionForm.value.duration_minutes || undefined,
+      duration_minutes: Number(sessionForm.value.duration_minutes) || undefined,
     }
     const created = await apiCreate(payload)
 
     if (sessionForm.value.isInstant && created.id) {
       try { await updateLiveSessionStatus(created.id, 'live') } catch { /* the host can start it manually */ }
     }
-    notifySuccess(sessionForm.value.isInstant ? 'Session créée.' : 'Session programmée : les étudiants inscrits sont prévenus.')
+    showFeedback(sessionForm.value.isInstant ? 'started' : 'scheduled', created.notification)
     router.push(`/live-session/${created.id}`)
   } catch (err) {
-    dateError.value = dateErrorOf(err)
+    showFieldErrors(err)
     notifyError(getApiErrorMessage(err, 'La session n’a pas pu être créée.'))
   } finally {
     formLoading.value = false
@@ -704,7 +832,7 @@ const startEditing = () => {
   if (!session.value) return
   const local = isoToLocalDateTime(session.value.scheduled_for)
   sessionForm.value = {
-    course_id: session.value.course_id ?? null,
+    course_choice: session.value.open_to_all ? OPEN_TO_ALL_CHOICE : (session.value.course_id ?? null),
     title: session.value.title,
     description: session.value.description || '',
     date: local.date,
@@ -713,20 +841,20 @@ const startEditing = () => {
     isInstant: false,
   }
   dateError.value = ''
+  durationFieldError.value = ''
   isEditing.value = true
 }
 
 const saveSession = async () => {
   if (!session.value) return
-  dateError.value = ''
   const original = isoToLocalDateTime(session.value.scheduled_for)
   const dateChanged = original.date !== sessionForm.value.date || original.time !== sessionForm.value.time
-  if (dateChanged && session.value.status === 'scheduled'
-      && isPastLocalDateTime(sessionForm.value.date, sessionForm.value.time)) {
-    dateError.value = PAST_DATE_MESSAGE
-    await focusDateField()
-    return
-  }
+  dateError.value = !sessionForm.value.date || !sessionForm.value.time ? MISSING_DATE_MESSAGE
+    : dateChanged && session.value.status === 'scheduled'
+      && isPastLocalDateTime(sessionForm.value.date, sessionForm.value.time) ? PAST_DATE_MESSAGE : ''
+  durationFieldError.value = durationError(sessionForm.value.duration_minutes)
+  if (dateError.value) return focusDateField()
+  if (durationFieldError.value) return focusField('session-duration')
   formLoading.value = true
   try {
     const updated = await apiUpdate(session.value.id, {
@@ -736,13 +864,14 @@ const saveSession = async () => {
       scheduled_for: dateChanged
         ? localDateTimeToIso(sessionForm.value.date, sessionForm.value.time)
         : session.value.scheduled_for,
-      duration_minutes: sessionForm.value.duration_minutes || undefined,
+      duration_minutes: Number(sessionForm.value.duration_minutes) || undefined,
     })
     session.value = updated
     isEditing.value = false
-    notifySuccess('Session mise à jour.')
+    // Date ou heure changée : les étudiants reçoivent l'email « session déplacée ».
+    showFeedback(updated.notification ? 'moved' : 'updated', updated.notification)
   } catch (err) {
-    dateError.value = dateErrorOf(err)
+    showFieldErrors(err)
     notifyError(getApiErrorMessage(err, 'La session n’a pas pu être modifiée.'))
   } finally {
     formLoading.value = false
@@ -775,16 +904,20 @@ const changeStatus = async (newStatus: string) => {
 
 const deleteCurrentSession = async () => {
   if (!session.value) return
+  // Une session à venir est annulée : les étudiants en sont prévenus par email.
+  const upcoming = session.value.status === 'scheduled' && liveSessionPhase(session.value) === 'upcoming'
   const ok = await confirmAction({
     title: 'Supprimer cette session ?',
-    text: 'Elle sera supprimée définitivement, avec ses données de présence.',
+    text: upcoming
+      ? 'Elle sera supprimée définitivement et les étudiants seront prévenus de l’annulation par email.'
+      : 'Elle sera supprimée définitivement, avec ses données de présence.',
     confirmText: 'Supprimer',
     danger: true,
   })
   if (!ok) return
   try {
-    await apiDelete(session.value.id)
-    notifySuccess('Session supprimée.')
+    const deleted = await apiDelete(session.value.id)
+    showFeedback('deleted', deleted?.notification)
     router.push('/live-sessions')
   } catch (err) {
     notifyError(getApiErrorMessage(err, 'La session n’a pas pu être supprimée.'))
@@ -799,7 +932,7 @@ const copySessionLink = async () => {
   if (!session.value) return
   try {
     await navigator.clipboard.writeText(studentLink(session.value.id))
-    showToast('Lien copié : à partager avec les étudiants inscrits au cours.')
+    showToast(linkCopiedMessage(session.value))
   } catch {
     notifyError('Le lien n’a pas pu être copié. Copiez-le depuis la barre d’adresse de l’espace étudiant.')
   }
@@ -809,13 +942,18 @@ const copySessionLink = async () => {
 const showRescheduleModal = ref(false)
 const rescheduleLoading = ref(false)
 const rescheduleError = ref('')
-const rescheduleForm = ref<{ date: string; time: string; duration_minutes: number | null }>({ date: '', time: '', duration_minutes: null })
+const rescheduleDurationError = ref('')
+const rescheduleForm = ref<{ date: string; time: string; duration_minutes: number | '' | null }>({ date: '', time: '', duration_minutes: null })
+
+watch(() => [rescheduleForm.value.date, rescheduleForm.value.time], () => { rescheduleError.value = '' })
+watch(() => rescheduleForm.value.duration_minutes, () => { rescheduleDurationError.value = '' })
 
 const handleReschedule = () => {
   if (!session.value) return
   const def = defaultLocalDateTime(60)
   rescheduleForm.value = { date: def.date, time: def.time, duration_minutes: session.value.duration_minutes || null }
   rescheduleError.value = ''
+  rescheduleDurationError.value = ''
   showRescheduleModal.value = true
 }
 
@@ -823,24 +961,24 @@ const closeRescheduleModal = () => { showRescheduleModal.value = false }
 
 const confirmReschedule = async () => {
   if (!session.value || !rescheduleForm.value.date || !rescheduleForm.value.time) return
-  rescheduleError.value = ''
-  if (isPastLocalDateTime(rescheduleForm.value.date, rescheduleForm.value.time)) {
-    rescheduleError.value = PAST_DATE_MESSAGE
-    return
-  }
+  rescheduleError.value = scheduleDateError(rescheduleForm.value.date, rescheduleForm.value.time)
+  rescheduleDurationError.value = durationError(rescheduleForm.value.duration_minutes)
+  if (rescheduleError.value || rescheduleDurationError.value) return
   rescheduleLoading.value = true
   try {
     const payload: LiveSessionReschedulePayload = {
       scheduled_for: localDateTimeToIso(rescheduleForm.value.date, rescheduleForm.value.time),
     }
-    if (rescheduleForm.value.duration_minutes) payload.duration_minutes = rescheduleForm.value.duration_minutes
+    if (rescheduleForm.value.duration_minutes) payload.duration_minutes = Number(rescheduleForm.value.duration_minutes)
     // The API creates a new session: open it.
     const created = await rescheduleLiveSession(session.value.id, payload)
     closeRescheduleModal()
-    notifySuccess('Session reprogrammée : les étudiants inscrits sont prévenus.')
+    showFeedback('rescheduled', created.notification)
     router.push(`/live-session/${created.id}`)
   } catch (err) {
-    rescheduleError.value = dateErrorOf(err) || getApiErrorMessage(err, 'La session n’a pas pu être reprogrammée.')
+    rescheduleDurationError.value = getApiFieldErrors(err).duration_minutes || ''
+    rescheduleError.value = dateErrorOf(err)
+      || (rescheduleDurationError.value ? '' : getApiErrorMessage(err, 'La session n’a pas pu être reprogrammée.'))
   } finally {
     rescheduleLoading.value = false
   }
@@ -850,6 +988,7 @@ onMounted(loadData)
 
 onUnmounted(async () => {
   unmounted = true
+  videoStore.endedMessage = ''
   if (inMeeting.value) await videoStore.leaveMeeting()
   else videoStore.disposeLocalTracks()
   if (durationInterval.value) clearInterval(durationInterval.value)
@@ -969,7 +1108,7 @@ onUnmounted(async () => {
 .btn-primary-custom {
   background: #2453a7; color: #fff; border: none; border-radius: 8px;
   padding: 0.5rem 1.2rem; font-weight: 500; font-size: 0.875rem;
-  &:hover { background: #1a3f8a; color: #fff; } &:disabled { opacity: 0.6; }
+  &:hover { background: #1a3f8a; color: #fff; } &:disabled { background: #2453a7; color: #fff; opacity: 0.6; }
 }
 .btn-outline-custom {
   background: transparent; border: 1px solid #e7edf5; color: #4b5563; border-radius: 6px;
@@ -1002,6 +1141,10 @@ onUnmounted(async () => {
 }
 .form-select-custom { appearance: auto; }
 .field-error-text { color: #b42318; font-size: 0.82rem; font-weight: 500; margin-top: 0.25rem; }
+.readonly-value {
+  padding: 0.55rem 0.9rem; border: 1px solid #e7edf5; border-radius: 8px;
+  font-size: 0.875rem; color: #1a2332; background: #f3f5f9; margin-bottom: 0.25rem;
+}
 
 .detail-card, .action-card { background: #fff; border: 1px solid #e7edf5; border-radius: 12px; overflow: hidden; }
 .detail-card-header, .action-card-header {
@@ -1010,12 +1153,12 @@ onUnmounted(async () => {
 }
 .detail-card-body { padding: 0; }
 .detail-row {
-  display: flex; justify-content: space-between; align-items: center;
+  display: flex; justify-content: space-between; align-items: center; gap: 1rem;
   padding: 0.8rem 1.3rem; border-bottom: 1px solid #f3f4f6;
   &:last-child { border-bottom: none; }
 }
-.detail-label { font-size: 0.82rem; color: #6b7280; font-weight: 500; }
-.detail-value { font-size: 0.875rem; color: #1a2332; }
+.detail-label { font-size: 0.82rem; color: #6b7280; font-weight: 500; flex-shrink: 0; }
+.detail-value { font-size: 0.875rem; color: #1a2332; text-align: right; min-width: 0; overflow-wrap: anywhere; }
 
 .action-card-body { padding: 0.5rem; }
 .action-btn {
@@ -1047,19 +1190,21 @@ onUnmounted(async () => {
 .attendance-summary-mini {
   display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; padding: 1rem;
 }
+.attendance-summary-mini.two-cols { grid-template-columns: repeat(2, 1fr); }
 .att-mini-stat { text-align: center; }
+.att-mini-note { font-size: 0.78rem; color: #6b7280; margin: 0; padding: 0 1rem 1rem; text-align: center; }
 .att-mini-value { display: block; font-size: 1.25rem; font-weight: 700; color: #1a2332; }
 .att-mini-label { font-size: 0.72rem; color: #6b7280; }
 
 /* Attendance card */
 .attendance-card-body { padding: 1.2rem; }
 .attendance-table {
-  width: 100%; border-collapse: separate; border-spacing: 0;
+  width: 100%; min-width: 640px; border-collapse: separate; border-spacing: 0;
   font-size: 0.85rem;
   th { padding: 0.65rem 0.8rem; background: #f8fafc; color: #6b7280; font-weight: 600;
        font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.02em;
        border-bottom: 1px solid #e7edf5; text-align: left; }
-  td { padding: 0.7rem 0.8rem; border-bottom: 1px solid #f3f4f6; color: #374151; vertical-align: middle; }
+  td { padding: 0.7rem 0.8rem; border-bottom: 1px solid #f3f4f6; color: #374151; vertical-align: middle; white-space: nowrap; }
   tr:last-child td { border-bottom: none; }
   tr:hover td { background: #f8fafc; }
 }
@@ -1087,7 +1232,7 @@ onUnmounted(async () => {
 
 /* Reschedule Modal */
 .modal-overlay {
-  position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+  position: fixed; top: 0; left: 0; right: 0; bottom: 0; padding: 1rem;
   background: rgba(0, 0, 0, 0.5); display: flex;
   align-items: center; justify-content: center; z-index: 10001;
   animation: fadeIn 0.2s ease;

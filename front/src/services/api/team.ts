@@ -1,8 +1,15 @@
 import apiClient from './index';
 import type { TeamMember, TeamMemberPayload } from '../../types/api';
 
+/** Site public : seulement les membres affichés sur l'accueil (avec leur biographie). */
 export const getTeamMembers = async (): Promise<TeamMember[]> => {
   const response = await apiClient.get<TeamMember[]>('/team/');
+  return response.data;
+};
+
+/** Page d'administration « Notre équipe » : tous les membres, masqués compris. */
+export const getAllTeamMembers = async (): Promise<TeamMember[]> => {
+  const response = await apiClient.get<TeamMember[]>('/team/manage');
   return response.data;
 };
 

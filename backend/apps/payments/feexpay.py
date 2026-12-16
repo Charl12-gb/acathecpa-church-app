@@ -47,6 +47,17 @@ MOBILE_CHANNELS: dict[str, dict[str, str]] = {
 # Channels whose payment is finished on a FeexPay page (return_url needed).
 REDIRECT_CHANNELS = {"orange_ci", "wave_ci"}
 
+# Sandbox Mobile Money test numbers: the last two digits decide the outcome.
+# Single source for the checkout notice and the "invalid test number" error.
+SANDBOX_TEST_NUMBERS = (
+    "se terminant par 00 (paiement accepté), 01 (paiement refusé) "
+    "ou 05 (paiement accepté après quelques instants d'attente)"
+)
+SANDBOX_NOTICE = (
+    "Paiement de test FeexPay : aucun argent réel n'est débité. "
+    f"Utilisez un numéro de test {SANDBOX_TEST_NUMBERS}."
+)
+
 SUCCESS_STATUSES = {"SUCCESSFUL", "SUCCESS"}
 FAILURE_STATUSES = {"FAILED", "CANCELLED", "CANCELED", "EXPIRED"}
 
@@ -124,6 +135,10 @@ def _request(
         except ValueError:
             error = {}
         code = str(error.get("code") or error.get("error") or f"HTTP_{exc.code}")
+        if exc.code >= 500:
+            # FeexPay (or its gateway) is failing: whatever the body says, it is
+            # not the buyer's fault (see services.SERVICE_DOWN).
+            code = f"HTTP_{exc.code}"
         message = str(error.get("message") or code)
         raise FeexPayError(message, code=code, status=exc.code) from None
     except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as exc:
@@ -236,13 +251,21 @@ def find_by_callback_info(callback_info: str) -> dict[str, Any]:
 WEBHOOK_TOLERANCE_SECONDS = 300
 
 
+def webhook_auth_configured() -> bool:
+    return bool(settings.FEEXPAY_WEBHOOK_SECRET or settings.FEEXPAY_WEBHOOK_TOKEN)
+
+
 def verify_webhook(raw_body: bytes, headers) -> bool:
     """
     HMAC mode: ``x-feexpay-signature: v1=<hex>[,v1=<hex>]`` where
     hex = HMAC_SHA256(secret, "{timestamp}.{delivery_id}.{raw_body}").
     Bearer mode: ``Authorization: Bearer <FEEXPAY_WEBHOOK_TOKEN>``.
-    Without any configured secret the webhook is accepted: it can only trigger
-    a status check against FeexPay's API, never mark a payment as paid itself.
+
+    Without FEEXPAY_WEBHOOK_SECRET or FEEXPAY_WEBHOOK_TOKEN the webhook is
+    accepted in the sandbox only. In production it is refused: anyone could
+    otherwise make the server query FeexPay at will. (A webhook never marks a
+    payment as paid itself: it only triggers a status check.) Payments are then
+    still checked when the buyer's page asks for them.
     """
     secret = settings.FEEXPAY_WEBHOOK_SECRET
     token = settings.FEEXPAY_WEBHOOK_TOKEN
@@ -263,4 +286,4 @@ def verify_webhook(raw_body: bytes, headers) -> bool:
         return any(hmac.compare_digest(expected, c) for c in candidates)
     if token:
         return hmac.compare_digest(headers.get("Authorization", ""), f"Bearer {token}")
-    return True
+    return bool(settings.FEEXPAY_SANDBOX)

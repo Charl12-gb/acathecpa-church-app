@@ -1,5 +1,14 @@
 <template>
   <div class="team-form-page">
+    <!-- Adresse d'un membre qui n'existe pas (ou plus) : pas de formulaire. -->
+    <AdminNotFound
+      v-if="notFound"
+      title="Membre introuvable"
+      text="Ce membre de l’équipe n’existe pas ou a été supprimé."
+      back-to="/manage-team"
+      back-label="Retour à l’équipe"
+    />
+    <template v-else>
     <div class="page-header mb-4 d-flex align-items-center gap-3">
       <button type="button" class="btn-back" @click="router.push('/manage-team')" title="Retour" aria-label="Retour à l’équipe">
         <i class="bi bi-arrow-left"></i>
@@ -43,9 +52,9 @@
             <FileUploader
               v-model="form.photo_url"
               category="image"
-              accept="image/*"
-              help-text="PNG, JPG (max 10 Mo)"
+              @update:modelValue="clearFieldError('photo_url')"
             />
+            <div v-if="fieldErrors.photo_url" class="text-danger small mt-1">{{ fieldErrors.photo_url }}</div>
           </div>
         </div>
 
@@ -77,14 +86,15 @@
         </div>
 
         <div class="d-flex justify-content-end gap-2 mt-4">
-          <button type="button" class="btn btn-light" @click="router.push('/manage-team')">Annuler</button>
-          <button type="button" class="btn btn-primary-custom" @click="save" :disabled="saving">
+          <button type="button" class="btn btn-cancel" @click="router.push('/manage-team')">Annuler</button>
+          <button type="button" class="btn btn-main" @click="save" :disabled="saving || !!loadError">
             <span v-if="saving" class="spinner-border spinner-border-sm me-2"></span>
             {{ isEdit ? 'Enregistrer' : 'Créer le membre' }}
           </button>
         </div>
       </div>
     </div>
+    </template>
   </div>
 </template>
 
@@ -96,6 +106,7 @@ import type { TeamMemberSocialLinks } from '../../../types/api'
 import { getApiErrorMessage, getApiFieldErrors } from '../../../services/api/errors'
 import { notifySuccess } from '../../../services/ui/feedback'
 import axios from 'axios'
+import AdminNotFound from './AdminNotFound.vue'
 const FileUploader = defineAsyncComponent(() => import('../../../components/FileUploader.vue'))
 
 const route = useRoute()
@@ -105,6 +116,9 @@ const isEdit = computed(() => !!route.params.id)
 const isLoading = ref(false)
 const saving = ref(false)
 const error = ref('')
+const notFound = ref(false)
+/** Le membre n'a pas pu être chargé (autre raison qu'introuvable) : pas d'enregistrement. */
+const loadError = ref(false)
 const fieldErrors = ref<Record<string, string>>({})
 const clearFieldError = (field: string) => {
   if (fieldErrors.value[field]) delete fieldErrors.value[field]
@@ -159,7 +173,12 @@ onMounted(async () => {
       social_links: m.social_links || {}, order: m.order, is_active: m.is_active,
     }
   } catch (err) {
-    error.value = getApiErrorMessage(err, 'Membre introuvable.')
+    if (axios.isAxiosError(err) && err.response?.status === 404) {
+      notFound.value = true
+    } else {
+      loadError.value = true
+      error.value = getApiErrorMessage(err, 'Ce membre n’a pas pu être chargé.')
+    }
   } finally {
     isLoading.value = false
   }
@@ -178,6 +197,7 @@ const validate = (): boolean => {
 }
 
 const save = async () => {
+  if (loadError.value) return
   error.value = ''
   if (!validate()) {
     error.value = 'Corrigez les champs indiqués.'
@@ -215,6 +235,8 @@ const save = async () => {
 </script>
 
 <style scoped lang="scss">
+@use './admin-buttons';
+
 .team-form-page { max-width: 860px; margin: 0 auto; }
 .page-title { font-size: 1.6rem; font-weight: 700; color: #1a2332; }
 .page-subtitle { color: #6b7280; font-size: 0.9rem; }
@@ -225,11 +247,6 @@ const save = async () => {
 }
 .app-card { border: 1px solid #e7edf5; border-radius: 12px; box-shadow: none; }
 .section-label { font-weight: 700; color: #1a2332; font-size: 0.95rem; }
-.btn-primary-custom {
-  background: #2453a7; color: #fff; border: none; border-radius: 8px;
-  padding: 0.5rem 1.4rem; font-weight: 500; font-size: 0.875rem;
-  &:hover { background: #1a3f8a; color: #fff; }
-}
 .form-check-input:checked { background-color: #2453a7; border-color: #2453a7; }
 .error-summary { white-space: pre-line; }
 </style>

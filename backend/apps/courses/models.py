@@ -12,26 +12,27 @@ from django.db import models
 # Enums (TextChoices)
 # --------------------------------------------------------------------------- #
 class CourseStatus(models.TextChoices):
-    DRAFT = "draft", "Draft"
-    PUBLISHED = "published", "Published"
+    DRAFT = "draft", "Brouillon"
+    PUBLISHED = "published", "Publié"
 
 
 class CourseSectionType(models.TextChoices):
-    TEXT = "text", "Text"
-    VIDEO = "video", "Video"
+    TEXT = "text", "Texte"
+    VIDEO = "video", "Vidéo"
     QUIZ = "quiz", "Quiz"
 
 
 class LessonType(models.TextChoices):
-    VIDEO = "video", "Video"
-    TEXT = "text", "Text"
+    VIDEO = "video", "Vidéo"
+    TEXT = "text", "Texte"
     QUIZ = "quiz", "Quiz"
 
 
 class QuestionType(models.TextChoices):
-    MULTIPLE_CHOICE = "multiple_choice", "Multiple choice"
+    # A « Vrai/Faux » question is a multiple choice with the options Vrai and Faux.
+    MULTIPLE_CHOICE = "multiple_choice", "Choix multiple"
     # Open answer: not auto-graded, left out of the quiz score.
-    ESSAY = "essay", "Essay"
+    ESSAY = "essay", "Réponse libre"
 
 
 # --------------------------------------------------------------------------- #
@@ -46,7 +47,8 @@ class Category(models.Model):
     class Meta:
         db_table = "course_categories"
         ordering = ["name"]
-        verbose_name_plural = "categories"
+        verbose_name = "catégorie"
+        verbose_name_plural = "catégories"
 
     def __str__(self) -> str:  # pragma: no cover
         return self.name

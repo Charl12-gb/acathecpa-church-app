@@ -30,8 +30,10 @@ export interface EnrolledCourseItem {
   title: string;
   /** Student's progress percentage in the course. */
   progress: number;
-  /** Timestamp of the student's last activity in the course (ISO format string). */
-  last_activity_timestamp: string;
+  /** Cours terminé (100 % ou certificat obtenu). */
+  completed?: boolean;
+  /** Dernière activité de l'étudiant : leçon terminée, quiz, certificat ou inscription (ISO). */
+  last_activity_timestamp: string | null;
   /** URL of the course image. */
   image_url: string | null;
 }

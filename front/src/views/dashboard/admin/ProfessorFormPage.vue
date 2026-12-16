@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { updateUser } from '../../../services/api/user';
-import { ref, onMounted, computed, watch } from 'vue';
+import { ref, onMounted, computed, watch, defineAsyncComponent } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useProfessorStore } from '../../../stores/professor';
 import { storeToRefs } from 'pinia';
@@ -14,8 +14,11 @@ import {
   ExperienceEntry,
 } from '../../../types/api/professorTypes';
 import { getApiErrorMessage, getApiFieldErrors } from '../../../services/api/errors';
-import { notifySuccess } from '../../../services/ui/feedback';
+import { notifyError, notifySuccess } from '../../../services/ui/feedback';
 import axios from 'axios';
+import AdminNotFound from './AdminNotFound.vue';
+import UserAvatar from './UserAvatar.vue';
+const FileUploader = defineAsyncComponent(() => import('../../../components/FileUploader.vue'));
 
 /** Expected site of each social link (same rule as the server). */
 const SOCIAL_DOMAINS: Record<string, { domains: string[]; label: string }> = {
@@ -55,6 +58,7 @@ const FIELD_LABELS: Record<string, string> = {
   education: 'Formation',
   experience: 'Expérience',
   skills: 'Compétences',
+  avatar_url: 'Photo',
 };
 
 const route = useRoute();
@@ -74,12 +78,13 @@ const {
   clearCurrentProfessor,
 } = professorStore;
 
-const professorData = ref<Partial<Professor> & { password?: string }>({
+const professorData = ref<Partial<Professor> & { password?: string; avatar_url?: string | null }>({
   id: undefined,
   name: '',
   email: '',
   password: '', 
   phone: '',
+  avatar_url: null,
   is_active: true,
   role: UserRole.PROFESSOR,
   professor_profile: null 
@@ -116,25 +121,43 @@ watch(currentProfessor, (newVal) => {
     }
   } else if (!isEditMode.value) {
     professorData.value = {
-      id: undefined, name: '', email: '', password: '', phone: '',
+      id: undefined, name: '', email: '', password: '', phone: '', avatar_url: null,
       is_active: true, role: UserRole.PROFESSOR,
       professor_profile: emptyProfile()
     };
   }
 }, { deep: true, immediate: true });
 
+/** Rôle du compte chargé (objet { name } ou texte selon l'API). */
+const loadedRoleName = computed(() => {
+  const role = (currentProfessor.value as any)?.role;
+  return typeof role === 'object' && role !== null ? role.name : role;
+});
+/**
+ * Adresse d'un compte qui n'existe pas (404) ou qui n'est pas un professeur :
+ * écran « introuvable », sans formulaire.
+ */
+const loadNotFound = ref(false);
+const notFound = computed(() => {
+  if (!isEditMode.value || isLoadingItem.value) return false;
+  if (loadNotFound.value) return true;
+  return !!currentProfessor.value && loadedRoleName.value !== UserRole.PROFESSOR;
+});
 
-onMounted(() => {
+
+onMounted(async () => {
   const idFromRoute = route.params.id;
   clearCurrentProfessor(); 
 
   if (idFromRoute) {
     localProfessorId.value = Number(idFromRoute);
-    fetchProfessor(localProfessorId.value);
+    await fetchProfessor(localProfessorId.value);
+    // Seulement au chargement : une erreur d'enregistrement ne doit pas masquer le formulaire.
+    loadNotFound.value = axios.isAxiosError(errorItem.value) && errorItem.value.response?.status === 404;
   } else { // Creation mode
     localProfessorId.value = null;
     professorData.value = { 
-      id: undefined, name: '', email: '', password: '', phone: '',
+      id: undefined, name: '', email: '', password: '', phone: '', avatar_url: null,
       is_active: true, role: UserRole.PROFESSOR,
       professor_profile: emptyProfile()
     };
@@ -223,6 +246,7 @@ const saveProfessor = async () => {
         phone: professorData.value.phone || null,
         country: professorData.value.country || null,
         birthdate: professorData.value.birthdate || null,
+        avatar_url: professorData.value.avatar_url || null,
       } as any);
       await updateProfile(localProfessorId.value, profileUpdatePayload);
       notifySuccess('Profil du professeur enregistré.');
@@ -239,6 +263,7 @@ const saveProfessor = async () => {
         country: professorData.value.country,
         birthdate: professorData.value.birthdate,
         is_active: professorData.value.is_active,
+        avatar_url: professorData.value.avatar_url || undefined,
 
         specialization: professorData.value.professor_profile.specialization,
         bio: professorData.value.professor_profile.bio,
@@ -247,8 +272,16 @@ const saveProfessor = async () => {
         skills: professorData.value.professor_profile.skills?.filter(s => s && s.trim() !== ''),
         social_links: professorData.value.professor_profile.social_links,
       };
-      await actionCreateProfessorUserAndProfile(createPayload);
-      notifySuccess('Professeur créé. Il a reçu un email pour choisir son mot de passe.');
+      const created = await actionCreateProfessorUserAndProfile(createPayload);
+      // Avec un mot de passe saisi, aucun email : l'admin le communique lui-même.
+      if (created?.invitation_sent) {
+        notifySuccess('Professeur créé : une invitation lui a été envoyée par email pour choisir son mot de passe.');
+      } else if (createPayload.password) {
+        notifySuccess('Professeur créé. Communiquez-lui son mot de passe.');
+      } else {
+        // Sans mot de passe saisi, l'invitation était le seul moyen d'accès : son échec doit se voir.
+        notifyError("Professeur créé, mais l'email d'invitation n'a pas pu être envoyé. Fixez-lui un mot de passe depuis la page Utilisateurs, puis communiquez-le-lui.");
+      }
     }
     router.push({ name: 'manage-professors' }); // Navigate after successful save
   } catch (error) {
@@ -300,6 +333,14 @@ const hasSocialLinks = computed(() => {
 
 <template>
   <div class="container-fluid">
+    <AdminNotFound
+      v-if="notFound"
+      title="Professeur introuvable"
+      text="Ce professeur n’existe pas, a été supprimé, ou ce compte n’est pas un compte professeur."
+      :back-to="{ name: 'manage-professors' }"
+      back-label="Retour aux professeurs"
+    />
+    <template v-else>
     <!-- Header Section (Title, Subtitle, Buttons) -->
     <div class="row mb-4">
       <div class="col-12">
@@ -363,7 +404,7 @@ const hasSocialLinks = computed(() => {
                          placeholder="Au moins 8 caractères" autocomplete="new-password"
                          :class="{'is-invalid': getError('password')}" @input="clearError('password')">
                   <div v-if="getError('password')" class="invalid-feedback">{{ getError('password') }}</div>
-                  <div class="form-text">Laissez vide pour envoyer une invitation par email : le professeur choisira lui-même son mot de passe. Sinon, au moins 8 caractères.</div>
+                  <div class="form-text">Laissez vide pour envoyer une invitation par email : le professeur choisira lui-même son mot de passe. Si vous le saisissez, aucun email n’est envoyé : communiquez-le-lui vous-même (au moins 8 caractères, pas uniquement des chiffres, ni un mot de passe trop courant).</div>
                 </div>
                 <div class="col-md-6">
                   <label class="form-label" for="prof-phone">Téléphone</label>
@@ -384,6 +425,14 @@ const hasSocialLinks = computed(() => {
                       disabled
                     />
                 </div>
+              </div>
+              <div class="mt-3">
+                <label class="form-label">Photo <span class="text-muted fw-normal">(facultative)</span></label>
+                <div class="photo-field">
+                  <FileUploader v-model="professorData.avatar_url" category="image" @update:modelValue="clearError('avatar_url')" />
+                </div>
+                <div v-if="getError('avatar_url')" class="text-danger small mt-1">{{ getError('avatar_url') }}</div>
+                <div class="form-text">Elle remplace les initiales dans l’administration et s’affiche sur ses cours.</div>
               </div>
                <p v-if="isEditMode" class="mt-3 mb-0 small text-muted">
                  Le statut du compte et le mot de passe se gèrent depuis la page « Utilisateurs ».
@@ -508,8 +557,8 @@ const hasSocialLinks = computed(() => {
           </div>
           <div class="card-body" v-if="professorData.professor_profile">
             <div class="text-center mb-4">
-              <div class="avatar-placeholder rounded-circle bg-primary text-white mx-auto mb-3 d-flex align-items-center justify-content-center">
-                <span class="fs-1 fw-bold">{{ professorData.name ? professorData.name.charAt(0).toUpperCase() : 'P' }}</span>
+              <div class="mb-3">
+                <UserAvatar :url="professorData.avatar_url" :name="professorData.name || 'P'" :size="100" />
               </div>
               <h5 class="mb-1">{{ professorData.name || 'Nom du professeur' }}</h5>
               <p class="text-muted mb-0">{{ professorData.professor_profile.specialization || 'Spécialisation non définie' }}</p>
@@ -561,15 +610,12 @@ const hasSocialLinks = computed(() => {
     <div v-if="isLoadingItem && !isEditMode" class="text-center py-5"> <!-- For creation loading, if any, separate from edit mode fetch -->
         <p>Préparation du formulaire de création...</p>
     </div>
-     <div v-if="!isLoadingItem && (!currentProfessor && isEditMode)" class="alert alert-warning">
-        Profil du professeur non trouvé ou impossible à charger pour la modification.
-    </div>
+    </template>
   </div>
 </template>
 
 <style scoped>
-/* Styles remain the same as original file */
-.avatar-placeholder { width: 100px; height: 100px; display: flex; align-items: center; justify-content: center; font-weight: bold; }
+.photo-field { max-width: 420px; }
 .sticky-top { z-index: 1000; }
 .form-label-sm { font-size: 0.875em; margin-bottom: 0.25rem; }
 .invalid-feedback { display: block; }

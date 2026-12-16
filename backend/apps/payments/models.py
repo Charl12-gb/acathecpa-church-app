@@ -10,16 +10,16 @@ from django.db import models
 
 
 class PaymentStatus(models.TextChoices):
-    PENDING = "pending", "Pending"
-    COMPLETED = "completed", "Completed"
-    FAILED = "failed", "Failed"
-    REFUNDED = "refunded", "Refunded"
+    PENDING = "pending", "En attente"
+    COMPLETED = "completed", "Réussi"
+    FAILED = "failed", "Échoué"
+    REFUNDED = "refunded", "Remboursé"
 
 
 class PaymentMethod(models.TextChoices):
     MOBILE_MONEY = "mobile_money", "Mobile Money"
-    CARD = "card", "Card"
-    BANK_TRANSFER = "bank_transfer", "Bank Transfer"
+    CARD = "card", "Carte bancaire"
+    BANK_TRANSFER = "bank_transfer", "Virement bancaire"
 
 
 class Payment(models.Model):
@@ -38,9 +38,10 @@ class Payment(models.Model):
         null=True,
         blank=True,
     )
+    # A payment is never erased with its content (see ContentViewSet.destroy).
     content = models.ForeignKey(
         "content.Content",
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name="payments",
         db_column="content_id",
         null=True,

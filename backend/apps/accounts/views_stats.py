@@ -9,7 +9,8 @@ from rest_framework.views import APIView
 from .models import User
 
 CACHE_KEY = "public-stats"
-CACHE_SECONDS = 5 * 60
+# Courte : les chiffres suivent vite le catalogue (un cours publié ou retiré).
+CACHE_SECONDS = 60
 
 
 def compute_public_stats() -> dict:

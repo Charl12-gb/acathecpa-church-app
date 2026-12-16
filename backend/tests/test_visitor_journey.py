@@ -65,7 +65,8 @@ def test_public_list_hides_premium_content_and_author_details(contents):
     premium, free = rows["Fiscalité avancée"], rows["La TVA en bref"]
     assert (premium["content_body"], premium["media_url"], premium["requires_payment"]) == (None, None, True)
     assert (free["content_body"], free["requires_payment"]) == ("Texte libre", False)
-    assert set(premium["author"]) == {"id", "name", "professor_profile"}
+    # The public photo is shown; email, phone and other details stay hidden.
+    assert set(premium["author"]) == {"id", "name", "avatar_url", "professor_profile"}
 
 
 def test_buyers_and_author_see_premium_content_in_the_list(contents, roles):

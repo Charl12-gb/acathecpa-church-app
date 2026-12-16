@@ -119,9 +119,9 @@
 
     <!-- ── Status bar ── -->
     <div class="pro-statusbar">
-      <span><i class="bi bi-fonts"></i> {{ wordCount }} mots</span>
+      <span><i class="bi bi-fonts"></i> {{ plural(wordCount, 'mot') }}</span>
       <span v-if="wordCount > 0"><i class="bi bi-clock"></i> ~{{ readingTime }} min de lecture</span>
-      <span><i class="bi bi-paragraph"></i> {{ charCount }} caractères</span>
+      <span><i class="bi bi-paragraph"></i> {{ plural(charCount, 'caractère') }}</span>
     </div>
   </div>
 </template>
@@ -144,6 +144,7 @@ import Table from '@tiptap/extension-table'
 import TableRow from '@tiptap/extension-table-row'
 import TableHeader from '@tiptap/extension-table-header'
 import TableCell from '@tiptap/extension-table-cell'
+import { plural } from '../../services/ui/plural'
 
 const props = defineProps<{
   modelValue: string | null
@@ -176,6 +177,10 @@ const editor = useEditor({
       placeholder: props.placeholder || 'Commencez à rédiger votre contenu ici…'
     })
   ],
+  // Counters for a text that is already saved: onUpdate only fires on edits.
+  onCreate: ({ editor }) => {
+    plainText.value = editor.getText()
+  },
   onUpdate: ({ editor }) => {
     // An empty editor is "" (not "<p></p>"), so empty sections stay empty.
     emit('update:modelValue', editor.isEmpty ? '' : editor.getHTML())
@@ -198,11 +203,13 @@ const readingTime = computed(() => Math.max(1, Math.ceil(wordCount.value / 200))
 // Watch for external changes to modelValue
 watch(() => props.modelValue, (value) => {
   const newContent = value || ''
-  const currentContent = editor.value?.isEmpty ? '' : editor.value?.getHTML()
-  if (editor.value && newContent !== currentContent) {
+  if (!editor.value) return
+  const currentContent = editor.value.isEmpty ? '' : editor.value.getHTML()
+  if (newContent !== currentContent) {
     editor.value.commands.setContent(newContent, false)
-    plainText.value = editor.value.getText()
   }
+  // Also when the text arrives after the editor was created (page loaded from the API).
+  plainText.value = editor.value.getText()
 }, { deep: true })
 
 // Tables

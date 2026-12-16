@@ -19,10 +19,17 @@ SUPER_ADMIN_ONLY_PERMISSIONS = frozenset({
 })
 
 
+# Droits que tout compte connecté a toujours : ils ne se règlent plus dans la
+# grille (permission retirée par la migration 0005). Chacun voit son propre profil.
+ALWAYS_GRANTED_PERMISSIONS = frozenset({"view_own_profile"})
+
+
 def check_permission(user, permission_name: str) -> bool:
     """Return True if the user is allowed to perform `permission_name`."""
     if not user or not user.is_authenticated or not user.is_active:
         return False
+    if permission_name in ALWAYS_GRANTED_PERMISSIONS:
+        return True
 
     # Bypass: super_admin has every permission; admin has every permission
     # except managing roles and permissions, which stays with super admins.

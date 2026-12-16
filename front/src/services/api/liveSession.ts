@@ -3,18 +3,39 @@ import {
   JitsiJoinResponse,
   LiveSession,
   LiveSessionAttendanceSummary,
+  LiveSessionCourseOption,
   LiveSessionCreatePayload,
+  LiveSessionNotification,
   LiveSessionReschedulePayload,
   LiveSessionUpdatePayload,
+  ManagedLiveSessionsPage,
 } from '../../types/api';
+import { plural, pluralWord } from '../ui/plural';
 
 export const createLiveSession = async (data: LiveSessionCreatePayload): Promise<LiveSession> => {
   const response = await apiClient.post<LiveSession>('/live-sessions/', data);
   return response.data;
 };
 
+/** Sessions où l'on est invité : formations suivies ou enseignées, sessions ouvertes à tous. */
 export const getAllLiveSessions = async (params?: { skip?: number; limit?: number }): Promise<LiveSession[]> => {
   const response = await apiClient.get<LiveSession[]>('/live-sessions/', { params });
+  return response.data;
+};
+
+/** Sessions que l'on gère (celles que l'on anime ; toutes pour un admin), page par page. */
+export const getManagedLiveSessions = async (
+  params: { status?: string; skip?: number; limit?: number } = {},
+): Promise<ManagedLiveSessionsPage> => {
+  const response = await apiClient.get<ManagedLiveSessionsPage>('/live-sessions/', {
+    params: { ...params, scope: 'manage' },
+  });
+  return response.data;
+};
+
+/** Formations auxquelles on peut rattacher une session (toutes pour un admin). */
+export const getLiveSessionCourseOptions = async (): Promise<LiveSessionCourseOption[]> => {
+  const response = await apiClient.get<LiveSessionCourseOption[]>('/live-sessions/courses');
   return response.data;
 };
 
@@ -48,8 +69,8 @@ export const rescheduleLiveSession = async (sessionId: number, data: LiveSession
   return response.data;
 };
 
-export const deleteLiveSession = async (sessionId: number): Promise<any> => {
-  const response = await apiClient.delete(`/live-sessions/${sessionId}`);
+export const deleteLiveSession = async (sessionId: number): Promise<LiveSession> => {
+  const response = await apiClient.delete<LiveSession>(`/live-sessions/${sessionId}`);
   return response.data;
 };
 
@@ -112,3 +133,70 @@ export const liveSessionPhase = (
   }
   return now > new Date(session.scheduled_for).getTime() + durationMs ? 'past' : 'upcoming';
 };
+
+// === Formation d'une session ===
+export const OPEN_TO_ALL_LABEL = 'Ouverte à tous';
+/** Choix du formulaire pour une session sans formation. */
+export const OPEN_TO_ALL_CHOICE = 'open';
+export const OPEN_TO_ALL_OPTION_LABEL = 'Aucune formation : session ouverte à tous';
+
+/** Nom de la formation, « Ouverte à tous », ou « Sans formation » (formation supprimée). */
+export const liveSessionCourseLabel = (session: Pick<LiveSession, 'open_to_all' | 'course_title'>): string =>
+  session.open_to_all ? OPEN_TO_ALL_LABEL : (session.course_title || 'Sans formation');
+
+/** Texte du lien copié, selon les personnes qui peuvent rejoindre la session. */
+export const linkCopiedMessage = (session: Pick<LiveSession, 'open_to_all'>): string =>
+  session.open_to_all
+    ? 'Lien copié : toute personne connectée à la plateforme peut rejoindre la session.'
+    : 'Lien copié : à partager avec les étudiants inscrits à la formation.';
+
+// === Durée ===
+export const MIN_DURATION_MINUTES = 15;
+export const MAX_DURATION_MINUTES = 480;
+export const DURATION_MESSAGE = `La durée doit être comprise entre ${MIN_DURATION_MINUTES} et ${MAX_DURATION_MINUTES} minutes.`;
+
+/** Message d'erreur si la durée saisie est hors bornes (vide : durée non précisée, acceptée). */
+export const durationError = (minutes: number | string | null | undefined): string => {
+  if (minutes === null || minutes === undefined || minutes === '') return '';
+  const n = Number(minutes);
+  return Number.isInteger(n) && n >= MIN_DURATION_MINUTES && n <= MAX_DURATION_MINUTES ? '' : DURATION_MESSAGE;
+};
+
+// === Emails aux étudiants ===
+/** Date changée deux fois en moins de 10 minutes : la session est enregistrée, sans nouvel email. */
+export const MOVED_EMAIL_THROTTLED_MESSAGE =
+  'Session mise à jour. Les étudiants ont déjà été prévenus il y a moins de 10 minutes : pas de nouvel email.';
+
+export type LiveSessionAction = 'scheduled' | 'started' | 'moved' | 'updated' | 'rescheduled' | 'deleted';
+
+const ACTION_TEXTS: Record<LiveSessionAction, { done: string; sentence: string }> = {
+  scheduled: { done: 'Session programmée', sentence: 'La session est programmée' },
+  started: { done: 'Session démarrée', sentence: 'La session est démarrée' },
+  moved: { done: 'Session déplacée', sentence: 'La session est déplacée' },
+  updated: { done: 'Session mise à jour', sentence: 'La session est mise à jour' },
+  rescheduled: { done: 'Session reprogrammée', sentence: 'La session est reprogrammée' },
+  deleted: { done: 'Session supprimée', sentence: 'La session est supprimée' },
+};
+
+/**
+ * Message à montrer après une action, d'après l'email envoyé par l'API :
+ * « Session programmée : 3 étudiants prévenus par email. », ou l'échec de l'envoi.
+ */
+export const notificationFeedback = (
+  action: LiveSessionAction,
+  notification: LiveSessionNotification | null | undefined,
+): { ok: boolean; message: string } => {
+  const texts = ACTION_TEXTS[action];
+  if (notification?.throttled) return { ok: true, message: MOVED_EMAIL_THROTTLED_MESSAGE };
+  if (notification?.failed) {
+    return { ok: false, message: `${texts.sentence}, mais les étudiants n’ont pas pu être prévenus par email.` };
+  }
+  if (notification && notification.sent > 0) {
+    const n = notification.sent;
+    return { ok: true, message: `${texts.done} : ${plural(n, 'étudiant')} ${pluralWord(n, 'prévenu')} par email.` };
+  }
+  return { ok: true, message: `${texts.done}.` };
+};
+
+/** Message affiché aux participants quand l'animateur termine la session. */
+export const SESSION_ENDED_MESSAGE = 'La session est terminée.';

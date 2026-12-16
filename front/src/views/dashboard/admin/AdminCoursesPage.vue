@@ -28,6 +28,13 @@
         <option value="">Tous les statuts</option>
         <option v-for="s in statuses" :key="s" :value="s">{{ statusFilterLabel(s) }}</option>
       </select>
+      <span v-if="instructorFilter" class="filter-chip">
+        Cours de {{ instructorFilterLabel }}
+        <button type="button" class="chip-clear" aria-label="Voir les cours de tous les formateurs"
+          title="Tous les formateurs" @click="clearInstructorFilter">
+          <i class="bi bi-x-lg"></i>
+        </button>
+      </span>
       <span class="result-pill ms-auto">{{ courses.length }} cours</span>
     </form>
 
@@ -143,8 +150,8 @@
           </p>
         </div>
         <div class="modal-foot">
-          <button type="button" class="btn btn-light" @click="reassign = null">Annuler</button>
-          <button type="button" class="btn btn-primary" :disabled="!reassign.instructorId || reassign.busy"
+          <button type="button" class="btn btn-cancel" @click="reassign = null">Annuler</button>
+          <button type="button" class="btn btn-main" :disabled="!reassign.instructorId || reassign.busy"
             @click="confirmReassign">
             <span v-if="reassign.busy" class="spinner-border spinner-border-sm me-2"></span>
             Confier le cours
@@ -156,8 +163,8 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
-import { RouterLink } from 'vue-router';
+import { computed, onMounted, ref } from 'vue';
+import { RouterLink, useRoute, useRouter } from 'vue-router';
 import SearchableSelect from '../../../components/ui/SearchableSelect.vue';
 import {
   getAdminCourses, getAdminCourseOptions, updateAdminCourse, deleteAdminCourse, courseStatusLabel,
@@ -178,10 +185,32 @@ const status = ref('');
 const busyId = ref<number | null>(null);
 const reassign = ref<null | { course: AdminCourseRow; instructorId: number | null; busy: boolean; error: string }>(null);
 
+// « Voir ses cours » depuis la suppression d'un compte : /admin-courses?formateur=<id>.
+const route = useRoute();
+const router = useRouter();
+const instructorFilter = computed(() => {
+  const value = Number(route.query.formateur);
+  return Number.isInteger(value) && value > 0 ? value : null;
+});
+const instructorFilterLabel = computed(() => {
+  const found = instructors.value.find(i => i.id === instructorFilter.value)
+    ?? courses.value.find(c => c.instructor?.id === instructorFilter.value)?.instructor;
+  return found?.name || 'ce formateur';
+});
+const clearInstructorFilter = async () => {
+  await router.replace({ query: { ...route.query, formateur: undefined } });
+  await load();
+};
+
 const onImageError = fallbackImage('course');
 
 const STATUS_FILTER_LABELS: Record<string, string> = { draft: 'Brouillons', published: 'Publiés', archived: 'Archivés' };
 const statusFilterLabel = (s: string) => STATUS_FILTER_LABELS[s] ?? courseStatusLabel(s);
+
+/** The list follows its filters: a course that no longer matches them leaves it. */
+const matchesFilters = (c: AdminCourseRow) =>
+  (!status.value || c.status === status.value)
+  && (!instructorFilter.value || c.instructor?.id === instructorFilter.value);
 
 /** The statuses offered for a course (its own one included, even if unknown). */
 const statusesFor = (c: AdminCourseRow) =>
@@ -201,7 +230,11 @@ const load = async () => {
   loading.value = true;
   error.value = '';
   try {
-    courses.value = await getAdminCourses({ search: search.value || undefined, status: status.value || undefined });
+    courses.value = await getAdminCourses({
+      search: search.value || undefined,
+      status: status.value || undefined,
+      instructor: instructorFilter.value ?? undefined,
+    });
   } catch (err) {
     error.value = getApiErrorMessage(err, 'Impossible de charger les cours.');
   } finally {
@@ -227,7 +260,10 @@ const loadOptions = async () => {
 
 const replaceRow = (updated: AdminCourseRow) => {
   const index = courses.value.findIndex(c => c.id === updated.id);
-  if (index !== -1) courses.value[index] = updated;
+  if (index === -1) return;
+  // Filtre « Brouillons » : un cours qu'on vient de publier quitte la liste.
+  if (matchesFilters(updated)) courses.value[index] = updated;
+  else courses.value.splice(index, 1);
 };
 
 const changeStatus = async (c: AdminCourseRow, select: HTMLSelectElement) => {
@@ -235,8 +271,10 @@ const changeStatus = async (c: AdminCourseRow, select: HTMLSelectElement) => {
   if (next === c.status) return;
   busyId.value = c.id;
   try {
-    replaceRow(await updateAdminCourse(c.id, { status: next }));
-    notifySuccess(`« ${c.title} » : statut changé en ${courseStatusLabel(next).toLowerCase()}.`);
+    const updated = await updateAdminCourse(c.id, { status: next });
+    replaceRow(updated);
+    notifySuccess(`« ${c.title} » : statut changé en ${courseStatusLabel(next).toLowerCase()}.`
+      + (matchesFilters(updated) ? '' : ' Il ne correspond plus au filtre et quitte la liste.'));
   } catch (err) {
     select.value = c.status; // back to the real status
     notifyError(getApiErrorMessage(err, 'Le statut n’a pas pu être modifié.'));
@@ -295,7 +333,28 @@ onMounted(() => {
 </script>
 
 <style scoped lang="scss">
+@use './admin-buttons';
+
 .admin-courses-page { max-width: 1200px; }
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.4rem 0.25rem 0.75rem;
+  border-radius: 999px;
+  background: #eff5ff;
+  border: 1px solid #d7e4ff;
+  color: #2453a7;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.chip-clear {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0 0.25rem;
+  line-height: 1;
+}
 .min-w-0 { min-width: 0; }
 .search-box { max-width: 340px; flex: 1 1 240px; }
 .status-filter { max-width: 200px; }

@@ -2,12 +2,17 @@
   <div class="live-sessions-page">
     <!-- Page Header -->
     <div class="page-header mb-4">
-      <div class="d-flex justify-content-between align-items-start">
-        <div>
-          <h1 class="page-title mb-1">Sessions Live</h1>
-          <p class="page-subtitle mb-0">Gérez et planifiez vos sessions en direct</p>
+      <div class="page-header-row">
+        <div class="min-w-0">
+          <h1 class="page-title mb-1">Sessions en direct</h1>
+          <p class="page-subtitle mb-0">
+            {{ isAdmin ? 'Toutes les sessions en direct de la plateforme.' : 'Programmez et animez vos sessions en direct.' }}
+          </p>
+          <RouterLink v-if="!isAdmin" to="/my-live-sessions" class="participant-link">
+            <i class="bi bi-people me-1"></i>Voir les sessions auxquelles vous pouvez participer
+          </RouterLink>
         </div>
-        <RouterLink to="/live-session" class="btn btn-primary-custom">
+        <RouterLink to="/live-session" class="btn btn-primary-custom new-session-btn">
           <i class="bi bi-plus-lg me-2"></i>Nouvelle session
         </RouterLink>
       </div>
@@ -22,10 +27,10 @@
     </div>
 
     <!-- Error -->
-    <div v-else-if="error" class="alert alert-danger d-flex align-items-center">
-      <i class="bi bi-exclamation-triangle me-2"></i>
-      {{ error }}
-      <button class="btn btn-sm btn-outline-danger ms-auto" @click="fetchSessions">Réessayer</button>
+    <div v-else-if="error" class="alert alert-danger d-flex align-items-center flex-wrap gap-2">
+      <i class="bi bi-exclamation-triangle"></i>
+      <span>{{ error }}</span>
+      <button class="btn btn-sm btn-outline-danger ms-auto" @click="fetchSessions()">Réessayer</button>
     </div>
 
     <template v-else>
@@ -36,8 +41,8 @@
             <i class="bi bi-camera-video" style="color: #2453a7;"></i>
           </div>
           <div class="stat-info">
-            <span class="stat-label">Total sessions</span>
-            <span class="stat-value">{{ sessions.length }}</span>
+            <span class="stat-label">Total</span>
+            <span class="stat-value">{{ counts.all }}</span>
           </div>
         </div>
         <div class="stat-card">
@@ -46,7 +51,7 @@
           </div>
           <div class="stat-info">
             <span class="stat-label">En direct</span>
-            <span class="stat-value">{{ liveCount }}</span>
+            <span class="stat-value">{{ counts.live }}</span>
           </div>
         </div>
         <div class="stat-card">
@@ -55,7 +60,7 @@
           </div>
           <div class="stat-info">
             <span class="stat-label">Programmées</span>
-            <span class="stat-value">{{ scheduledCount }}</span>
+            <span class="stat-value">{{ counts.scheduled }}</span>
           </div>
         </div>
         <div class="stat-card">
@@ -64,32 +69,40 @@
           </div>
           <div class="stat-info">
             <span class="stat-label">Terminées</span>
-            <span class="stat-value">{{ endedCount }}</span>
+            <span class="stat-value">{{ counts.ended }}</span>
           </div>
         </div>
       </div>
 
       <!-- Filter Tabs -->
-      <div class="filter-tabs mb-4">
+      <div class="filter-tabs mb-4" role="tablist">
         <button
           v-for="tab in filterTabs"
           :key="tab.value"
           class="filter-tab"
+          role="tab"
+          :aria-selected="activeFilter === tab.value"
           :class="{ active: activeFilter === tab.value }"
-          @click="activeFilter = tab.value"
+          @click="selectFilter(tab.value)"
         >
           {{ tab.label }}
           <span v-if="tab.count > 0" class="filter-count">{{ tab.count }}</span>
         </button>
       </div>
 
+      <div v-if="tabLoading" class="text-center py-4">
+        <div class="spinner-border spinner-border-sm text-primary" role="status">
+          <span class="visually-hidden">Chargement...</span>
+        </div>
+      </div>
+
       <!-- Sessions List -->
-      <div class="sessions-list" v-if="filteredSessions.length > 0">
-        <div v-for="session in filteredSessions" :key="session.id" class="session-card">
+      <div class="sessions-list" v-else-if="sessions.length > 0">
+        <div v-for="session in sessions" :key="session.id" class="session-card">
           <div class="session-card-left">
             <div class="session-status-indicator" :class="'status-' + session.status"></div>
             <div class="session-info">
-              <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+              <div class="session-heading mb-1">
                 <h5 class="session-title mb-0">{{ session.title }}</h5>
                 <span class="status-badge" :class="'badge-' + session.status">
                   <i class="bi" :class="statusIcon(session.status)"></i>
@@ -101,17 +114,21 @@
               </div>
               <p class="session-desc mb-2" v-if="session.description">{{ session.description }}</p>
               <div class="session-meta">
+                <span class="meta-item meta-course" :class="{ 'is-open': session.open_to_all }">
+                  <i class="bi" :class="session.open_to_all ? 'bi-globe2' : 'bi-journal-bookmark'"></i>
+                  <span>{{ liveSessionCourseLabel(session) }}</span>
+                </span>
                 <span class="meta-item">
                   <i class="bi bi-calendar3"></i>
-                  {{ formatDate(session.scheduled_for) }}
+                  <span>{{ formatDate(session.scheduled_for) }}</span>
                 </span>
                 <span class="meta-item" v-if="session.duration_minutes">
                   <i class="bi bi-clock"></i>
-                  {{ session.duration_minutes }} min
+                  <span>{{ session.duration_minutes }} min</span>
                 </span>
                 <span class="meta-item" v-if="session.host">
                   <i class="bi bi-person"></i>
-                  {{ session.host.name }}
+                  <span>{{ session.host.name }}</span>
                 </span>
               </div>
             </div>
@@ -144,9 +161,9 @@
               <button
                 v-if="session.status !== 'ended'"
                 class="btn btn-sm btn-outline-custom"
-                @click="copySessionLink(session.id)"
-                title="Copier le lien à partager avec les étudiants"
-                aria-label="Copier le lien à partager avec les étudiants"
+                @click="copySessionLink(session)"
+                title="Copier le lien à partager avec les participants"
+                aria-label="Copier le lien à partager avec les participants"
               >
                 <i class="bi bi-link-45deg"></i>
               </button>
@@ -176,7 +193,7 @@
               </RouterLink>
               <button
                 class="btn btn-sm btn-outline-danger-custom"
-                @click="deleteSession(session.id)"
+                @click="deleteSession(session)"
                 :disabled="actionLoading === session.id"
                 title="Supprimer la session"
                 aria-label="Supprimer la session"
@@ -185,6 +202,13 @@
               </button>
             </div>
           </div>
+        </div>
+
+        <div v-if="sessions.length < total" class="text-center mt-2">
+          <button class="btn btn-outline-custom show-more-btn" :disabled="loadingMore" @click="loadMore">
+            <span v-if="loadingMore" class="spinner-border spinner-border-sm me-2"></span>
+            Afficher plus ({{ sessions.length }} sur {{ total }})
+          </button>
         </div>
       </div>
 
@@ -195,7 +219,7 @@
         </div>
         <h3>{{ activeFilter === 'all' ? 'Aucune session programmée' : 'Aucune session ' + filterLabel }}</h3>
         <p class="text-muted">
-          {{ activeFilter === 'all' ? 'Commencez par créer votre première session live' : 'Aucune session ne correspond à ce filtre' }}
+          {{ activeFilter === 'all' ? 'Commencez par créer votre première session en direct.' : 'Aucune session ne correspond à ce filtre.' }}
         </p>
         <RouterLink v-if="activeFilter === 'all'" to="/live-session" class="btn btn-primary-custom">
           <i class="bi bi-plus-lg me-2"></i>Créer une session
@@ -211,26 +235,27 @@
     <!-- Reschedule Modal -->
     <Teleport to="body">
       <div v-if="showRescheduleModal" class="modal-overlay" @click.self="closeRescheduleModal">
-        <div class="modal-dialog-custom">
+        <div class="modal-dialog-custom" role="dialog" aria-modal="true" aria-labelledby="reschedule-title">
           <div class="modal-header-custom">
-            <h5 class="modal-title-custom"><i class="bi bi-arrow-repeat me-2"></i>Reprogrammer la session</h5>
-            <button class="modal-close-btn" @click="closeRescheduleModal">&times;</button>
+            <h5 id="reschedule-title" class="modal-title-custom"><i class="bi bi-arrow-repeat me-2"></i>Reprogrammer la session</h5>
+            <button class="modal-close-btn" aria-label="Fermer" @click="closeRescheduleModal">&times;</button>
           </div>
           <div class="modal-body-custom">
             <div class="form-group mb-3">
-              <label class="form-label-custom">Nouvelle date <span class="text-danger">*</span></label>
-              <input type="date" class="form-input-custom" v-model="rescheduleForm.date" :min="todayLocal" required>
+              <label class="form-label-custom" for="reschedule-date">Nouvelle date <span class="text-danger">*</span></label>
+              <input id="reschedule-date" type="date" class="form-input-custom" :class="{ 'is-invalid': rescheduleError }" v-model="rescheduleForm.date" :min="todayLocal" required>
             </div>
             <div class="form-group mb-3">
-              <label class="form-label-custom">Nouvelle heure <span class="text-danger">*</span></label>
-              <input type="time" class="form-input-custom" v-model="rescheduleForm.time" required>
+              <label class="form-label-custom" for="reschedule-time">Nouvelle heure <span class="text-danger">*</span></label>
+              <input id="reschedule-time" type="time" class="form-input-custom" :class="{ 'is-invalid': rescheduleError }" v-model="rescheduleForm.time" required>
             </div>
             <div class="form-group mb-3">
-              <label class="form-label-custom">Durée (minutes) <span class="text-muted fw-normal">(optionnel)</span></label>
-              <input type="number" class="form-input-custom" v-model.number="rescheduleForm.duration_minutes" min="15" max="480" placeholder="60">
+              <label class="form-label-custom" for="reschedule-duration">Durée (minutes) <span class="text-muted fw-normal">(facultatif)</span></label>
+              <input id="reschedule-duration" type="number" class="form-input-custom" :class="{ 'is-invalid': rescheduleDurationError }" v-model.number="rescheduleForm.duration_minutes" :min="MIN_DURATION_MINUTES" :max="MAX_DURATION_MINUTES" placeholder="60">
+              <div v-if="rescheduleDurationError" class="field-error-text mt-1" role="alert"><i class="bi bi-exclamation-circle me-1"></i>{{ rescheduleDurationError }}</div>
             </div>
             <div v-if="rescheduleError" class="field-error-text" role="alert"><i class="bi bi-exclamation-circle me-1"></i>{{ rescheduleError }}</div>
-            <small class="text-muted">Heure de votre appareil. Une nouvelle session est créée et les étudiants inscrits sont prévenus.</small>
+            <small class="text-muted">Heure de votre appareil. Une nouvelle session est créée et les étudiants sont prévenus par email.</small>
           </div>
           <div class="modal-footer-custom">
             <button class="btn btn-outline-custom" @click="closeRescheduleModal">Annuler</button>
@@ -246,47 +271,56 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import {
-  getAllLiveSessions,
+  getManagedLiveSessions,
   updateLiveSessionStatus,
   deleteLiveSession as apiDeleteSession,
   rescheduleLiveSession,
   localDateTimeToIso,
   defaultLocalDateTime,
   isPastLocalDateTime,
+  liveSessionCourseLabel,
+  linkCopiedMessage,
+  notificationFeedback,
+  durationError,
+  liveSessionPhase,
+  MIN_DURATION_MINUTES,
+  MAX_DURATION_MINUTES,
   PAST_DATE_MESSAGE,
 } from '../../../services/api/liveSession'
-import type { LiveSession, LiveSessionReschedulePayload } from '../../../types/api/liveSessionTypes'
+import type { LiveSession, LiveSessionReschedulePayload, ManagedLiveSessionsPage } from '../../../types/api/liveSessionTypes'
+import { UserRole } from '../../../types/api/userTypes'
+import { useAuthStore } from '../../../stores/auth'
 import { confirmAction, notifyError, notifySuccess } from '../../../services/ui/feedback'
 import { getApiErrorMessage, getApiFieldErrors } from '../../../services/api/errors'
 
+const PAGE_SIZE = 20
+
+const authStore = useAuthStore()
+const isAdmin = computed(() => authStore.hasMinRole(UserRole.ADMIN))
+
 const sessions = ref<LiveSession[]>([])
+const counts = ref<ManagedLiveSessionsPage['counts']>({ all: 0, scheduled: 0, live: 0, ended: 0 })
+const total = ref(0)
 const loading = ref(true)
+const tabLoading = ref(false)
+const loadingMore = ref(false)
 const error = ref('')
 const actionLoading = ref<number | null>(null)
-const activeFilter = ref('all')
+const activeFilter = ref<'all' | 'live' | 'scheduled' | 'ended'>('all')
 const toastMessage = ref('')
 
-const liveCount = computed(() => sessions.value.filter(s => s.status === 'live').length)
-const scheduledCount = computed(() => sessions.value.filter(s => s.status === 'scheduled').length)
-const endedCount = computed(() => sessions.value.filter(s => s.status === 'ended').length)
-
 const filterTabs = computed(() => [
-  { label: 'Toutes', value: 'all', count: sessions.value.length },
-  { label: 'En direct', value: 'live', count: liveCount.value },
-  { label: 'Programmées', value: 'scheduled', count: scheduledCount.value },
-  { label: 'Terminées', value: 'ended', count: endedCount.value },
+  { label: 'Toutes', value: 'all' as const, count: counts.value.all },
+  { label: 'En direct', value: 'live' as const, count: counts.value.live },
+  { label: 'Programmées', value: 'scheduled' as const, count: counts.value.scheduled },
+  { label: 'Terminées', value: 'ended' as const, count: counts.value.ended },
 ])
 
 const filterLabel = computed(() => {
   const tab = filterTabs.value.find(t => t.value === activeFilter.value)
   return tab ? tab.label.toLowerCase() : ''
-})
-
-const filteredSessions = computed(() => {
-  if (activeFilter.value === 'all') return sessions.value
-  return sessions.value.filter(s => s.status === activeFilter.value)
 })
 
 const statusLabel = (status: string) => {
@@ -321,28 +355,69 @@ const formatDate = (date: string) => new Date(date).toLocaleString('fr-FR', {
   minute: '2-digit'
 })
 
-const replaceSession = (updated: LiveSession) => {
-  const idx = sessions.value.findIndex(s => s.id === updated.id)
-  if (idx !== -1) sessions.value[idx] = updated
+const showToast = (message: string) => {
+  toastMessage.value = message
+  setTimeout(() => { toastMessage.value = '' }, 2500)
 }
 
-const fetchSessions = async () => {
-  loading.value = true
+// Pages de la liste de gestion (les sessions animées ; toutes pour un admin).
+const statusParam = () => (activeFilter.value === 'all' ? undefined : activeFilter.value)
+
+const applyPage = (page: ManagedLiveSessionsPage) => {
+  counts.value = page.counts
+  total.value = page.count
+}
+
+/** Recharge la liste depuis le début (au moins autant de sessions qu'affichées). */
+const fetchSessions = async (keep = PAGE_SIZE) => {
   error.value = ''
+  const rows: LiveSession[] = []
   try {
-    sessions.value = await getAllLiveSessions()
+    for (let skip = 0; skip < Math.max(keep, PAGE_SIZE); skip += PAGE_SIZE) {
+      const page = await getManagedLiveSessions({ status: statusParam(), skip, limit: PAGE_SIZE })
+      applyPage(page)
+      rows.push(...page.results)
+      if (page.results.length < PAGE_SIZE) break
+    }
+    sessions.value = rows
   } catch (err) {
     error.value = getApiErrorMessage(err, 'Impossible de charger les sessions.')
-  } finally {
-    loading.value = false
   }
 }
+
+const reload = () => fetchSessions(sessions.value.length)
+
+const loadMore = async () => {
+  loadingMore.value = true
+  try {
+    const page = await getManagedLiveSessions({ status: statusParam(), skip: sessions.value.length, limit: PAGE_SIZE })
+    applyPage(page)
+    const known = new Set(sessions.value.map(s => s.id))
+    sessions.value = [...sessions.value, ...page.results.filter(s => !known.has(s.id))]
+  } catch (err) {
+    notifyError(getApiErrorMessage(err, 'Impossible de charger la suite des sessions.'))
+  } finally {
+    loadingMore.value = false
+  }
+}
+
+const selectFilter = (value: typeof activeFilter.value) => {
+  if (activeFilter.value === value) return
+  activeFilter.value = value
+}
+
+watch(activeFilter, async () => {
+  tabLoading.value = true
+  await fetchSessions()
+  tabLoading.value = false
+})
 
 const startSession = async (sessionId: number) => {
   actionLoading.value = sessionId
   try {
-    replaceSession(await updateLiveSessionStatus(sessionId, 'live'))
+    await updateLiveSessionStatus(sessionId, 'live')
     notifySuccess('Session démarrée : cliquez sur « Rejoindre » pour l’animer.')
+    await reload()
   } catch (err) {
     notifyError(getApiErrorMessage(err, 'La session n’a pas pu être démarrée.'))
   } finally {
@@ -353,15 +428,16 @@ const startSession = async (sessionId: number) => {
 const endSession = async (sessionId: number) => {
   const ok = await confirmAction({
     title: 'Terminer cette session ?',
-    text: 'Elle ne pourra plus être rejointe ; vous pourrez la reprogrammer.',
+    text: 'Les participants seront déconnectés de la visioconférence et elle ne pourra plus être rejointe ; vous pourrez la reprogrammer.',
     confirmText: 'Terminer',
     danger: true,
   })
   if (!ok) return
   actionLoading.value = sessionId
   try {
-    replaceSession(await updateLiveSessionStatus(sessionId, 'ended'))
+    await updateLiveSessionStatus(sessionId, 'ended')
     notifySuccess('Session terminée.')
+    await reload()
   } catch (err) {
     notifyError(getApiErrorMessage(err, 'La session n’a pas pu être terminée.'))
   } finally {
@@ -369,19 +445,25 @@ const endSession = async (sessionId: number) => {
   }
 }
 
-const deleteSession = async (sessionId: number) => {
+const deleteSession = async (session: LiveSession) => {
+  // Une session à venir est annulée : les étudiants en sont prévenus par email.
+  const upcoming = session.status === 'scheduled' && liveSessionPhase(session) === 'upcoming'
   const ok = await confirmAction({
     title: 'Supprimer cette session ?',
-    text: 'Elle sera supprimée définitivement, avec ses données de présence.',
+    text: upcoming
+      ? 'Elle sera supprimée définitivement et les étudiants seront prévenus de l’annulation par email.'
+      : 'Elle sera supprimée définitivement, avec ses données de présence.',
     confirmText: 'Supprimer',
     danger: true,
   })
   if (!ok) return
-  actionLoading.value = sessionId
+  actionLoading.value = session.id
   try {
-    await apiDeleteSession(sessionId)
-    sessions.value = sessions.value.filter(s => s.id !== sessionId)
-    notifySuccess('Session supprimée.')
+    const deleted = await apiDeleteSession(session.id)
+    const feedback = notificationFeedback('deleted', deleted?.notification)
+    if (feedback.ok) notifySuccess(feedback.message)
+    else notifyError(feedback.message)
+    await reload()
   } catch (err) {
     notifyError(getApiErrorMessage(err, 'La session n’a pas pu être supprimée.'))
   } finally {
@@ -391,11 +473,10 @@ const deleteSession = async (sessionId: number) => {
 
 // The link shared with the participants opens the students' page, where they
 // join the session (the trainer's page /live-session/:id is not theirs).
-const copySessionLink = async (sessionId: number) => {
+const copySessionLink = async (session: LiveSession) => {
   try {
-    await navigator.clipboard.writeText(`${window.location.origin}/my-live-sessions?session=${sessionId}`)
-    toastMessage.value = 'Lien copié : à partager avec les étudiants inscrits au cours.'
-    setTimeout(() => { toastMessage.value = '' }, 2500)
+    await navigator.clipboard.writeText(`${window.location.origin}/my-live-sessions?session=${session.id}`)
+    showToast(linkCopiedMessage(session))
   } catch {
     notifyError('Le lien n’a pas pu être copié.')
   }
@@ -406,14 +487,21 @@ const showRescheduleModal = ref(false)
 const rescheduleTargetId = ref<number | null>(null)
 const rescheduleLoading = ref(false)
 const rescheduleError = ref('')
-const rescheduleForm = ref<{ date: string; time: string; duration_minutes: number | null }>({ date: '', time: '', duration_minutes: null })
+const rescheduleDurationError = ref('')
+const rescheduleForm = ref<{ date: string; time: string; duration_minutes: number | '' | null }>({ date: '', time: '', duration_minutes: null })
 const todayLocal = computed(() => defaultLocalDateTime(0).date)
+
+// Les erreurs disparaissent dès que l'on corrige le champ concerné.
+watch(() => [rescheduleForm.value.date, rescheduleForm.value.time], () => { rescheduleError.value = '' })
+watch(() => rescheduleForm.value.duration_minutes, () => { rescheduleDurationError.value = '' })
 
 const rescheduleSession = (sessionId: number) => {
   rescheduleTargetId.value = sessionId
   const def = defaultLocalDateTime(60)
-  rescheduleForm.value = { date: def.date, time: def.time, duration_minutes: null }
+  const original = sessions.value.find(s => s.id === sessionId)
+  rescheduleForm.value = { date: def.date, time: def.time, duration_minutes: original?.duration_minutes || null }
   rescheduleError.value = ''
+  rescheduleDurationError.value = ''
   showRescheduleModal.value = true
 }
 
@@ -425,31 +513,38 @@ const closeRescheduleModal = () => {
 const confirmReschedule = async () => {
   if (!rescheduleTargetId.value || !rescheduleForm.value.date || !rescheduleForm.value.time) return
   rescheduleError.value = ''
+  rescheduleDurationError.value = durationError(rescheduleForm.value.duration_minutes)
   if (isPastLocalDateTime(rescheduleForm.value.date, rescheduleForm.value.time)) {
     rescheduleError.value = PAST_DATE_MESSAGE
-    return
   }
+  if (rescheduleError.value || rescheduleDurationError.value) return
   rescheduleLoading.value = true
   try {
     const payload: LiveSessionReschedulePayload = {
       scheduled_for: localDateTimeToIso(rescheduleForm.value.date, rescheduleForm.value.time),
     }
-    if (rescheduleForm.value.duration_minutes) payload.duration_minutes = rescheduleForm.value.duration_minutes
+    if (rescheduleForm.value.duration_minutes) payload.duration_minutes = Number(rescheduleForm.value.duration_minutes)
     // The API creates a new session (the ended one stays in the history).
     const created = await rescheduleLiveSession(rescheduleTargetId.value, payload)
-    sessions.value = [created, ...sessions.value]
-    toastMessage.value = 'Session reprogrammée : les étudiants inscrits sont prévenus.'
-    setTimeout(() => { toastMessage.value = '' }, 2500)
+    const feedback = notificationFeedback('rescheduled', created.notification)
+    if (feedback.ok) notifySuccess(feedback.message)
+    else notifyError(feedback.message)
     closeRescheduleModal()
+    await reload()
   } catch (err) {
-    rescheduleError.value = getApiFieldErrors(err).scheduled_for
-      || getApiErrorMessage(err, 'La session n’a pas pu être reprogrammée.')
+    const fields = getApiFieldErrors(err)
+    rescheduleDurationError.value = fields.duration_minutes || ''
+    rescheduleError.value = fields.scheduled_for
+      || (rescheduleDurationError.value ? '' : getApiErrorMessage(err, 'La session n’a pas pu être reprogrammée.'))
   } finally {
     rescheduleLoading.value = false
   }
 }
 
-onMounted(fetchSessions)
+onMounted(async () => {
+  await fetchSessions()
+  loading.value = false
+})
 </script>
 
 <style scoped lang="scss">
@@ -467,6 +562,34 @@ onMounted(fetchSessions)
 .page-subtitle {
   color: #6b7280;
   font-size: 0.95rem;
+}
+
+.page-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.min-w-0 { min-width: 0; }
+
+.new-session-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.participant-link {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 0.4rem;
+  font-size: 0.85rem;
+  color: #2453a7;
+  text-decoration: none;
+  &:hover { text-decoration: underline; }
+}
+
+.show-more-btn {
+  padding: 0.45rem 1.1rem;
 }
 
 // Buttons
@@ -580,6 +703,8 @@ onMounted(fetchSessions)
 .filter-tab {
   background: none;
   border: none;
+  white-space: nowrap;
+  flex-shrink: 0;
   padding: 0.6rem 1rem;
   font-size: 0.875rem;
   color: #6b7280;
@@ -664,10 +789,18 @@ onMounted(fetchSessions)
   min-width: 0;
 }
 
+.session-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .session-title {
   font-size: 1rem;
   font-weight: 600;
   color: #1a2332;
+  overflow-wrap: anywhere;
 }
 
 .session-desc {
@@ -709,7 +842,7 @@ onMounted(fetchSessions)
 .session-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 1rem;
+  gap: 0.35rem 1rem;
 }
 
 .meta-item {
@@ -718,8 +851,16 @@ onMounted(fetchSessions)
   gap: 0.35rem;
   font-size: 0.8rem;
   color: #6b7280;
+  min-width: 0;
+  overflow-wrap: anywhere;
 
-  .bi { font-size: 0.85rem; }
+  .bi { font-size: 0.85rem; flex-shrink: 0; }
+}
+
+.meta-course {
+  color: #2453a7;
+  font-weight: 500;
+  &.is-open { color: #18794e; }
 }
 
 .session-card-right {
@@ -728,6 +869,8 @@ onMounted(fetchSessions)
 
 .session-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 0.4rem;
 }
@@ -780,17 +923,35 @@ onMounted(fetchSessions)
 
 // Responsive
 @media (max-width: 768px) {
-  .stats-strip { grid-template-columns: repeat(2, 1fr); }
-  .session-card { flex-direction: column; align-items: flex-start; }
+  .stats-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
+  .stat-card { padding: 0.75rem; gap: 0.6rem; min-width: 0; }
+  .stat-icon { width: 36px; height: 36px; font-size: 1rem; }
+  .session-card { flex-direction: column; align-items: stretch; padding: 1rem; }
   .session-card-right { width: 100%; }
-  .session-actions { flex-wrap: wrap; }
+  .session-actions { justify-content: flex-start; }
+  .session-desc { white-space: normal; }
   .filter-tabs { overflow-x: auto; flex-wrap: nowrap; }
+  .filter-tab { padding: 0.6rem 0.75rem; }
+}
+
+@media (max-width: 576px) {
+  // Les quatre onglets restent visibles : deux par ligne.
+  .filter-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.4rem; border-bottom: none; overflow: visible; }
+  .filter-tab {
+    justify-content: center; margin-bottom: 0; border: 1px solid #e7edf5; border-radius: 8px; background: #fff;
+    &.active { border-color: #2453a7; background: rgba(36,83,167,0.06); }
+  }
+  .page-header-row { flex-direction: column; align-items: stretch; }
+  .new-session-btn { align-self: flex-start; }
+  .page-title { font-size: 1.45rem; }
+  .copy-toast { left: 1rem; right: 1rem; bottom: 1rem; }
 }
 
 // Reschedule Modal
 .modal-overlay {
   position: fixed;
   top: 0; left: 0; right: 0; bottom: 0;
+  padding: 1rem;
   background: rgba(0, 0, 0, 0.5);
   display: flex;
   align-items: center;

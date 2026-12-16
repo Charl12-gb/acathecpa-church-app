@@ -80,24 +80,91 @@ a:hover {
   transition: transform 0.3s, box-shadow 0.3s;
 }
 
-.card:hover {
+/* Effet au survol réservé aux cartes cliquables (une carte qui est un lien). Sur les
+   autres (formulaires, filtres, tableaux), le déplacement créait un contexte
+   d'empilement : une liste déroulante ouverte passait derrière la carte suivante.
+   Les cartes de l'accueil (formations, équipe) ont leur propre effet (classe lift). */
+a.card:hover {
   transform: translateY(-5px);
   box-shadow: 0 10px 20px rgba(0, 0, 0, 0.1) !important;
 }
 
-/* Boutons */
+/* Boutons
+   On règle les variables de Bootstrap, pas les propriétés : chaque variante
+   (btn-outline-*, btn-link, btn-light, btn-secondary, btn-danger…) et chaque taille
+   (btn-sm, btn-lg) garde ainsi son apparence. Les :where() laissent ces règles au
+   niveau de priorité d'un simple .btn. */
 .btn {
-  background-color: var(--color-primary);
-  color: #fff;
-  border: none;
-  padding: 10px 20px;
-  border-radius: 6px;
-  cursor: pointer;
   transition: all 0.3s ease;
 }
 
-.btn:hover {
-  background-color: var(--color-secondary);
+/* Taille normale (btn-sm et btn-lg gardent la leur). */
+.btn:where(:not(.btn-sm, .btn-lg)) {
+  --bs-btn-padding-y: 10px;
+  --bs-btn-padding-x: 20px;
+  --bs-btn-border-radius: 6px;
+}
+
+/* Un .btn sans variante de couleur : bouton plein aux couleurs de la charte. */
+.btn:where(:not(.btn-primary, .btn-secondary, .btn-success, .btn-danger, .btn-warning, .btn-info,
+  .btn-light, .btn-dark, .btn-link, .btn-outline-primary, .btn-outline-secondary,
+  .btn-outline-success, .btn-outline-danger, .btn-outline-warning, .btn-outline-info,
+  .btn-outline-light, .btn-outline-dark)) {
+  --bs-btn-color: #fff;
+  --bs-btn-bg: var(--color-primary);
+  --bs-btn-border-width: 0;
+  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-bg: var(--color-secondary);
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: var(--color-secondary);
+  --bs-btn-disabled-color: #fff;
+  --bs-btn-disabled-bg: var(--color-primary);
+  --bs-btn-focus-shadow-rgb: 193, 68, 40;
+}
+
+/* btn-primary, btn-outline-primary et btn-link : couleur principale de la charte
+   (Bootstrap les compile en bleu, --bs-primary ne suffit pas). */
+.btn-primary {
+  --bs-btn-color: #fff;
+  --bs-btn-bg: var(--color-primary);
+  --bs-btn-border-color: var(--color-primary);
+  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-bg: var(--color-secondary);
+  --bs-btn-hover-border-color: var(--color-secondary);
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: var(--color-secondary);
+  --bs-btn-active-border-color: var(--color-secondary);
+  --bs-btn-disabled-color: #fff;
+  --bs-btn-disabled-bg: var(--color-primary);
+  --bs-btn-disabled-border-color: var(--color-primary);
+  --bs-btn-focus-shadow-rgb: 193, 68, 40;
+}
+
+.btn-outline-primary {
+  --bs-btn-color: var(--color-primary);
+  --bs-btn-border-color: var(--color-primary);
+  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-bg: var(--color-primary);
+  --bs-btn-hover-border-color: var(--color-primary);
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: var(--color-primary);
+  --bs-btn-active-border-color: var(--color-primary);
+  --bs-btn-disabled-color: var(--color-primary);
+  --bs-btn-disabled-border-color: var(--color-primary);
+  --bs-btn-focus-shadow-rgb: 193, 68, 40;
+}
+
+.btn-link {
+  --bs-btn-color: var(--color-primary);
+  --bs-btn-hover-color: var(--color-secondary);
+  --bs-btn-active-color: var(--color-secondary);
+  --bs-btn-focus-shadow-rgb: 193, 68, 40;
+}
+
+/* Léger soulèvement au survol des boutons pleins seulement : pas sur les liens, les
+   boutons clairs ou à contour, ni dans un groupe de boutons ou un champ groupé. */
+.btn:not(:where(.btn-link, .btn-light, [class*="btn-outline-"], .btn-group > *,
+  .btn-group-vertical > *, .input-group > *)):hover {
   transform: translateY(-2px);
   box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
 }

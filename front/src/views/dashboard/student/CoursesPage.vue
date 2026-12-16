@@ -2,187 +2,132 @@
 import { percent } from '../../../services/ui/percent';
 import { ref, onMounted, computed } from 'vue';
 import { RouterLink } from 'vue-router';
-import { getMyEnrolledCourses, getMyCourseEnrollmentProgress, getMyCertificateForCourse } from '../../../services/api/course';
-import type { Course, CertificateDisplay } from '../../../types/api';
-import { useAuthStore } from '../../../stores/auth';
+import { triggerStudentCertificateCheck } from '../../../services/api/course';
+import { getMyEnrolledCoursesWithActivity, type EnrolledCourse } from '../../../services/api/enrollment';
+import { getCertificatePdf } from '../../../services/api/certificates';
+import { getApiErrorMessage } from '../../../services/api/errors';
+import { resolveMediaUrl } from '../../../services/api/upload';
+import { notifyError, notifySuccess } from '../../../services/ui/feedback';
+import { pluralWord } from '../../../services/ui/plural';
 import SearchableSelect from '../../../components/ui/SearchableSelect.vue';
 import { imageOrPlaceholder, fallbackImage } from '../../../services/ui/media';
 
-// Define an extended type for courses with their specific progress
-type CourseWithProgress = Course & { studentProgressPercentage?: number };
-
-const courses = ref<CourseWithProgress[]>([]);
-const isLoading = ref(true); // Set to true initially
+const courses = ref<EnrolledCourse[]>([]);
+const isLoading = ref(true);
 const error = ref<string | null>(null);
-// Optional: const isFetchingProgress = ref(false); // If you want a separate indicator
 
-// Filter options
 const filters = ref({
   status: 'all', // all, in-progress, completed
   sort: 'recent', // recent, progress, alphabetical
 });
 
-const fetchMyCoursesAndProgress = async () => {
+const fetchMyCourses = async () => {
   isLoading.value = true;
   error.value = null;
   try {
-    const baseCourses = await getMyEnrolledCourses();
-    const enrichedCourses: CourseWithProgress[] = [];
-
-    // isFetchingProgress.value = true; // If using a separate loading state for progress part
-    for (const course of baseCourses) {
-      let progressPercentage = course.progress; // Use existing progress from course object as a fallback
-      try {
-        const enrollmentProgress = await getMyCourseEnrollmentProgress(course.id);
-        if (enrollmentProgress) {
-          progressPercentage = enrollmentProgress.progress_percentage;
-        }
-      } catch (progressError) {
-        console.warn(`Failed to fetch progress for course ${course.id}:`, progressError);
-        // If fetching progress fails, use course.progress or default to 0
-        if (progressPercentage === undefined || progressPercentage === null) progressPercentage = 0;
-      }
-      enrichedCourses.push({ ...course, studentProgressPercentage: progressPercentage });
-    }
-    courses.value = enrichedCourses;
-    // isFetchingProgress.value = false;
-
-  } catch (err: any) {
-    console.error('Failed to fetch enrolled courses or their progress:', err);
-    error.value = err.message || 'Erreur lors du chargement de vos cours et de leur progression.';
+    courses.value = await getMyEnrolledCoursesWithActivity();
+  } catch (err) {
+    // Jamais le message technique : une phrase simple, et le bouton Réessayer.
+    error.value = getApiErrorMessage(err, 'Impossible de charger vos cours pour le moment.');
   } finally {
     isLoading.value = false;
   }
 };
 
-onMounted(() => {
-  fetchMyCoursesAndProgress();
-});
+onMounted(fetchMyCourses);
 
-// ── Certificate preview modal ─────────────────────────────────────────────
-const authStore = useAuthStore();
-const studentName = computed(() => authStore.user?.name || 'Étudiant');
+// ── Données de l'étudiant sur chaque cours ──────────────────────────────────
+const progressOf = (course: EnrolledCourse) => course.enrollment?.progress_percentage ?? course.progress ?? 0;
+const isCompleted = (course: EnrolledCourse) => progressOf(course) >= 100 || !!course.enrollment?.completed_at;
+/** Dernière activité de l'étudiant (leçon, quiz, certificat), sinon son inscription. */
+const activityOf = (course: EnrolledCourse) => course.enrollment?.last_activity_at || course.enrollment?.enrolled_at || null;
+const activityTime = (course: EnrolledCourse) => {
+  const value = activityOf(course);
+  return value ? new Date(value).getTime() : 0;
+};
+const formatDate = (value: string | null) =>
+  value ? new Date(value).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+const instructorPhoto = (course: EnrolledCourse) => {
+  const url = (course.instructor as { avatar_url?: string | null } | undefined)?.avatar_url;
+  return url ? resolveMediaUrl(url) : '';
+};
 
-const previewCert = ref<CertificateDisplay | null>(null);
-const loadingCertificateCourseId = ref<number | null>(null);
+// ── Certificat : le PDF officiel (le même que la page Certificats) ─────────
+const certificateBusy = ref<number | null>(null);
+const certificateErrors = ref<Record<number, string>>({});
 
-const openCertPreview = async (courseId: number) => {
-  loadingCertificateCourseId.value = courseId;
+const openCertificatePdf = async (certificateId: number) => {
+  // Ouverte tout de suite (sinon le navigateur bloque la fenêtre), remplie quand le PDF arrive.
+  const w = window.open('', '_blank');
   try {
-    const certificate = await getMyCertificateForCourse(courseId);
-    if (certificate) {
-      previewCert.value = certificate;
-    }
-  } catch (e) {
-    console.error('Impossible de charger le certificat', e);
-  } finally {
-    loadingCertificateCourseId.value = null;
+    const blob = await getCertificatePdf(certificateId);
+    const url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+    if (w) w.location.href = url;
+    else window.location.href = url;
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  } catch (err) {
+    w?.close();
+    notifyError(getApiErrorMessage(err, "Le certificat n'a pas pu être ouvert."));
   }
 };
 
-const closePreview = () => { previewCert.value = null; };
-
-const formatDate = (d: string) =>
-  new Date(d).toLocaleDateString('fr-FR', { year: 'numeric', month: 'long', day: 'numeric' });
-
-const certHtml = (cert: CertificateDisplay, name: string, autoPrint = true) => {
-  const issueDate = formatDate(cert.issue_date);
-  const courseTitle = cert.course_title || `Cours ID ${cert.course_id}`;
-  return `<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"><title>Certificat - ${courseTitle}</title>
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700&family=Lato:wght@300;400;700&display=swap');
-@page { size: A4 landscape; margin: 0; }
-* { margin:0; padding:0; box-sizing:border-box; }
-body { font-family:'Lato',sans-serif; background:#f0f0f0; display:flex; justify-content:center; align-items:center; min-height:100vh; }
-.cert-page { width:297mm; height:210mm; background:#fff; position:relative; overflow:hidden; }
-.cert-border { position:absolute; inset:8mm; border:2px solid #b8860b; }
-.cert-border-inner { position:absolute; inset:11mm; border:1px solid #d4a843; }
-.cert-corner { position:absolute; width:60px; height:60px; } .cert-corner svg { width:100%; height:100%; }
-.corner-tl{top:12mm;left:12mm;} .corner-tr{top:12mm;right:12mm;transform:scaleX(-1);} .corner-bl{bottom:12mm;left:12mm;transform:scaleY(-1);} .corner-br{bottom:12mm;right:12mm;transform:scale(-1);}
-.cert-content { position:absolute; inset:20mm; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; z-index:2; }
-.cert-watermark { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); font-size:140px; font-family:'Playfair Display',serif; color:rgba(180,160,100,0.04); font-weight:700; pointer-events:none; white-space:nowrap; z-index:1; }
-.cert-institution { font-size:14px; text-transform:uppercase; letter-spacing:6px; color:#b8860b; font-weight:700; margin-bottom:8px; }
-.cert-title { font-family:'Playfair Display',serif; font-size:42px; font-weight:700; color:#1a2332; margin-bottom:4px; }
-.cert-subtitle { font-size:13px; color:#6b7280; text-transform:uppercase; letter-spacing:3px; margin-bottom:28px; }
-.cert-divider { width:100px; height:2px; background:linear-gradient(90deg,transparent,#b8860b,transparent); margin:0 auto 24px; }
-.cert-label { font-size:13px; color:#9ca3af; margin-bottom:8px; }
-.cert-name { font-family:'Playfair Display',serif; font-size:34px; color:#1a2332; font-weight:700; margin-bottom:24px; }
-.cert-for-label { font-size:13px; color:#9ca3af; margin-bottom:6px; }
-.cert-course { font-size:22px; font-weight:700; color:#2453a7; margin-bottom:28px; }
-.cert-date { font-size:13px; color:#6b7280; }
-.cert-footer { position:absolute; bottom:16mm; left:20mm; right:20mm; display:flex; justify-content:space-between; align-items:flex-end; z-index:2; }
-.cert-sig-line { width:160px; border-top:1px solid #ccc; margin-bottom:4px; }
-.cert-sig-label { font-size:11px; color:#9ca3af; }
-.cert-code { font-size:10px; color:#b0b0b0; letter-spacing:1px; text-align:center; }
-.cert-seal { width:64px; height:64px; border-radius:50%; border:2px solid #b8860b; display:flex; align-items:center; justify-content:center; font-size:28px; color:#b8860b; background:rgba(184,134,11,0.05); }
-@media print { body{background:#fff;} .cert-page{box-shadow:none;} body{print-color-adjust:exact;-webkit-print-color-adjust:exact;} }
-</style></head><body>
-<div class="cert-page">
-  <div class="cert-border"></div><div class="cert-border-inner"></div>
-  <div class="cert-corner corner-tl"><svg viewBox="0 0 60 60"><path d="M0,60 Q0,0 60,0" fill="none" stroke="#b8860b" stroke-width="1.5"/></svg></div>
-  <div class="cert-corner corner-tr"><svg viewBox="0 0 60 60"><path d="M0,60 Q0,0 60,0" fill="none" stroke="#b8860b" stroke-width="1.5"/></svg></div>
-  <div class="cert-corner corner-bl"><svg viewBox="0 0 60 60"><path d="M0,60 Q0,0 60,0" fill="none" stroke="#b8860b" stroke-width="1.5"/></svg></div>
-  <div class="cert-corner corner-br"><svg viewBox="0 0 60 60"><path d="M0,60 Q0,0 60,0" fill="none" stroke="#b8860b" stroke-width="1.5"/></svg></div>
-  <div class="cert-watermark">CERTIFICAT</div>
-  <div class="cert-content">
-    <div class="cert-institution">ACATHE CPA</div>
-    <div class="cert-title">Certificat de Réussite</div>
-    <div class="cert-subtitle">Certificate of Achievement</div>
-    <div class="cert-divider"></div>
-    <div class="cert-label">Ce certificat est fièrement décerné à</div>
-    <div class="cert-name">${name}</div>
-    <div class="cert-for-label">Pour avoir complété avec succès le cours</div>
-    <div class="cert-course">${courseTitle}</div>
-    <div class="cert-date">Délivré le ${issueDate}</div>
-  </div>
-  <div class="cert-footer">
-    <div><div class="cert-sig-line"></div><div class="cert-sig-label">Directeur Académique</div></div>
-    <div class="cert-code">${cert.verification_code ? 'Vérification : ' + cert.verification_code : ''}</div>
-    <div class="cert-seal">✦</div>
-  </div>
-</div>
-${autoPrint ? '<script>window.onload=function(){window.print()}<\/script>' : ''}
-</body></html>`;
+/** Cours terminé : ouvre le certificat, ou le demande s'il n'a pas encore été délivré. */
+const handleCertificate = async (course: EnrolledCourse) => {
+  const { [course.id]: _previous, ...others } = certificateErrors.value;
+  certificateErrors.value = others;
+  const existing = course.enrollment?.certificate_id;
+  if (existing) {
+    await openCertificatePdf(existing);
+    return;
+  }
+  certificateBusy.value = course.id;
+  try {
+    const certificate = await triggerStudentCertificateCheck(course.id);
+    if (certificate && typeof certificate === 'object' && course.enrollment) {
+      course.enrollment.certificate_id = certificate.id;
+      notifySuccess('Votre certificat est prêt. Cliquez sur « Certificat » pour l’ouvrir.');
+    } else {
+      certificateErrors.value = { ...certificateErrors.value, [course.id]: 'Les conditions pour obtenir le certificat ne sont pas encore remplies.' };
+    }
+  } catch (err) {
+    certificateErrors.value = {
+      ...certificateErrors.value,
+      [course.id]: getApiErrorMessage(err, "Le certificat n'a pas pu être délivré. Réessayez dans un instant."),
+    };
+  } finally {
+    certificateBusy.value = null;
+  }
 };
 
-const handleDownloadCertificate = (cert: CertificateDisplay) => {
-  const w = window.open('', '_blank');
-  if (!w) return;
-  w.document.write(certHtml(cert, studentName.value, true));
-  w.document.close();
+// Résumé de la carte : le résumé court, sinon le début de la description
+// (rien du tout si le cours n'a ni l'un ni l'autre, jamais « undefined… »).
+const summaryOf = (course: EnrolledCourse): string => {
+  if (course.short_description?.trim()) return course.short_description.trim();
+  const text = (course.description ?? '').trim();
+  return text.length > 130 ? `${text.slice(0, 130).trimEnd()}…` : text;
 };
-
-const handlePrintCertificate = (cert: CertificateDisplay) => {
-  const w = window.open('', '_blank');
-  if (!w) return;
-  w.document.write(certHtml(cert, studentName.value, true));
-  w.document.close();
-};
-// ─────────────────────────────────────────────────────────────────────────────
 
 // Computed courses based on filters
 const filteredCourses = computed(() => {
   let filtered = [...courses.value];
-  
-  // Apply status filter
+
   if (filters.value.status === 'in-progress') {
-    filtered = filtered.filter(course => (course.studentProgressPercentage ?? 0) < 100);
+    filtered = filtered.filter(course => !isCompleted(course));
   } else if (filters.value.status === 'completed') {
-    filtered = filtered.filter(course => (course.studentProgressPercentage ?? 0) === 100);
+    filtered = filtered.filter(isCompleted);
   }
-  
-  // Apply sorting
+
   switch (filters.value.sort) {
     case 'progress':
-      filtered.sort((a, b) => (b.studentProgressPercentage ?? 0) - (a.studentProgressPercentage ?? 0));
+      filtered.sort((a, b) => progressOf(b) - progressOf(a));
       break;
     case 'alphabetical':
-      filtered.sort((a, b) => a.title.localeCompare(b.title));
+      filtered.sort((a, b) => a.title.localeCompare(b.title, 'fr'));
       break;
-    default: // recent (using updated_at, assuming it reflects recent activity)
-      filtered.sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
+    default: // « Plus récents » : la dernière activité de l'étudiant
+      filtered.sort((a, b) => activityTime(b) - activityTime(a));
   }
-  
+
   return filtered;
 });
 </script>
@@ -193,9 +138,9 @@ const filteredCourses = computed(() => {
     <div class="toolbar">
       <div class="toolbar-top">
         <div class="toolbar-title">
-          <h1>Mes Cours</h1>
+          <h1>Mes cours</h1>
           <span class="result-count">
-            <strong>{{ filteredCourses.length }}</strong> cours{{ filteredCourses.length > 1 ? 's' : '' }}
+            <strong>{{ filteredCourses.length }}</strong> {{ pluralWord(filteredCourses.length, 'cours', 'cours') }}
           </span>
         </div>
         <RouterLink to="/browse-courses" class="btn-explore">
@@ -239,7 +184,7 @@ const filteredCourses = computed(() => {
     <div v-else-if="error" class="error-banner">
       <i class="bi bi-exclamation-triangle-fill"></i>
       <span>{{ error }}</span>
-      <button @click="fetchMyCoursesAndProgress">Réessayer</button>
+      <button @click="fetchMyCourses">Réessayer</button>
     </div>
 
     <!-- Course List -->
@@ -256,47 +201,49 @@ const filteredCourses = computed(() => {
           <span
             class="thumb-badge"
             :class="{
-              completed: (course.studentProgressPercentage ?? 0) === 100,
-              'in-progress': (course.studentProgressPercentage ?? 0) > 0 && (course.studentProgressPercentage ?? 0) < 100
+              completed: isCompleted(course),
+              'in-progress': !isCompleted(course) && progressOf(course) > 0
             }"
           >
-            <template v-if="(course.studentProgressPercentage ?? 0) === 100">
+            <template v-if="isCompleted(course)">
               <i class="bi bi-patch-check-fill"></i> Terminé
             </template>
             <template v-else>
-              {{ percent(course.studentProgressPercentage) }}
+              {{ percent(progressOf(course)) }}
             </template>
           </span>
         </RouterLink>
 
         <!-- Body -->
         <div class="card-body">
-          <div class="card-header-row">
-            <span
-              :class="['status-badge', course.status === 'published' ? 'published' : 'draft']"
-            >
-              {{ course.status === 'published' ? 'Publié' : 'Brouillon' }}
-            </span>
+          <div v-if="activityOf(course)" class="card-header-row">
             <span class="card-date">
-              <i class="bi bi-clock"></i> {{ new Date(course.updated_at).toLocaleDateString('fr-FR') }}
+              <i class="bi bi-clock" aria-hidden="true"></i> Dernière activité : {{ formatDate(activityOf(course)) }}
             </span>
           </div>
 
           <RouterLink :to="{ name: 'course-detail', params: { id: course.id } }" class="card-title">
             {{ course.title }}
           </RouterLink>
-          <p class="card-desc">{{ course.short_description || course.description?.substring(0, 130) + '…' }}</p>
+          <p v-if="summaryOf(course)" class="card-desc">{{ summaryOf(course) }}</p>
 
           <div class="card-progress">
             <div class="progress-track">
-              <div class="progress-fill" :style="{ width: (course.studentProgressPercentage ?? 0) + '%' }"></div>
+              <div class="progress-fill" :style="{ width: Math.min(100, progressOf(course)) + '%' }"></div>
             </div>
-            <span class="progress-label">{{ percent(course.studentProgressPercentage) }}</span>
+            <span class="progress-label">{{ percent(progressOf(course)) }}</span>
           </div>
 
           <div class="card-meta">
             <span class="meta-instructor">
-              <span class="instructor-avatar"><i class="bi bi-person-fill"></i></span>
+              <img
+                v-if="instructorPhoto(course)"
+                :src="instructorPhoto(course)"
+                :alt="`Photo de ${course.instructor.name}`"
+                class="instructor-avatar instructor-photo"
+                loading="lazy"
+              >
+              <span v-else class="instructor-avatar" aria-hidden="true"><i class="bi bi-person-fill"></i></span>
               {{ course.instructor.name }}
             </span>
           </div>
@@ -304,7 +251,7 @@ const filteredCourses = computed(() => {
 
         <!-- Side panel -->
         <div class="card-side">
-          <template v-if="(course.studentProgressPercentage ?? 0) < 100">
+          <template v-if="!isCompleted(course)">
             <RouterLink
               class="btn-action primary"
               :to="{ name: 'course-detail', params: { id: course.id } }"
@@ -321,14 +268,19 @@ const filteredCourses = computed(() => {
             </RouterLink>
             <button
               class="btn-action cert"
-              :disabled="loadingCertificateCourseId === course.id"
-              @click="openCertPreview(course.id)"
+              :disabled="certificateBusy === course.id"
+              :title="course.enrollment?.certificate_id ? 'Ouvrir le certificat (PDF)' : 'Demander le certificat de ce cours'"
+              @click="handleCertificate(course)"
             >
-              <span v-if="loadingCertificateCourseId === course.id" class="spinner-border spinner-border-sm"></span>
+              <span v-if="certificateBusy === course.id" class="spinner-border spinner-border-sm" role="status"></span>
+              <template v-else-if="course.enrollment?.certificate_id">
+                <i class="bi bi-award-fill" aria-hidden="true"></i> Certificat
+              </template>
               <template v-else>
-                <i class="bi bi-award-fill"></i> Certificat
+                <i class="bi bi-patch-check" aria-hidden="true"></i> Obtenir le certificat
               </template>
             </button>
+            <p v-if="certificateErrors[course.id]" class="cert-error" role="alert">{{ certificateErrors[course.id] }}</p>
           </template>
           <RouterLink
             :to="{ name: 'course-detail', params: { id: course.id } }"
@@ -352,58 +304,6 @@ const filteredCourses = computed(() => {
       </RouterLink>
     </div>
 
-    <Teleport to="body">
-      <div v-if="previewCert" class="cert-modal-backdrop" @click.self="closePreview">
-        <div class="cert-modal">
-          <div class="cert-modal-header">
-            <h5 class="mb-0"><i class="bi bi-award me-2"></i>Aperçu du certificat</h5>
-            <div class="d-flex gap-2">
-              <button class="btn btn-sm btn-success" @click="handleDownloadCertificate(previewCert)">
-                <i class="bi bi-file-earmark-pdf me-1"></i>Télécharger PDF
-              </button>
-              <button class="btn btn-sm btn-outline-light" @click="handlePrintCertificate(previewCert)">
-                <i class="bi bi-printer me-1"></i>Imprimer
-              </button>
-              <button class="btn btn-sm btn-outline-light" @click="closePreview" title="Fermer">
-                <i class="bi bi-x-lg"></i>
-              </button>
-            </div>
-          </div>
-          <div class="cert-modal-body">
-            <div class="cert-full-preview">
-              <div class="cert-full-border"></div>
-              <div class="cert-full-border-inner"></div>
-              <svg class="cert-corner-svg corner-tl" viewBox="0 0 60 60"><path d="M0,60 Q0,0 60,0" fill="none" stroke="#b8860b" stroke-width="1.5"/><path d="M10,60 Q10,10 60,10" fill="none" stroke="#d4a843" stroke-width="0.8"/></svg>
-              <svg class="cert-corner-svg corner-tr" viewBox="0 0 60 60"><path d="M0,60 Q0,0 60,0" fill="none" stroke="#b8860b" stroke-width="1.5"/><path d="M10,60 Q10,10 60,10" fill="none" stroke="#d4a843" stroke-width="0.8"/></svg>
-              <svg class="cert-corner-svg corner-bl" viewBox="0 0 60 60"><path d="M0,60 Q0,0 60,0" fill="none" stroke="#b8860b" stroke-width="1.5"/><path d="M10,60 Q10,10 60,10" fill="none" stroke="#d4a843" stroke-width="0.8"/></svg>
-              <svg class="cert-corner-svg corner-br" viewBox="0 0 60 60"><path d="M0,60 Q0,0 60,0" fill="none" stroke="#b8860b" stroke-width="1.5"/><path d="M10,60 Q10,10 60,10" fill="none" stroke="#d4a843" stroke-width="0.8"/></svg>
-              <div class="cert-full-watermark">CERTIFICAT</div>
-              <div class="cert-full-content">
-                <div class="cert-full-institution">ACATHE CPA</div>
-                <h2 class="cert-full-title">Certificat de Réussite</h2>
-                <div class="cert-full-subtitle">Certificate of Achievement</div>
-                <div class="cert-full-divider"></div>
-                <div class="cert-full-label">Ce certificat est fièrement décerné à</div>
-                <div class="cert-full-name">{{ studentName }}</div>
-                <div class="cert-full-for">Pour avoir complété avec succès le cours</div>
-                <div class="cert-full-course">{{ previewCert.course_title }}</div>
-                <div class="cert-full-date">Délivré le {{ formatDate(previewCert.issue_date) }}</div>
-              </div>
-              <div class="cert-full-footer">
-                <div class="cert-full-sig">
-                  <div class="cert-full-sig-line"></div>
-                  <div class="cert-full-sig-label">Directeur Académique</div>
-                </div>
-                <div v-if="previewCert.verification_code" class="cert-full-code">
-                  Vérification : {{ previewCert.verification_code }}
-                </div>
-                <div class="cert-full-seal">✦</div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </Teleport>
   </div>
 </template>
 
@@ -650,18 +550,6 @@ $radius:      14px;
   margin-bottom: 0.4rem;
 }
 
-.status-badge {
-  border-radius: 6px;
-  padding: 0.15rem 0.55rem;
-  font-size: 0.68rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-
-  &.published { background: #dcfce7; color: #15803d; }
-  &.draft     { background: #f3f4f6; color: #6b7280; }
-}
-
 .card-date {
   font-size: 0.72rem;
   color: $gray;
@@ -739,6 +627,10 @@ $radius:      14px;
   font-size: 0.82rem;
   font-weight: 500;
   color: $dark;
+}
+
+.instructor-photo {
+  object-fit: cover;
 }
 
 .instructor-avatar {
@@ -864,107 +756,13 @@ $radius:      14px;
   &:hover { background: $primary-dark; color: #fff; }
 }
 
-// ─── Certificate Modal ──────────────────────────
-.cert-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0,0,0,0.7);
-  z-index: 9999;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
-  animation: fadeIn 0.2s;
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-.cert-modal {
+.cert-error {
   width: 100%;
-  max-width: 960px;
-  background: $dark;
-  border-radius: 12px;
-  overflow: hidden;
-  box-shadow: 0 20px 60px rgba(0,0,0,0.4);
-}
-
-.cert-modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.75rem 1.25rem;
-  background: $dark;
-  color: #fff;
-}
-
-.cert-modal-body {
-  padding: 1.5rem;
-  background: #2c3444;
-  display: flex;
-  justify-content: center;
-}
-
-.cert-full-preview {
-  width: 100%;
-  aspect-ratio: 297 / 210;
-  background: #fff;
-  position: relative;
-  border-radius: 4px;
-  overflow: hidden;
-  box-shadow: 0 8px 30px rgba(0,0,0,0.3);
-}
-
-.cert-full-border { position: absolute; inset: 3%; border: 2px solid #b8860b; }
-.cert-full-border-inner { position: absolute; inset: 4%; border: 1px solid #d4a843; }
-.cert-corner-svg { position: absolute; width: 40px; height: 40px; }
-.corner-tl { top: 4.5%; left: 4.5%; }
-.corner-tr { top: 4.5%; right: 4.5%; transform: scaleX(-1); }
-.corner-bl { bottom: 4.5%; left: 4.5%; transform: scaleY(-1); }
-.corner-br { bottom: 4.5%; right: 4.5%; transform: scale(-1); }
-
-.cert-full-watermark {
-  position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
-  font-size: 6rem; font-family: 'Playfair Display', serif;
-  color: rgba(180,160,100,0.04); font-weight: 700;
-  pointer-events: none; white-space: nowrap;
-}
-
-.cert-full-content {
-  position: absolute; inset: 8%;
-  display: flex; flex-direction: column;
-  align-items: center; justify-content: center;
-  text-align: center; z-index: 2;
-}
-
-.cert-full-institution { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 5px; color: #b8860b; font-weight: 700; margin-bottom: 4px; }
-.cert-full-title { font-family: 'Playfair Display', serif; font-size: 2rem; font-weight: 700; color: $dark; margin-bottom: 2px; }
-.cert-full-subtitle { font-size: 0.65rem; color: $gray; text-transform: uppercase; letter-spacing: 2px; margin-bottom: 16px; }
-.cert-full-divider { width: 60px; height: 2px; background: linear-gradient(90deg, transparent, #b8860b, transparent); margin: 0 auto 14px; }
-.cert-full-label { font-size: 0.65rem; color: #9ca3af; margin-bottom: 4px; }
-.cert-full-name { font-family: 'Playfair Display', serif; font-size: 1.6rem; color: $dark; font-weight: 700; margin-bottom: 14px; }
-.cert-full-for { font-size: 0.65rem; color: #9ca3af; margin-bottom: 4px; }
-.cert-full-course { font-size: 1.05rem; font-weight: 700; color: $primary; margin-bottom: 16px; }
-.cert-full-date { font-size: 0.65rem; color: $gray; }
-
-.cert-full-footer {
-  position: absolute; bottom: 5%; left: 8%; right: 8%;
-  display: flex; justify-content: space-between;
-  align-items: flex-end; z-index: 2;
-}
-
-.cert-full-sig { text-align: center; }
-.cert-full-sig-line { width: 100px; border-top: 1px solid #ccc; margin-bottom: 2px; }
-.cert-full-sig-label { font-size: 0.55rem; color: #9ca3af; }
-.cert-full-code { font-size: 0.5rem; color: #b0b0b0; letter-spacing: 1px; }
-.cert-full-seal {
-  width: 40px; height: 40px; border-radius: 50%;
-  border: 2px solid #b8860b;
-  display: flex; align-items: center; justify-content: center;
-  font-size: 1.2rem; color: #b8860b;
-  background: rgba(184,134,11,0.05);
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: #b42318;
+  text-align: center;
 }
 
 // ─── Responsive ─────────────────────────────────

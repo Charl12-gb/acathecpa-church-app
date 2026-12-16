@@ -76,9 +76,28 @@
                   <span v-else class="field-hint"><i class="bi bi-lightbulb"></i> Un titre clair et concis améliore la visibilité</span>
                 </div>
                 <div class="field">
-                  <label>Description</label>
-                  <textarea v-model="contentForm.description" rows="3" placeholder="Décrivez brièvement le contenu pour donner envie aux lecteurs…"></textarea>
-                  <span class="field-hint char-count">{{ contentForm.description?.length || 0 }} / 300 caractères</span>
+                  <label for="content-description">Description</label>
+                  <textarea id="content-description" v-model="contentForm.description" rows="3" :maxlength="DESCRIPTION_MAX"
+                    :class="{ invalid: formErrors.description }"
+                    placeholder="Décrivez brièvement le contenu pour donner envie aux lecteurs…"></textarea>
+                  <span v-if="formErrors.description" class="field-error" role="alert">{{ formErrors.description }}</span>
+                  <span class="field-hint char-count" :class="{ full: descriptionLength >= DESCRIPTION_MAX }">
+                    {{ descriptionLength }} / {{ DESCRIPTION_MAX }} caractères
+                  </span>
+                </div>
+              </div>
+
+              <!-- ── Section : Image de couverture ── -->
+              <div class="form-section">
+                <div class="section-label">
+                  <i class="bi bi-image"></i>
+                  <span>Image de couverture</span>
+                </div>
+                <div class="field">
+                  <FileUploader v-model="contentForm.coverUrl" category="image" />
+                  <span class="field-hint">
+                    <i class="bi bi-info-circle"></i> Affichée sur la carte du contenu et en haut de sa page. Sans image, une illustration par défaut est utilisée.
+                  </span>
                 </div>
               </div>
 
@@ -225,6 +244,7 @@
               <button class="preview-close" @click="showPreview = false"><i class="bi bi-x-lg"></i></button>
             </div>
             <div class="preview-body">
+              <img v-if="coverPreview" :src="coverPreview" alt="" class="preview-cover" />
               <div class="preview-tags-row">
                 <span class="pv-badge" :class="contentForm.type">
                   <i :class="contentForm.type === 'article' ? 'bi bi-file-earmark-richtext' : 'bi bi-mic'"></i>
@@ -233,7 +253,7 @@
                 <span class="pv-badge" :class="contentForm.status">
                   {{ contentForm.status === 'published' ? 'Publié' : 'Brouillon' }}
                 </span>
-                <span class="pv-badge format">{{ contentForm.format }}</span>
+                <span class="pv-badge format">{{ formatLabel(contentForm.format) }}</span>
               </div>
 
               <h3 class="preview-title">{{ contentForm.title || 'Titre du contenu' }}</h3>
@@ -274,7 +294,7 @@
                 <i :class="contentForm.type === 'article' ? 'bi bi-file-earmark-richtext' : 'bi bi-mic'"></i>
                 {{ contentForm.type === 'article' ? 'Article' : 'Podcast' }}
               </span>
-              <span class="wh-badge format">{{ contentForm.format }}</span>
+              <span class="wh-badge format">{{ formatLabel(contentForm.format) }}</span>
             </p>
           </div>
         </div>
@@ -297,18 +317,17 @@
               <i :class="contentForm.format === 'audio' ? 'bi bi-soundwave' : contentForm.format === 'video' ? 'bi bi-camera-video' : 'bi bi-file-pdf'"></i>
             </span>
             <div>
-              <h3>{{ contentForm.format === 'audio' ? 'Fichier Audio' : contentForm.format === 'video' ? 'Fichier Vidéo' : 'Document PDF' }}</h3>
+              <h3>{{ contentForm.format === 'audio' ? 'Fichier audio' : contentForm.format === 'video' ? 'Fichier vidéo' : 'Document PDF' }}</h3>
               <p>Téléversez votre média depuis votre ordinateur</p>
             </div>
           </div>
           <div class="field">
             <label>Fichier média</label>
-            <FileUploader
-              v-model="contentForm.mediaUrl"
-              :category="mediaCategory"
-              :accept="mediaAccept"
-              :help-text="mediaHelpText"
-            />
+            <FileUploader v-model="contentForm.mediaUrl" :category="mediaCategory" />
+            <span v-if="formErrors.media_url" class="field-error" role="alert">{{ formErrors.media_url }}</span>
+            <span v-else-if="contentForm.format === 'pdf'" class="field-hint">
+              <i class="bi bi-info-circle"></i> Pour ce format, envoyez un fichier PDF : c'est lui qui s'affiche sur la page du contenu.
+            </span>
           </div>
         </div>
       </div>
@@ -330,14 +349,19 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, defineAsyncComponent } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { ref, computed, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useContentStore } from '../../../stores/content'
 const FileUploader = defineAsyncComponent(() => import('../../../components/FileUploader.vue'))
 import ContentEditor from '../../../components/content/ContentEditor.vue'
 import PageLoader from '../../../components/ui/PageLoader.vue'
-import { notifyError, notifySuccess } from '../../../services/ui/feedback'
+import { confirmAction, notifyError, notifySuccess } from '../../../services/ui/feedback'
 import { getApiErrorMessage, getApiFieldErrors } from '../../../services/api/errors'
+import { formatLabel } from '../../../services/ui/media'
+import { resolveMediaUrl } from '../../../services/api/upload'
+
+// Même limite que l'API (résumé affiché sur les cartes et sous le titre).
+const DESCRIPTION_MAX = 300
 
 const route = useRoute()
 const router = useRouter()
@@ -356,6 +380,7 @@ const contentForm = ref({
   type: 'article',
   format: 'text',
   mediaUrl: '',
+  coverUrl: '',
   isPremium: false,
   price: null as number | null,
   status: 'draft',
@@ -373,21 +398,17 @@ const previewPrice = computed(() => {
 
 const tagsInput = ref('')
 
+const descriptionLength = computed(() => contentForm.value.description?.length || 0)
+const coverPreview = computed(() => resolveMediaUrl(contentForm.value.coverUrl))
+
+// Formats et taille maximale : ceux du serveur, affichés par FileUploader.
 const mediaCategory = computed<'audio' | 'video' | 'document'>(() => {
   if (contentForm.value.format === 'audio') return 'audio'
   if (contentForm.value.format === 'video') return 'video'
   return 'document'
 })
-const mediaAccept = computed(() => {
-  if (contentForm.value.format === 'audio') return 'audio/*'
-  if (contentForm.value.format === 'video') return 'video/*'
-  return 'application/pdf'
-})
-const mediaHelpText = computed(() => {
-  if (contentForm.value.format === 'audio') return 'MP3, WAV, OGG, M4A (max 100 Mo)'
-  if (contentForm.value.format === 'video') return 'MP4, WebM, MOV (max 500 Mo)'
-  return 'PDF, DOC, DOCX (max 50 Mo)'
-})
+// La page publique d'un contenu « PDF » affiche le fichier : il doit être un PDF.
+const isPdfFile = (url: string) => /\.pdf([?#].*)?$/i.test(url)
 
 // Step navigation
 const focusField = (id: string) => {
@@ -403,6 +424,9 @@ const validateStep1 = (): boolean => {
   if (!contentForm.value.title.trim()) {
     formErrors.value.title = 'Le titre est obligatoire.'
   }
+  if (descriptionLength.value > DESCRIPTION_MAX) {
+    formErrors.value.description = `La description ne doit pas dépasser ${DESCRIPTION_MAX} caractères.`
+  }
   const price = contentForm.value.price
   if (contentForm.value.isPremium && (price == null || String(price) === '' || !(Number(price) > 0))) {
     formErrors.value.price = Number(price) < 0
@@ -412,7 +436,7 @@ const validateStep1 = (): boolean => {
   if (Object.keys(formErrors.value).length) {
     currentStep.value = 1
     notifyError('Corrigez les champs signalés avant de continuer.')
-    focusField(formErrors.value.title ? 'content-title' : 'content-price')
+    focusField(formErrors.value.title ? 'content-title' : formErrors.value.description ? 'content-description' : 'content-price')
     return false
   }
   return true
@@ -465,11 +489,13 @@ const loadContent = async () => {
       type: content.type || 'article',
       format: content.format || 'text',
       mediaUrl: content.media_url || '',
+      coverUrl: content.cover_url || '',
       isPremium: !!content.is_premium,
       price: content.price ?? null,
       status: content.status || 'draft',
       tags: content.tags || [],
     }
+    savedState.value = currentState()
   } catch {
     loadError.value = 'Impossible de charger ce contenu. Vérifiez votre connexion puis réessayez.'
   } finally {
@@ -479,9 +505,40 @@ const loadContent = async () => {
 
 onMounted(loadContent)
 
+// ── Modifications non enregistrées ──
+// Avant de quitter (retour, menu, autre page, fermeture de l'onglet), on prévient
+// seulement si quelque chose a changé depuis l'ouverture ou le dernier enregistrement.
+const currentState = () => JSON.stringify({ ...contentForm.value, pendingTag: tagsInput.value.trim() })
+const savedState = ref(currentState())
+const hasChanges = () => !pageLoading.value && !loadError.value && currentState() !== savedState.value
+
+onBeforeRouteLeave(async () => {
+  if (!hasChanges()) return true
+  return confirmAction({
+    title: 'Quitter sans enregistrer ?',
+    text: 'Vos modifications n’ont pas été enregistrées : elles seront perdues.',
+    confirmText: 'Quitter sans enregistrer',
+    cancelText: 'Rester sur la page',
+    danger: true,
+  })
+})
+
+const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+  if (!hasChanges()) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+window.addEventListener('beforeunload', warnBeforeUnload)
+onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnload))
+
 // Save content
 const saveContent = async () => {
   if (!validateStep1()) return
+  if (contentForm.value.format === 'pdf' && contentForm.value.mediaUrl && !isPdfFile(contentForm.value.mediaUrl)) {
+    formErrors.value = { media_url: 'Pour un contenu au format PDF, envoyez un fichier PDF.' }
+    notifyError(formErrors.value.media_url)
+    return
+  }
   try {
     const form = contentForm.value
     const payload = {
@@ -491,6 +548,7 @@ const saveContent = async () => {
       type: form.type,
       format: form.format,
       media_url: form.mediaUrl || null,
+      cover_url: form.coverUrl || null,
       is_premium: form.isPremium,
       price: form.isPremium ? form.price : null,
       status: form.status,
@@ -498,6 +556,7 @@ const saveContent = async () => {
     }
     // Editing updates the existing content instead of creating a copy.
     await contentStore.saveContent(payload, isEditing.value ? Number(route.params.id) : undefined)
+    savedState.value = currentState()
     notifySuccess(form.status === 'published' ? 'Contenu publié.' : 'Contenu enregistré.')
     // Admins editing from « Tous les contenus » go back there.
     router.push(route.query.back === 'manage' ? '/manage-contents' : '/my-content')
@@ -505,13 +564,13 @@ const saveContent = async () => {
     // Every refusal of the API is explained (403 for a role without the right, price, title…).
     console.error('Error saving content:', error)
     const fieldErrors = getApiFieldErrors(error)
-    formErrors.value = {
-      ...(fieldErrors.title ? { title: fieldErrors.title } : {}),
-      ...(fieldErrors.price ? { price: fieldErrors.price } : {}),
-    }
-    if (formErrors.value.title || formErrors.value.price) currentStep.value = 1
+    formErrors.value = Object.fromEntries(
+      ['title', 'description', 'price', 'media_url'].filter(f => fieldErrors[f]).map(f => [f, fieldErrors[f]]),
+    )
+    if (formErrors.value.title || formErrors.value.description || formErrors.value.price) currentStep.value = 1
     notifyError(getApiErrorMessage(error, 'Le contenu n’a pas pu être enregistré. Réessayez dans un instant.', {
-      content_body: 'Contenu', media_url: 'Fichier média', format: 'Format', type: 'Type', tags: 'Tags',
+      content_body: 'Contenu', media_url: 'Fichier média', cover_url: 'Image de couverture', format: 'Format',
+      type: 'Type', tags: 'Mots-clés',
     }))
   }
 }
@@ -802,7 +861,7 @@ $yellow-soft: #fefce8;
   background: $primary-soft;
   color: $primary;
   &.podcast { background: $green-soft; color: $green; }
-  &.format { background: $gray-light; color: $gray; text-transform: uppercase; }
+  &.format { background: $gray-light; color: $gray; }
 }
 
 /* ── Writing area ── */
@@ -934,6 +993,7 @@ $yellow-soft: #fefce8;
   margin-top: 6px;
   i { margin-right: 4px; }
   &.char-count { text-align: right; }
+  &.char-count.full { color: $orange; font-weight: 600; }
 }
 .req { color: $red; }
 .field-error {
@@ -942,7 +1002,7 @@ $yellow-soft: #fefce8;
   color: $red;
   margin-top: 4px;
 }
-input.invalid { border-color: $red !important; }
+input.invalid, textarea.invalid { border-color: $red !important; }
 
 /* ── Form sections ── */
 .form-section {
@@ -1302,6 +1362,15 @@ input.invalid { border-color: $red !important; }
   max-height: calc(100vh - 140px);
   overflow-y: auto;
 }
+.preview-cover {
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 1;
+  object-fit: cover;
+  border-radius: $radius-sm;
+  margin-bottom: 14px;
+  background: $gray-light;
+}
 .preview-tags-row {
   display: flex;
   flex-wrap: wrap;
@@ -1321,7 +1390,7 @@ input.invalid { border-color: $red !important; }
   &.podcast { background: $green-soft; color: $green; }
   &.published { background: $green-soft; color: $green; }
   &.draft { background: $yellow-soft; color: $yellow; }
-  &.format { background: $gray-light; color: $gray; text-transform: uppercase; font-size: .68rem; }
+  &.format { background: $gray-light; color: $gray; }
 }
 .preview-title {
   font-size: 1.1rem;

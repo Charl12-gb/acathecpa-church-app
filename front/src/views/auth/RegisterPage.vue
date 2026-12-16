@@ -4,9 +4,12 @@ import { RouterLink, useRoute } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
 import { countries } from '../../services/utils'
 import SearchableSelect from '../../components/ui/SearchableSelect.vue'
+import DateFieldFr from '../../components/ui/DateFieldFr.vue'
 import AuthShell from './AuthShell.vue'
 
 const PASSWORD_MIN_LENGTH = 8 // same rule as the server (Django validators)
+// Règles du serveur (AUTH_PASSWORD_VALIDATORS), expliquées avant la saisie.
+const PASSWORD_RULES = `Au moins ${PASSWORD_MIN_LENGTH} caractères, pas uniquement des chiffres, ni un mot de passe courant ou proche de votre nom.`
 
 const authStore = useAuthStore()
 const route = useRoute()
@@ -32,6 +35,8 @@ const showConfirm = ref(false)
 const errors = ref<Record<string, string>>({})
 const formError = ref('')
 const today = new Date().toISOString().slice(0, 10)
+// Date de naissance commencée mais incomplète (ou impossible : 31 février…).
+const birthdateIncomplete = ref(false)
 
 /** International number: optional +, then digits (spaces, dots, dashes allowed), 8 to 15 digits. */
 const phoneIsValid = (value: string) => {
@@ -49,7 +54,8 @@ const validate = (): boolean => {
     e.phone = 'Numéro invalide : indicatif du pays puis numéro, par exemple +229 01 90 00 00 00.'
   }
   if (!form.value.country) e.country = 'Indiquez votre pays.'
-  if (form.value.birthdate && form.value.birthdate >= today) e.birthdate = 'Date de naissance invalide.'
+  if (birthdateIncomplete.value) e.birthdate = 'Date de naissance incomplète ou inexistante : vérifiez le jour, le mois et l’année (ou laissez les trois vides).'
+  else if (form.value.birthdate && form.value.birthdate >= today) e.birthdate = 'Date de naissance invalide.'
   if (form.value.password.length < PASSWORD_MIN_LENGTH) {
     e.password = `Le mot de passe doit contenir au moins ${PASSWORD_MIN_LENGTH} caractères.`
   }
@@ -169,7 +175,7 @@ const register = async () => {
         </div>
 
         <!-- Pays -->
-        <div class="pub-field register-country">
+        <div class="pub-field register-country register-full">
           <label for="country" class="pub-label">Pays</label>
           <SearchableSelect
             id="country"
@@ -182,19 +188,17 @@ const register = async () => {
           <p v-if="errors.country" class="pub-field-error auth-field-error">{{ errors.country }}</p>
         </div>
 
-        <!-- Date de naissance -->
-        <div class="pub-field">
+        <!-- Date de naissance (jour / mois / année, quelle que soit la langue du navigateur) -->
+        <div class="pub-field register-full">
           <label for="birthdate" class="pub-label">Date de naissance <span class="auth-optional">(facultatif)</span></label>
-          <input
+          <DateFieldFr
             id="birthdate"
             v-model="form.birthdate"
-            type="date"
-            class="pub-input"
-            :class="{ 'is-invalid': errors.birthdate }"
-            :max="today"
-            :aria-invalid="!!errors.birthdate"
-            :aria-describedby="errors.birthdate ? 'birthdate-error' : undefined"
-          >
+            v-model:incomplete="birthdateIncomplete"
+            select-class="pub-input"
+            :invalid="!!errors.birthdate"
+            :describedby="errors.birthdate ? 'birthdate-error' : undefined"
+          />
           <p v-if="errors.birthdate" id="birthdate-error" class="pub-field-error auth-field-error">{{ errors.birthdate }}</p>
         </div>
 
@@ -227,7 +231,7 @@ const register = async () => {
             </button>
           </div>
           <p v-if="errors.password" id="password-help" class="pub-field-error auth-field-error">{{ errors.password }}</p>
-          <p v-else id="password-help" class="auth-hint">Au moins {{ PASSWORD_MIN_LENGTH }} caractères.</p>
+          <p v-else id="password-help" class="auth-hint">{{ PASSWORD_RULES }}</p>
         </div>
 
         <!-- Confirmation -->

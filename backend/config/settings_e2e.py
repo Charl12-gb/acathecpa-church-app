@@ -26,3 +26,6 @@ PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 PAYMENT_PROVIDER = "simulation"
 PAYMENT_SIMULATION_ALLOWED = True
 JITSI_APP_ID = ""
+# Un seul processus pendant les tests de bout en bout : cache en mémoire, séparé
+# de celui du site local.
+CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}

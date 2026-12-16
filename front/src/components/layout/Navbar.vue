@@ -5,6 +5,7 @@ import { useAuthStore } from '../../stores/auth'
 import { APP_NAME } from '../../config'
 import logoMark from '../../assets/logo-mark.png'
 import Swal from 'sweetalert2'
+import UserAvatar from './UserAvatar.vue'
 
 const route = useRoute()
 const authStore = useAuthStore()
@@ -71,7 +72,10 @@ export default {
               <span>Tableau de bord</span>
             </RouterLink>
             <div class="user-sep"></div>
-            <RouterLink to="/profile" class="user-name-display" :title="currentUser?.name || 'Mon profil'">{{ currentUser?.name }}</RouterLink>
+            <RouterLink to="/profile" class="user-name-display" :title="currentUser?.name || 'Mon profil'">
+              <UserAvatar :name="currentUser?.name" :avatar-url="currentUser?.avatar_url" :size="28" />
+              <span class="user-name-text">{{ currentUser?.name }}</span>
+            </RouterLink>
             <button class="btn-logout" @click="handleLogout" title="Déconnexion" aria-label="Déconnexion">
               <i class="bi bi-box-arrow-right"></i>
             </button>
@@ -102,7 +106,10 @@ export default {
             <RouterLink to="/register" class="btn-mobile btn-mobile-register">Inscription</RouterLink>
           </template>
           <template v-else>
-            <span class="mobile-user" :title="currentUser?.name || ''"><i class="bi bi-person-circle"></i> <span class="text-truncate">{{ currentUser?.name }}</span></span>
+            <span class="mobile-user" :title="currentUser?.name || ''">
+              <UserAvatar :name="currentUser?.name" :avatar-url="currentUser?.avatar_url" :size="30" />
+              <span class="text-truncate">{{ currentUser?.name }}</span>
+            </span>
             <RouterLink to="/dashboard" class="btn-mobile btn-mobile-register">
               <i class="bi bi-grid-1x2-fill"></i> Tableau de bord
             </RouterLink>
@@ -246,16 +253,22 @@ export default {
 }
 
 .user-name-display {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-size: 0.875rem;
   font-weight: 500;
   color: #4b5563;
-  max-width: 140px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: 180px;
+  min-width: 0;
   text-decoration: none;
 
   &:hover { color: #2453a7; }
+}
+.user-name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .btn-logout {

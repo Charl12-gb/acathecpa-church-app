@@ -3,8 +3,9 @@ import { onMounted, computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useAdminDashboardStore } from '../../../stores/adminDashboardStore'
-import { useProfessorStore } from '../../../stores/professor'
+import UserDeletionDialog from './UserDeletionDialog.vue'
 import { activityIcon, activityLabel, monthLabel } from '../../../services/api/adminDashboardService'
+import { notifyError } from '../../../services/ui/feedback'
 import type { ProfessorStat } from '../../../types/api/admin_dashboard'
 import { Chart as ChartJS, ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, BarElement, Title, Filler } from 'chart.js'
 import { Doughnut, Line } from 'vue-chartjs'
@@ -22,21 +23,17 @@ const {
   error
 } = storeToRefs(adminDashboardStore)
 
-const professorStore = useProfessorStore()
-const deletingProfessorId = ref<number | null>(null)
+// Même fenêtre de suppression que les pages Utilisateurs et Professeurs.
+const deletionTarget = ref<ProfessorStat | null>(null)
 
 onMounted(() => {
   adminDashboardStore.loadAllAdminDashboardData()
 })
 
-const handleDeleteProfessor = async (professor: ProfessorStat) => {
-  deletingProfessorId.value = professor.id
-  try {
-    const changed = await professorStore.confirmAndDeleteProfessor(professor)
-    if (changed) await adminDashboardStore.loadAllAdminDashboardData()
-  } finally {
-    deletingProfessorId.value = null
-  }
+const handleDeleteProfessor = (professor: ProfessorStat) => { deletionTarget.value = professor }
+const onDeletionDone = async () => {
+  deletionTarget.value = null
+  await adminDashboardStore.loadAllAdminDashboardData()
 }
 
 const formatDateTime = (iso: string) =>
@@ -118,6 +115,14 @@ export default {
 
 <template>
   <div class="admin-dashboard">
+    <UserDeletionDialog
+      v-if="deletionTarget"
+      :user="deletionTarget"
+      @close="deletionTarget = null"
+      @load-error="(message: string) => notifyError(message)"
+      @deleted="onDeletionDone"
+      @deactivated="onDeletionDone"
+    />
     <!-- Loading and Error States -->
     <div v-if="isLoading" class="text-center py-5">
       <div class="spinner-border text-primary" role="status"><span class="visually-hidden">Chargement…</span></div>
@@ -130,14 +135,14 @@ export default {
     <!-- Stats Cards -->
     <div v-if="!isLoading && stats" class="row g-3 mb-4">
       <div class="col-sm-6 col-xl-3">
-        <div class="card h-100 border-0 shadow-sm">
+        <div class="card stat-card h-100 border-0 shadow-sm">
           <div class="card-body">
             <div class="d-flex align-items-center">
-              <div class="stat-icon rounded-circle bg-primary bg-opacity-10 p-3 me-3">
+              <div class="stat-icon rounded-circle bg-primary bg-opacity-10 me-3">
                 <i class="bi bi-people text-primary fs-4"></i>
               </div>
               <div class="min-w-0">
-                <h6 class="mb-0 text-muted">Utilisateurs</h6>
+                <h6 class="stat-title mb-0 text-muted">Utilisateurs</h6>
                 <h3 class="mb-0">{{ stats.total_users ?? '—' }}</h3>
               </div>
             </div>
@@ -145,14 +150,14 @@ export default {
         </div>
       </div>
       <div class="col-sm-6 col-xl-3">
-        <div class="card h-100 border-0 shadow-sm">
+        <div class="card stat-card h-100 border-0 shadow-sm">
           <div class="card-body">
             <div class="d-flex align-items-center">
-              <div class="stat-icon rounded-circle bg-success bg-opacity-10 p-3 me-3">
+              <div class="stat-icon rounded-circle bg-success bg-opacity-10 me-3">
                 <i class="bi bi-person-workspace text-success fs-4"></i>
               </div>
               <div class="min-w-0">
-                <h6 class="mb-0 text-muted">Professeurs</h6>
+                <h6 class="stat-title mb-0 text-muted">Professeurs</h6>
                 <h3 class="mb-0">{{ stats.total_professors ?? '—' }}</h3>
               </div>
             </div>
@@ -160,14 +165,14 @@ export default {
         </div>
       </div>
       <div class="col-sm-6 col-xl-3">
-        <div class="card h-100 border-0 shadow-sm">
+        <div class="card stat-card h-100 border-0 shadow-sm">
           <div class="card-body">
             <div class="d-flex align-items-center">
-              <div class="stat-icon rounded-circle bg-warning bg-opacity-10 p-3 me-3">
+              <div class="stat-icon rounded-circle bg-warning bg-opacity-10 me-3">
                 <i class="bi bi-book text-warning fs-4"></i>
               </div>
               <div class="min-w-0">
-                <h6 class="mb-0 text-muted">Cours</h6>
+                <h6 class="stat-title mb-0 text-muted">Cours</h6>
                 <h3 class="mb-0">{{ stats.total_courses ?? '—' }}</h3>
               </div>
             </div>
@@ -175,14 +180,14 @@ export default {
         </div>
       </div>
       <div class="col-sm-6 col-xl-3">
-        <div class="card h-100 border-0 shadow-sm">
+        <div class="card stat-card h-100 border-0 shadow-sm">
           <div class="card-body">
             <div class="d-flex align-items-center">
-              <div class="stat-icon rounded-circle bg-info bg-opacity-10 p-3 me-3">
+              <div class="stat-icon rounded-circle bg-info bg-opacity-10 me-3">
                 <i class="bi bi-graph-up-arrow text-info fs-4"></i>
               </div>
               <div class="min-w-0">
-                <h6 class="mb-0 text-muted">Inscriptions aux cours (30 j)</h6>
+                <h6 class="stat-title mb-0 text-muted">Inscriptions aux cours (30 j)</h6>
                 <h3 class="mb-0">{{ stats.new_enrollments_last_month ?? '—' }}</h3>
               </div>
             </div>
@@ -247,8 +252,7 @@ export default {
                         type="button"
                         class="btn action-btn danger"
                         @click="handleDeleteProfessor(professor)"
-                        :disabled="deletingProfessorId === professor.id"
-                        :title="deletingProfessorId === professor.id ? 'Suppression en cours…' : 'Supprimer ce professeur'"
+                        title="Supprimer ce professeur"
                         :aria-label="`Supprimer ${professor.name || professor.email}`"
                       >
                         <i class="bi bi-trash"></i>
@@ -371,10 +375,19 @@ export default {
 </template>
 
 <style scoped>
+/* Chiffres clés : pas de marge en plus de celle du thème, pour que les titres
+   tiennent sur une ligne à 1280 px (« Professeurs » se coupait en deux). */
+.card.stat-card { padding: 0; }
+.stat-title {
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
+  line-height: 1.3;
+}
 .stat-icon,
 .activity-icon {
-  width: 50px;
-  height: 50px;
+  width: 44px;
+  height: 44px;
   flex-shrink: 0;
   display: flex;
   align-items: center;

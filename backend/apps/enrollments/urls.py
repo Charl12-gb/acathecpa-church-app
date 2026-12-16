@@ -8,7 +8,9 @@ from django.urls import path
 from .views import (
     CertificateDetailView,
     CheckAndIssueCertificateView,
+    EnrollmentRightsView,
     EnrollView,
+    GrantExtraAttemptView,
     IssueUserCourseCertificateView,
     MarkLessonCompletedView,
     MarkSectionCompletedView,
@@ -16,6 +18,8 @@ from .views import (
     MyCourseCertificateView,
     MyCourseProgressView,
     MyEnrolledCoursesView,
+    SaveTestDraftView,
+    StartTestView,
     SubmitTestAttemptView,
     TestCorrectionView,
     UnenrollView,
@@ -27,6 +31,7 @@ urlpatterns = [
     path("<int:course_id>/enroll", EnrollView.as_view(), name="course-enroll"),
     path("<int:course_id>/unenroll", UnenrollView.as_view(), name="course-unenroll"),
     path("me/enrolled", MyEnrolledCoursesView.as_view(), name="my-enrolled-courses"),
+    path("me/enrollment-rights", EnrollmentRightsView.as_view(), name="my-enrollment-rights"),
     # Progression
     path(
         "<int:course_id>/me/progress",
@@ -42,6 +47,21 @@ urlpatterns = [
         "<int:course_id>/sections/<int:section_id>/complete",
         MarkSectionCompletedView.as_view(),
         name="mark-section-completed",
+    ),
+    path(
+        "<int:course_id>/tests/<int:test_id>/start",
+        StartTestView.as_view(),
+        name="start-test",
+    ),
+    path(
+        "<int:course_id>/tests/<int:test_id>/draft",
+        SaveTestDraftView.as_view(),
+        name="save-test-draft",
+    ),
+    path(
+        "<int:course_id>/tests/<int:test_id>/students/<int:user_id>/extra-attempt",
+        GrantExtraAttemptView.as_view(),
+        name="grant-extra-attempt",
     ),
     path(
         "<int:course_id>/tests/<int:test_id>/attempt",

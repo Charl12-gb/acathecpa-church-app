@@ -102,14 +102,15 @@ class RolePermissionViewSet(
         link, created = RolePermission.objects.get_or_create(role=role, permission=perm)
         if created:
             record(request.user, AuditAction.ROLE_PERMISSION_GRANTED, target_type="role",
-                   target_id=role.id, target_label=role.name, permission=perm.permission)
+                   target_id=role.id, target_label=role.name, permission=perm.permission,
+                   permission_title=perm.title)
         return Response(RolePermissionSerializer(link).data,
                         status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
     def perform_destroy(self, instance):
         record(self.request.user, AuditAction.ROLE_PERMISSION_REVOKED, target_type="role",
                target_id=instance.role_id, target_label=instance.role.name,
-               permission=instance.permission.permission)
+               permission=instance.permission.permission, permission_title=instance.permission.title)
         instance.delete()
 
 
@@ -139,11 +140,13 @@ class UserPermissionViewSet(
             raise ValidationError({"detail": "Cette dérogation existe déjà."})
         override = serializer.save(permission=perm)
         record(self.request.user, AuditAction.USER_PERMISSION_ADDED, target_type="user",
-               target_id=user.id, target_label=user.email, permission=perm.permission, type=kind)
+               target_id=user.id, target_label=user.email, permission=perm.permission,
+               permission_title=perm.title, type=kind)
         return override
 
     def perform_destroy(self, instance):
         record(self.request.user, AuditAction.USER_PERMISSION_REMOVED, target_type="user",
                target_id=instance.user_id, target_label=instance.user.email,
-               permission=instance.permission.permission, type=instance.type)
+               permission=instance.permission.permission, permission_title=instance.permission.title,
+               type=instance.type)
         instance.delete()

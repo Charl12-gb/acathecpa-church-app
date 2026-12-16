@@ -1,13 +1,21 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { getAlumni } from '../../services/api/alumni'
+import { resolveMediaUrl } from '../../services/api/upload'
 import type { Alumnus } from '../../types/api'
 import PageHero from '../../components/layout/PageHero.vue'
 import { vReveal } from '../../directives/reveal'
 
 const alumni = ref<Alumnus[]>([])
 const isLoading = ref(true)
+const loadError = ref(false)
 const search = ref('')
+// Photo qui ne se charge pas : retour aux initiales.
+const brokenPhotos = ref(new Set<number>())
+const photoOf = (a: Alumnus) => (a.avatar_url && !brokenPhotos.value.has(a.id) ? resolveMediaUrl(a.avatar_url) : '')
+const onPhotoError = (id: number) => {
+  brokenPhotos.value = new Set([...brokenPhotos.value, id])
+}
 
 const initials = (name: string) =>
   (name || '').split(' ').filter(Boolean).slice(0, 2).map(w => w[0]?.toUpperCase()).join('')
@@ -22,15 +30,21 @@ const filtered = computed(() => {
   )
 })
 
-onMounted(async () => {
+const load = async () => {
+  isLoading.value = true
+  loadError.value = false
   try {
     alumni.value = await getAlumni()
   } catch {
+    // Pas « aucun alumni » : on dit que la liste n'a pas pu être chargée.
     alumni.value = []
+    loadError.value = true
   } finally {
     isLoading.value = false
   }
-})
+}
+
+onMounted(load)
 </script>
 
 <template>
@@ -93,7 +107,8 @@ onMounted(async () => {
             <article class="pub-card pub-lift alu-card">
               <span class="alu-bar" aria-hidden="true"></span>
               <span class="alu-avatar pub-display" :class="`alu-avatar--${a.id % 3}`" aria-hidden="true">
-                {{ initials(a.name) }}
+                <img v-if="photoOf(a)" :src="photoOf(a)" alt="" loading="lazy" @error="onPhotoError(a.id)" />
+                <template v-else>{{ initials(a.name) }}</template>
               </span>
               <div class="alu-info">
                 <h2 class="alu-name pub-display">{{ a.name }}</h2>
@@ -114,6 +129,16 @@ onMounted(async () => {
             </article>
           </li>
         </ul>
+
+        <!-- ═════ Erreur de chargement ═════ -->
+        <div v-else-if="loadError" class="list-state" role="alert">
+          <i class="bi bi-wifi-off" aria-hidden="true"></i>
+          <p class="list-state-title pub-display">La liste des alumni n'a pas pu être chargée.</p>
+          <p class="list-state-text">Vérifiez votre connexion internet, puis réessayez.</p>
+          <button type="button" class="pub-btn pub-btn--ink" @click="load">
+            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Réessayer
+          </button>
+        </div>
 
         <!-- ═════ Aucun résultat ═════ -->
         <div v-else class="list-state">
@@ -289,6 +314,12 @@ onMounted(async () => {
   font-weight: 800;
   // Anneau décalé, rappel des orbites de l'accueil.
   box-shadow: 0 0 0 6px #fff, 0 0 0 7px $line;
+  overflow: hidden;
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
 }
 .alu-avatar--1 {
   background: $gold-soft;
@@ -427,6 +458,10 @@ onMounted(async () => {
   font-size: 22px;
   font-weight: 700;
   color: $ink;
+}
+.list-state-text {
+  margin: 6px 0 0;
+  font-size: 15px;
 }
 
 /* ═════ Appel à l'action ═════ */

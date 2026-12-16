@@ -6,9 +6,21 @@ export enum LiveSessionStatus {
   ENDED = 'ended',
 }
 
+/** Résultat de l'email aux étudiants (null quand aucun email n'était à envoyer). */
+export interface LiveSessionNotification {
+  sent: number;
+  failed: boolean;
+  /** Email « déplacée » non renvoyé : le précédent est parti il y a moins de 10 minutes. */
+  throttled?: boolean;
+}
+
 export interface LiveSession {
   id: number;
   course_id?: number | null;
+  /** Nom de la formation ; null pour une session ouverte à tous. */
+  course_title?: string | null;
+  /** Session sans formation, ouverte à tous les utilisateurs connectés. */
+  open_to_all?: boolean;
   title: string;
   description?: string | null;
   scheduled_for: string;
@@ -18,16 +30,33 @@ export interface LiveSession {
   status: LiveSessionStatus;
   actual_started_at?: string | null;
   actual_ended_at?: string | null;
-  meeting_room_name?: string | null;
+  /** Seulement dans la réponse d'une création, modification, reprogrammation ou suppression. */
+  notification?: LiveSessionNotification | null;
+}
+
+/** Liste de gestion (sessions animées ; toutes pour un admin), paginée. */
+export interface ManagedLiveSessionsPage {
+  results: LiveSession[];
+  count: number;
+  counts: { all: number; scheduled: number; live: number; ended: number };
+}
+
+/** Formation proposée dans le formulaire de session. */
+export interface LiveSessionCourseOption {
+  id: number;
+  title: string;
+  status: string;
+  instructor_name?: string | null;
 }
 
 export interface LiveSessionCreatePayload {
   course_id?: number | null;
+  /** Aucune formation : session ouverte à tous (choix explicite). */
+  open_to_all?: boolean;
   title: string;
   description?: string;
   scheduled_for: string;
   duration_minutes?: number;
-  meeting_room_name?: string;
 }
 
 export interface LiveSessionUpdatePayload {
@@ -36,7 +65,6 @@ export interface LiveSessionUpdatePayload {
   scheduled_for?: string;
   duration_minutes?: number;
   status?: LiveSessionStatus;
-  meeting_room_name?: string;
 }
 
 export interface LiveSessionReschedulePayload {
@@ -62,6 +90,7 @@ export interface LiveSessionAttendanceSummary {
   session_id: number;
   title: string;
   status: LiveSessionStatus;
+  open_to_all?: boolean;
   scheduled_for: string;
   planned_duration_minutes?: number | null;
   actual_started_at?: string | null;
@@ -69,7 +98,10 @@ export interface LiveSessionAttendanceSummary {
   actual_duration_seconds: number;
   unique_attendees: number;
   present_count: number;
+  /** Inscrits à la formation (sans l'animateur) ; null pour une session ouverte à tous. */
   expected_attendees?: number | null;
+  /** Inscrits venus (numérateur du taux). */
+  enrolled_attendees?: number | null;
   attendance_rate?: number | null;
   attendees: LiveSessionAttendanceMember[];
 }

@@ -53,9 +53,17 @@ export const resetPassword = async (token: string, newPassword: string): Promise
   return response.data; // Backend returns a message like {"message": "..."}
 };
 
+/** Réponse du changement de mot de passe : les autres appareils sont déconnectés,
+ * celui-ci reçoit de nouveaux jetons pour rester connecté. */
+export interface ChangePasswordResponse {
+  message: string;
+  access_token?: string;
+  refresh_token?: string;
+}
+
 /** The logged-in user changes their own password. */
-export const changePassword = async (currentPassword: string, newPassword: string): Promise<{ message: string }> => {
-  const response = await apiClient.post<{ message: string }>('/auth/change-password', {
+export const changePassword = async (currentPassword: string, newPassword: string): Promise<ChangePasswordResponse> => {
+  const response = await apiClient.post<ChangePasswordResponse>('/auth/change-password', {
     current_password: currentPassword,
     new_password: newPassword,
   });

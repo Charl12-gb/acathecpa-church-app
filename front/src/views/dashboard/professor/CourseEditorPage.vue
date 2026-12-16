@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, nextTick, defineAsyncComponent, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { ref, onMounted, onBeforeUnmount, computed, nextTick, defineAsyncComponent, watch } from 'vue';
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
+import axios from 'axios';
 import CourseTestEditor from '../../../components/CourseTestEditor.vue';
 import SearchableSelect from '../../../components/ui/SearchableSelect.vue';
 import PageLoader from '../../../components/ui/PageLoader.vue';
@@ -24,6 +25,7 @@ import {
 import { useAuthStore } from '../../../stores/auth';
 import { confirmAction, notifyError, notifySuccess } from '../../../services/ui/feedback';
 import { getApiErrorMessage } from '../../../services/api/errors';
+import { plural } from '../../../services/ui/plural';
 import { UserRole } from '../../../types/api/userTypes';
 import type {
   Course,
@@ -38,6 +40,8 @@ const isLoading = ref(false);
 // Loading an existing course: shown from the first render, until the form is filled.
 const pageLoading = ref(!!route.params.id);
 const loadError = ref<string | null>(null);
+// /course-editor/<id> of a course that does not exist (any more): « Formation introuvable ».
+const notFound = ref(false);
 const error = ref<string | null>(null);
 // Information after a save (e.g. the course stays a draft), shown above the form.
 const notice = ref<string | null>(null);
@@ -45,6 +49,14 @@ const showPreview = ref(true);
 const course_data = ref<Course | null>(null);
 const courseSectionId = ref<number | null>(null);
 const showTestModal = ref(false);
+
+// Back to where the editor was opened from (« Tous les cours », tableau de bord…),
+// or to the course list when the page was opened directly.
+const goBack = () => {
+  const back = (window.history.state as { back?: unknown } | null)?.back;
+  if (typeof back === 'string' && back && !back.startsWith('/course-editor')) router.back();
+  else router.push('/manage-courses');
+};
 
 // Categories loaded from the API. Only admins may create new ones.
 const categories = ref<string[]>([]);
@@ -63,13 +75,18 @@ const loadCategories = async () => {
 const handleCategoryCreate = async (name: string) => {
   const trimmed = name.trim();
   if (!trimmed) return;
-  // Optimistically select it, then persist.
-  if (!categories.value.includes(trimmed)) categories.value.push(trimmed);
-  courseForm.value.category = trimmed;
+  // « théologie » when « Théologie » exists: the existing one is chosen.
+  const existing = categories.value.find((c) => c.toLocaleLowerCase('fr') === trimmed.toLocaleLowerCase('fr'));
+  if (existing) {
+    courseForm.value.category = existing;
+    return;
+  }
   try {
-    await createCategory({ name: trimmed });
-  } catch {
-    // Even if it already exists server-side, keep it selected locally.
+    const created = await createCategory({ name: trimmed });
+    categories.value.push(created.name); // name as tidied by the server
+    courseForm.value.category = created.name;
+  } catch (err) {
+    notifyError(getApiErrorMessage(err, 'La catégorie n’a pas pu être créée. Réessayez dans un instant.', { name: 'Catégorie' }));
   }
 };
 
@@ -107,7 +124,14 @@ const validateStep = (step: number): boolean => {
   }
   if (step === 3) {
     courseForm.value.sections.forEach((section: any, si: number) => {
+      // A section or lesson with content needs a title (an empty one is ignored).
+      if (!sectionIsBlank(section) && !section.title?.trim()) {
+        errors.value[`section-${si}`] = 'Donnez un titre à cette section.';
+      }
       (section.lessons || []).forEach((lesson: any, li: number) => {
+        if (!lessonIsBlank(lesson) && !lesson.title?.trim()) {
+          errors.value[`lesson-title-${si}-${li}`] = 'Donnez un titre à cette leçon.';
+        }
         if (lesson.type !== 'video') return;
         const message = videoUrlError(lesson.content);
         if (message) errors.value[`lesson-${si}-${li}`] = message;
@@ -256,6 +280,7 @@ const canEditCourse = (course: Course) =>
 const loadCourse = async (courseId: number) => {
     pageLoading.value = true;
     loadError.value = null;
+    notFound.value = false;
     try {
       const fetchedCourse = await getCourseById(courseId);
       if (!canEditCourse(fetchedCourse)) {
@@ -286,8 +311,8 @@ const loadCourse = async (courseId: number) => {
           order: s.order,
           content_type: s.content_type || 'text',
           video_url: s.video_url || null,
-          text_content: s.text_content || null,
-          test: s.test || null, 
+          text_content: s.text_content || '',
+          test: s.test || null,
           lessons: (s.lessons || []).map((l: any) => ({
             id: l.id,
             title: l.title,
@@ -300,15 +325,53 @@ const loadCourse = async (courseId: number) => {
           })),
         })) as any[],
       };
+      markSaved();
     } catch (err) {
-      console.error('Error loading course:', err);
-      loadError.value = getApiErrorMessage(err, 'Impossible de charger ce cours. Vérifiez votre connexion puis rechargez la page.');
+      if (axios.isAxiosError(err) && err.response?.status === 404) {
+        notFound.value = true;
+      } else {
+        console.error('Error loading course:', err);
+        loadError.value = getApiErrorMessage(err, 'Impossible de charger ce cours. Vérifiez votre connexion puis rechargez la page.');
+      }
     } finally {
       pageLoading.value = false;
     }
 };
 
+// ── Unsaved changes ──
+// The form as last loaded or saved; leaving with other values asks first.
+// Quizzes are saved by their own window: they never count as a change here.
+const snapshotOf = () => JSON.stringify(courseForm.value, (key, value) => {
+  if (key === 'test' || key === 'is_completed') return undefined;
+  return value === null || value === undefined ? '' : value;
+});
+let savedSnapshot = '';
+const markSaved = () => { savedSnapshot = snapshotOf(); };
+const hasUnsavedChanges = () =>
+  !pageLoading.value && !loadError.value && !notFound.value && snapshotOf() !== savedSnapshot;
+
+onBeforeRouteLeave(async () => {
+  if (!hasUnsavedChanges()) return true;
+  return confirmAction({
+    title: 'Quitter sans enregistrer ?',
+    text: 'Vos modifications de ce cours n’ont pas été enregistrées : elles seront perdues.',
+    confirmText: 'Quitter sans enregistrer',
+    cancelText: 'Rester sur la page',
+    danger: true,
+  });
+});
+
+// Closing or reloading the tab: the browser shows its own warning.
+const onBeforeUnload = (event: BeforeUnloadEvent) => {
+  if (!hasUnsavedChanges()) return;
+  event.preventDefault();
+  event.returnValue = '';
+};
+onMounted(() => window.addEventListener('beforeunload', onBeforeUnload));
+onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload));
+
 onMounted(async () => {
+  if (!route.params.id) markSaved(); // empty form of a new course
   await loadCategories();
   if (route.params.id) await loadCourse(Number(route.params.id));
 });
@@ -408,6 +471,22 @@ const onQuizSaved = (savedTest: any) => {
   if (section) section.test = savedTest;
 };
 
+const onQuizDeleted = () => {
+  const section = courseForm.value.sections.find((sec: any) => sec.id === courseSectionId.value);
+  if (section) section.test = null;
+};
+
+// « 3 questions, score requis 70 %, 2 tentatives » (vide : tentatives illimitées).
+const quizSummary = (test: any) => {
+  const parts = [
+    plural(test.questions?.length || 0, 'question'),
+    `score requis ${test.passing_score ?? 70} %`,
+    test.max_attempts ? plural(test.max_attempts, 'tentative') : 'tentatives illimitées',
+  ];
+  if (test.duration_minutes) parts.push(`${test.duration_minutes} min`);
+  return parts.join(', ');
+};
+
 // The quiz window is a Vue component: shown while showTestModal is true.
 const openCreateTestModal = (incomingSectionId: number) => {
   courseSectionId.value = incomingSectionId;
@@ -418,14 +497,17 @@ const closeTestModal = () => {
   showTestModal.value = false;
 };
 
-// Clear section content when type changes
-const onSectionTypeChange = (sectionIndex: number) => {
-  const section = courseForm.value.sections[sectionIndex];
-  // Clear content based on previous type
-  section.video_url = null;
-  section.text_content = null;
-  section.test = null;
-};
+// A section sends only the content of its type; the server then clears the
+// other one (students no longer see a former text or video). The other content
+// stays in the form until saving, so a wrong click can be undone.
+
+// An untouched new section or lesson (no title, no content) is simply not saved.
+const lessonIsBlank = (lesson: any) => !lesson.id && !lesson.title?.trim() && !lesson.content?.trim();
+const sectionIsBlank = (section: any) =>
+  !section.id && !section.title?.trim()
+  && !(section.content_type === 'text' && section.text_content?.trim())
+  && !(section.content_type === 'video' && section.video_url)
+  && (section.lessons || []).every(lessonIsBlank);
 
 const saveCourse = async () => {
   isLoading.value = true;
@@ -445,6 +527,8 @@ const saveCourse = async () => {
     return;
   }
 
+  // What is being saved when a request fails, to say exactly what was not saved.
+  let stage = '';
   try {
     const payload: any = {
       title: courseForm.value.title,
@@ -486,99 +570,85 @@ const saveCourse = async () => {
       };
     };
 
-    if (courseForm.value.id) {
-      // === MISE À JOUR DU COURS EXISTANT ===
-      const courseId = courseForm.value.id;
-      await updateCourse(courseId, payload);
-
-      // Créer ou mettre à jour les sections
-      for (const [sectionIndex, section] of courseForm.value.sections.entries()) {
-        const sectionPayload: CourseSectionCreatePayload = {
-          title: section.title,
-          order: sectionIndex,
-          content_type: section.content_type,
-          video_url: section.content_type === 'video' ? section.video_url : undefined,
-          text_content: section.content_type === 'text' ? section.text_content : undefined,
-        };
-
-        let sectionId: number;
-
-        if (section.id) {
-          await updateCourseSection(section.id, sectionPayload);
-          sectionId = section.id;
-        } else {
-          const newSection = await createCourseSection(courseId, sectionPayload);
-          sectionId = newSection.id;
-        }
-
-        // Créer ou mettre à jour les leçons
-        for (const [lessonIndex, lesson] of (section.lessons || []).entries()) {
-          const lessonPayload: any = lessonPayloadOf(lesson, lessonIndex, sectionId);
-
-          if ((lesson as any).id) {
-            await updateCourseLesson((lesson as any).id, lessonPayload);
-          } else {
-            await createCourseLesson(sectionId, lessonPayload);
-          }
-        }
-      }
-
-      if (wantsPublished && course_data.value?.status !== CourseStatus.PUBLISHED) {
-        await publishCourse(courseId);
-      }
-      notifySuccess('Cours enregistré.');
-      router.push('/manage-courses');
+    // 1. The course itself. A new course keeps its number at once: if a later
+    //    step fails, the next click updates it instead of creating a second one.
+    const isNew = !courseForm.value.id;
+    let courseId = courseForm.value.id as number;
+    if (isNew) {
+      const created = await createCourse(payload);
+      courseId = created.id;
+      courseForm.value.id = created.id;
+      course_data.value = created;
+      await router.replace(`/course-editor/${created.id}`);
     } else {
-      // === CRÉATION D'UN NOUVEAU COURS ===
-      const newCourse = await createCourse(payload);
-      const newCourseId = newCourse.id;
+      await updateCourse(courseId, payload);
+    }
 
-      for (const [sectionIndex, section] of courseForm.value.sections.entries()) {
-        if (!section.title.trim()) continue;
-
-        const sectionPayload: CourseSectionCreatePayload = {
-          title: section.title,
-          order: sectionIndex,
-          content_type: section.content_type,
-          video_url: section.content_type === 'video' ? section.video_url : undefined,
-          text_content: section.content_type === 'text' ? section.text_content : undefined,
-        };
-
-        const newSection = await createCourseSection(newCourseId, sectionPayload);
-        const sectionId = newSection.id;
-
-        for (const [lessonIndex, lesson] of (section.lessons || []).entries()) {
-          if (!(lesson as any).title.trim()) continue;
-
-          const lessonPayload: any = lessonPayloadOf(lesson, lessonIndex, sectionId);
-          await createCourseLesson(sectionId, lessonPayload);
-        }
+    // 2. Sections and lessons: each one keeps its number as soon as it is created.
+    for (const [sectionIndex, section] of courseForm.value.sections.entries()) {
+      if (sectionIsBlank(section)) continue;
+      stage = `la section ${sectionIndex + 1}${section.title?.trim() ? ` « ${section.title.trim()} »` : ''}`;
+      const sectionPayload: CourseSectionCreatePayload = {
+        title: section.title,
+        order: sectionIndex,
+        content_type: section.content_type,
+        video_url: section.content_type === 'video' ? section.video_url : undefined,
+        text_content: section.content_type === 'text' ? section.text_content : undefined,
+      };
+      if (section.id) {
+        await updateCourseSection(section.id, sectionPayload);
+      } else {
+        const newSection = await createCourseSection(courseId, sectionPayload);
+        section.id = newSection.id;
       }
 
-      let publishRefusal: string | null = null;
-      if (wantsPublished) {
-        try {
-          await publishCourse(newCourseId);
-        } catch (publishErr) {
-          // Saved as a draft: say why it is not live.
-          publishRefusal = getApiErrorMessage(publishErr, 'publication refusée');
+      for (const [lessonIndex, lesson] of (section.lessons || []).entries()) {
+        if (lessonIsBlank(lesson)) continue;
+        stage = `la leçon ${lessonIndex + 1}${lesson.title?.trim() ? ` « ${lesson.title.trim()} »` : ''} de la section ${sectionIndex + 1}`;
+        const lessonPayload: any = lessonPayloadOf(lesson, lessonIndex, section.id);
+        if (lesson.id) {
+          await updateCourseLesson(lesson.id, lessonPayload);
+        } else {
+          const newLesson = await createCourseLesson(section.id, lessonPayload);
+          lesson.id = newLesson.id;
         }
       }
+    }
+    stage = '';
 
+    // 3. Publication: if refused, the course stays a draft and the page says why.
+    let publishRefusal: string | null = null;
+    if (wantsPublished && course_data.value?.status !== CourseStatus.PUBLISHED) {
+      try {
+        course_data.value = await publishCourse(courseId);
+      } catch (publishErr) {
+        publishRefusal = getApiErrorMessage(publishErr, 'publication refusée');
+      }
+    }
+    markSaved();
+
+    if (isNew) {
       // Stay in the editor of the saved course: its sections now exist, so
       // their quizzes can be created right away.
-      await router.replace(`/course-editor/${newCourseId}`);
-      await loadCourse(newCourseId);
+      await loadCourse(courseId);
       currentStep.value = totalSteps;
-      if (publishRefusal) {
-        notice.value = `« ${payload.title} » est enregistré en brouillon : ${publishRefusal}`;
-      } else {
-        notifySuccess('Cours enregistré. Vous pouvez maintenant créer les quiz de vos sections.');
-      }
+    }
+    if (publishRefusal) {
+      notice.value = `« ${payload.title} » est enregistré en brouillon : ${publishRefusal}`;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else if (isNew) {
+      notifySuccess('Cours enregistré. Vous pouvez maintenant créer les quiz de vos sections.');
+    } else {
+      notifySuccess('Cours enregistré.');
+      goBack();
     }
   } catch (err: any) {
     console.error('Erreur lors de l\'enregistrement du cours:', err);
-    error.value = getApiErrorMessage(err, 'Le cours n’a pas pu être enregistré. Réessayez dans un instant.', COURSE_FIELD_LABELS);
+    const reason = getApiErrorMessage(err, 'Réessayez dans un instant.', COURSE_FIELD_LABELS);
+    error.value = stage
+      ? `Le cours n’est enregistré qu’en partie : ${stage} n’a pas pu être enregistrée.\n${reason}\n`
+        + 'Ce qui la précède est bien enregistré. Corrigez puis cliquez de nouveau sur « Enregistrer le cours » : rien ne sera créé en double.'
+      : `Le cours n’a pas pu être enregistré.\n${reason}`;
     window.scrollTo({ top: 0, behavior: 'smooth' }); // the message is above the form
   } finally {
     isLoading.value = false;
@@ -628,15 +698,15 @@ const previewLessons = (section: any) => {
 <template>
   <div class="editor-page">
     <!-- ── Toolbar ── -->
-    <header class="editor-toolbar">
+    <header v-if="!notFound" class="editor-toolbar">
       <div class="toolbar-left">
-        <button class="btn-back" @click="router.push('/manage-courses')" title="Retour">
+        <button class="btn-back" @click="goBack" title="Retour" aria-label="Retour">
           <i class="bi bi-arrow-left"></i>
         </button>
         <div class="toolbar-info">
           <h1 class="toolbar-title">{{ route.params.id ? 'Modifier le cours' : 'Créer un cours' }}</h1>
           <!-- Stepper sous le titre -->
-          <div class="toolbar-stepper">
+          <div v-if="!pageLoading && !loadError" class="toolbar-stepper">
             <div v-for="step in steps" :key="step.num" class="stepper-item" :class="{ active: currentStep === step.num, done: currentStep > step.num }" @click="goToStep(step.num)">
               <div class="stepper-circle">
                 <i v-if="currentStep > step.num" class="bi bi-check-lg"></i>
@@ -651,10 +721,10 @@ const previewLessons = (section: any) => {
         </div>
       </div>
 
-      <div class="toolbar-actions">
+      <div v-if="!pageLoading && !loadError" class="toolbar-actions">
         <div class="toolbar-stats">
-          <span class="stat-chip"><i class="bi bi-layers"></i> {{ courseForm.sections.length }} section(s)</span>
-          <span class="stat-chip"><i class="bi bi-play-circle"></i> {{ totalLessons }} leçon(s)</span>
+          <span class="stat-chip"><i class="bi bi-layers"></i> {{ plural(courseForm.sections.length, 'section') }}</span>
+          <span class="stat-chip"><i class="bi bi-play-circle"></i> {{ plural(totalLessons, 'leçon') }}</span>
         </div>
         <button class="btn-preview" :class="{ active: showPreview }" @click="togglePreview" :disabled="isLoading">
           <i class="bi bi-eye"></i>
@@ -665,6 +735,21 @@ const previewLessons = (section: any) => {
 
     <!-- Loading -->
     <PageLoader v-if="pageLoading" text="Chargement du cours…" />
+
+    <!-- Course that does not exist (any more): no editor at all -->
+    <section v-if="notFound" class="not-found-card" role="alert">
+      <i class="bi bi-journal-x" aria-hidden="true"></i>
+      <h1>Formation introuvable</h1>
+      <p>Ce cours n’existe pas ou a été supprimé. Vérifiez le lien, ou retrouvez vos cours dans la liste.</p>
+      <div class="not-found-actions">
+        <button type="button" class="btn-step-prev" @click="goBack">
+          <i class="bi bi-arrow-left"></i> Retour
+        </button>
+        <RouterLink to="/manage-courses" class="btn-step-next">
+          <i class="bi bi-journal-bookmark"></i> Voir mes cours
+        </RouterLink>
+      </div>
+    </section>
 
     <!-- Load error (the form stays hidden) or save error (shown above the form) -->
     <div v-if="loadError || error" class="error-banner" role="alert">
@@ -678,7 +763,7 @@ const previewLessons = (section: any) => {
     </div>
 
     <!-- ── Main layout ── -->
-    <div class="editor-grid" :class="{ 'with-preview': showPreview }" v-if="!pageLoading && !loadError">
+    <div class="editor-grid" :class="{ 'with-preview': showPreview }" v-if="!pageLoading && !loadError && !notFound">
 
       <!-- ─ Form column ─ -->
       <div class="form-col">
@@ -753,12 +838,7 @@ const previewLessons = (section: any) => {
 
             <div class="field">
               <label>Image du cours</label>
-              <FileUploader
-                v-model="courseForm.image_url"
-                category="image"
-                accept="image/*"
-                help-text="PNG, JPG, WebP (max 10 Mo)"
-              />
+              <FileUploader v-model="courseForm.image_url" category="image" />
             </div>
 
             <div class="field-row">
@@ -856,23 +936,31 @@ const previewLessons = (section: any) => {
               <!-- Section body -->
               <div class="section-body">
                 <div class="field">
-                  <label>Titre de la section</label>
-                  <input type="text" v-model="section.title" placeholder="Ex : Introduction aux concepts de base">
+                  <label :for="`section-title-${sectionIndex}`">Titre de la section</label>
+                  <input
+                    :id="`section-title-${sectionIndex}`"
+                    type="text"
+                    v-model="section.title"
+                    :class="{ invalid: errors[`section-${sectionIndex}`] }"
+                    placeholder="Ex : Introduction aux concepts de base"
+                    @input="clearError(`section-${sectionIndex}`)"
+                  >
+                  <span v-if="errors[`section-${sectionIndex}`]" class="field-error">{{ errors[`section-${sectionIndex}`] }}</span>
                 </div>
 
                 <div class="field">
                   <label>Type de contenu</label>
                   <div class="type-selector">
                     <label class="type-option" :class="{ selected: section.content_type === 'text' }">
-                      <input type="radio" :name="'stype'+sectionIndex" value="text" v-model="section.content_type" @change="onSectionTypeChange(sectionIndex)">
+                      <input type="radio" :name="'stype'+sectionIndex" value="text" v-model="section.content_type">
                       <i class="bi bi-file-earmark-text"></i> Texte
                     </label>
                     <label class="type-option" :class="{ selected: section.content_type === 'video' }">
-                      <input type="radio" :name="'stype'+sectionIndex" value="video" v-model="section.content_type" @change="onSectionTypeChange(sectionIndex)">
+                      <input type="radio" :name="'stype'+sectionIndex" value="video" v-model="section.content_type">
                       <i class="bi bi-camera-video"></i> Vidéo
                     </label>
                     <label class="type-option" :class="{ selected: section.content_type === 'quiz' }">
-                      <input type="radio" :name="'stype'+sectionIndex" value="quiz" v-model="section.content_type" @change="onSectionTypeChange(sectionIndex)">
+                      <input type="radio" :name="'stype'+sectionIndex" value="quiz" v-model="section.content_type">
                       <i class="bi bi-ui-checks"></i> Quiz
                     </label>
                   </div>
@@ -880,19 +968,14 @@ const previewLessons = (section: any) => {
 
                 <!-- Text content -->
                 <div v-if="section.content_type === 'text'" class="field">
-                  <label>Contenu Texte</label>
+                  <label>Contenu texte</label>
                   <ContentEditor v-model="section.text_content" compact placeholder="Saisissez le contenu texte de cette section…" />
                 </div>
 
                 <!-- Video content -->
                 <div v-else-if="section.content_type === 'video'" class="field">
-                  <label>Fichier Vidéo</label>
-                  <FileUploader
-                    v-model="section.video_url"
-                    category="video"
-                    accept="video/*"
-                    help-text="MP4, WebM, MOV, M4V (max 500 Mo)"
-                  />
+                  <label>Fichier vidéo</label>
+                  <FileUploader v-model="section.video_url" category="video" />
                 </div>
 
                 <!-- Quiz content -->
@@ -905,8 +988,7 @@ const previewLessons = (section: any) => {
                   </div>
                   <p v-if="section.test?.id" class="quiz-hint">
                     <i class="bi bi-patch-check"></i>
-                    « {{ section.test.title }} » : {{ section.test.questions?.length || 0 }} question(s),
-                    score requis {{ section.test.passing_score ?? 70 }} %, {{ section.test.max_attempts || 'illimité' }} tentative(s).
+                    « {{ section.test.title }} » : {{ quizSummary(section.test) }}.
                   </p>
                   <p v-else-if="section.id" class="quiz-hint"><i class="bi bi-lightbulb"></i> Aucun quiz pour l'instant.</p>
                   <p v-else class="quiz-hint"><i class="bi bi-lightbulb"></i> Enregistrez le cours une première fois pour pouvoir créer le quiz de cette section.</p>
@@ -916,7 +998,7 @@ const previewLessons = (section: any) => {
                 <div class="lessons-zone">
                   <div class="lessons-head">
                     <span class="lessons-title"><i class="bi bi-collection-play"></i> Leçons complémentaires</span>
-                    <span class="lessons-count">{{ section.lessons?.length }} leçon(s)</span>
+                    <span class="lessons-count">{{ plural(section.lessons?.length, 'leçon') }}</span>
                   </div>
 
                   <div v-if="section.lessons?.length === 0" class="lessons-empty">
@@ -937,7 +1019,15 @@ const previewLessons = (section: any) => {
                       <div class="lesson-card-body">
                         <div class="field-row triple">
                           <div class="field" style="flex:3">
-                            <input type="text" v-model="lesson.title" placeholder="Titre de la leçon">
+                            <input
+                              type="text"
+                              v-model="lesson.title"
+                              :class="{ invalid: errors[`lesson-title-${sectionIndex}-${lessonIndex}`] }"
+                              placeholder="Titre de la leçon"
+                              aria-label="Titre de la leçon"
+                              @input="clearError(`lesson-title-${sectionIndex}-${lessonIndex}`)"
+                            >
+                            <span v-if="errors[`lesson-title-${sectionIndex}-${lessonIndex}`]" class="field-error">{{ errors[`lesson-title-${sectionIndex}-${lessonIndex}`] }}</span>
                           </div>
                           <div class="field" style="flex:1">
                             <SearchableSelect
@@ -1007,7 +1097,7 @@ const previewLessons = (section: any) => {
         <div class="preview-panel">
           <div class="preview-head">
             <h2>Aperçu du cours</h2>
-            <span class="pill">{{ totalLessons }} leçon(s)</span>
+            <span class="pill">{{ plural(totalLessons, 'leçon') }}</span>
           </div>
 
           <div class="preview-body">
@@ -1057,7 +1147,7 @@ const previewLessons = (section: any) => {
                   <i :class="section.content_type === 'video' ? 'bi bi-play-circle-fill' : section.content_type === 'quiz' ? 'bi bi-patch-question-fill' : 'bi bi-file-earmark-text-fill'"></i>
                   <div>
                     <span class="pv-section-title">{{ section.title }}</span>
-                    <span class="pv-section-meta">{{ section.lessons?.length }} leçon(s)</span>
+                    <span class="pv-section-meta">{{ plural(section.lessons?.length, 'leçon') }}</span>
                   </div>
                 </div>
                 <div v-if="previewLessons(section).length" class="pv-lessons">
@@ -1094,6 +1184,7 @@ const previewLessons = (section: any) => {
       :section-id="courseSectionId"
       modal-id="testEditorModal"
       @saved="onQuizSaved"
+      @deleted="onQuizDeleted"
       @close="closeTestModal"
     />
   </div>
@@ -1262,6 +1353,26 @@ $yellow-soft: #fefce8;
   font-size: .9rem;
   font-weight: 500;
   .pre-line { white-space: pre-line; }
+}
+.not-found-card {
+  max-width: 560px;
+  margin: 48px auto;
+  padding: 40px 28px;
+  text-align: center;
+  background: #fff;
+  border: 1px solid $border;
+  border-radius: $radius;
+  box-shadow: $shadow;
+  > i { font-size: 2.6rem; color: $primary; }
+  h1 { font-size: 1.35rem; font-weight: 700; color: $dark; margin: 12px 0 8px; }
+  p { color: $gray; margin: 0 auto 24px; max-width: 420px; }
+}
+.not-found-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  a { text-decoration: none; }
 }
 .notice-banner {
   display: flex;
@@ -1667,6 +1778,8 @@ $yellow-soft: #fefce8;
   background: $gray-light;
   padding: 3px 10px;
   border-radius: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .lessons-empty {
   text-align: center;

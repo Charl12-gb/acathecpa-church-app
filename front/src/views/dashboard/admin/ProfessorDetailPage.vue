@@ -7,6 +7,9 @@ import { fetchAdminProfessors, fetchAdminProfessorCourses } from '../../../servi
 import type { Course } from '../../../types/api/courseTypes'
 import { getApiErrorMessage } from '../../../services/api/errors'
 import { courseStatusLabel } from '../../../services/api/adminCourses'
+import axios from 'axios'
+import AdminNotFound from './AdminNotFound.vue'
+import UserAvatar from './UserAvatar.vue'
 
 const formatDate = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleDateString('fr-FR', { dateStyle: 'medium' }) : '—'
@@ -16,6 +19,7 @@ const formatDateTime = (iso?: string | null) =>
 const route = useRoute()
 const isLoading = ref(false)
 const error = ref('')
+const notFound = ref(false)
 const professor = ref<any>(null)
 const insight = ref<any>(null)
 const courses = ref<Course[]>([])
@@ -52,6 +56,7 @@ const socialLabel = (key: string) => SOCIAL_LABELS[key.toLowerCase()] ?? key
 const loadProfessorDetails = async () => {
   isLoading.value = true
   error.value = ''
+  notFound.value = false
 
   try {
     const [profData, insights] = await Promise.all([
@@ -59,11 +64,19 @@ const loadProfessorDetails = async () => {
       fetchAdminProfessors(),
     ])
 
+    // Un compte qui n'est pas professeur n'a pas de fiche ici.
+    const role = (profData as any)?.role
+    const roleName = typeof role === 'object' && role !== null ? role.name : role
+    if (roleName !== 'professor') {
+      notFound.value = true
+      return
+    }
     professor.value = profData
     insight.value = insights.find((p) => p.id === professorId.value) || null
     courses.value = await fetchAdminProfessorCourses(professorId.value)
   } catch (err: any) {
-    error.value = getApiErrorMessage(err, 'Impossible de charger ce professeur.')
+    if (axios.isAxiosError(err) && err.response?.status === 404) notFound.value = true
+    else error.value = getApiErrorMessage(err, 'Impossible de charger ce professeur.')
   } finally {
     isLoading.value = false
   }
@@ -79,7 +92,7 @@ onMounted(loadProfessorDetails)
       <RouterLink :to="{ name: 'manage-professors' }" class="back-link">
         <i class="bi bi-arrow-left"></i> Retour à la liste
       </RouterLink>
-      <div class="d-flex gap-2">
+      <div v-if="professor" class="d-flex gap-2">
         <RouterLink :to="{ name: 'professor-form', params: { id: professorId } }" class="btn btn-sm btn-primary px-3">
           <i class="bi bi-pencil-square me-1"></i> Modifier
         </RouterLink>
@@ -92,6 +105,15 @@ onMounted(loadProfessorDetails)
       <p class="mt-3 mb-0 text-muted">Chargement du profil…</p>
     </div>
 
+    <!-- Adresse d'un professeur qui n'existe pas (ou plus) -->
+    <AdminNotFound
+      v-else-if="notFound"
+      title="Professeur introuvable"
+      text="Ce professeur n’existe pas, a été supprimé, ou ce compte n’est pas un compte professeur."
+      :back-to="{ name: 'manage-professors' }"
+      back-label="Retour aux professeurs"
+    />
+
     <!-- Error -->
     <div v-else-if="error" class="alert alert-danger mx-4 mt-4">{{ error }}</div>
 
@@ -102,7 +124,7 @@ onMounted(loadProfessorDetails)
         <div class="banner-bg"></div>
         <div class="banner-content">
           <div class="profile-avatar">
-            <span>{{ professor.name ? professor.name.charAt(0).toUpperCase() : 'P' }}</span>
+            <UserAvatar :url="professor.avatar_url" :name="professor.name || professor.email" :size="88" />
           </div>
           <div class="profile-identity">
             <h2 class="profile-name">{{ professor.name || professor.email }}</h2>
@@ -409,9 +431,8 @@ onMounted(loadProfessorDetails)
   flex-shrink: 0;
   background: linear-gradient(145deg, #2453a7, #3a7bd5);
 }
-.profile-avatar span {
-  font-size: 2.2rem;
-  font-weight: 700;
+.profile-avatar .user-avatar {
+  background: transparent;
   color: #fff;
 }
 

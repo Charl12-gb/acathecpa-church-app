@@ -1,0 +1,84 @@
+// Boutons des fenêtres de l'administration (suppression, « Confier le cours »,
+// formulaires) : Annuler neutre, action destructrice en rouge, action normale
+// en couleur principale. Le thème global colore tous les .btn de la même
+// couleur : les couleurs sont donc explicites ici.
+// À inclure en premier dans un <style scoped lang="scss"> : @use './admin-buttons';
+
+.btn.btn-cancel,
+.btn.btn-danger-solid,
+.btn.btn-main {
+  border-radius: 8px;
+  padding: 0.5rem 1.2rem;
+  font-weight: 500;
+  font-size: 0.875rem;
+  box-shadow: none;
+  transform: none;
+
+  &:hover,
+  &:active {
+    transform: none;
+    box-shadow: none;
+  }
+
+  &:disabled,
+  &.disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+}
+
+.btn.btn-cancel {
+  background: #fff;
+  color: #374151;
+  border: 1px solid #d1d5db;
+
+  &:hover:not(:disabled),
+  &:focus-visible {
+    background: #f3f4f6;
+    color: #111827;
+    border-color: #9ca3af;
+  }
+
+  &:disabled {
+    background: #fff;
+    color: #374151;
+  }
+}
+
+.btn.btn-danger-solid {
+  background: #dc2626;
+  color: #fff;
+  border: 1px solid #dc2626;
+
+  &:hover:not(:disabled),
+  &:focus-visible {
+    background: #b91c1c;
+    border-color: #b91c1c;
+    color: #fff;
+  }
+
+  &:disabled {
+    background: #dc2626;
+    border-color: #dc2626;
+    color: #fff;
+  }
+}
+
+.btn.btn-main {
+  background: #2453a7;
+  color: #fff;
+  border: 1px solid #2453a7;
+
+  &:hover:not(:disabled),
+  &:focus-visible {
+    background: #1a3f8a;
+    border-color: #1a3f8a;
+    color: #fff;
+  }
+
+  &:disabled {
+    background: #2453a7;
+    border-color: #2453a7;
+    color: #fff;
+  }
+}

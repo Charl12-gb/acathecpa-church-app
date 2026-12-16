@@ -53,7 +53,8 @@ class PaymentCreateSerializer(serializers.Serializer):
     amount = serializers.FloatField(min_value=0, required=False)
     currency = serializers.CharField(max_length=10, default="XOF", required=False)
     payment_method = serializers.ChoiceField(
-        choices=PaymentMethod.choices, required=False, allow_null=True
+        choices=PaymentMethod.choices, required=False, allow_null=True,
+        error_messages={"invalid_choice": "Choisissez un moyen de paiement proposé : Mobile Money ou carte bancaire."},
     )
     # FeexPay: Mobile Money network (mtn, moov, celtiis_bj…) and paying number.
     channel = serializers.CharField(max_length=32, required=False, allow_blank=True, allow_null=True)
@@ -63,13 +64,14 @@ class PaymentCreateSerializer(serializers.Serializer):
         course_id = attrs.get("course_id")
         content_id = attrs.get("content_id")
         if bool(course_id) == bool(content_id):
-            raise serializers.ValidationError(
-                "Fournissez exactement un de course_id ou content_id."
-            )
+            raise serializers.ValidationError("Choisissez le cours ou le contenu à acheter.")
         return attrs
 
     def validate_for_feexpay(self) -> dict:
-        """Extra checks when the payment goes through FeexPay (raises ValidationError)."""
+        """
+        Extra checks when the payment goes through FeexPay (raises ValidationError,
+        keyed by field; the view answers with the sentence alone).
+        """
         data = self.validated_data
         method = data.get("payment_method") or PaymentMethod.MOBILE_MONEY
         if method == PaymentMethod.BANK_TRANSFER:

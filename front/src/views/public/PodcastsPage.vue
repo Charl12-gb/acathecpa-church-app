@@ -51,28 +51,12 @@
           </div>
 
           <div class="list-bar">
+            <!-- Toujours du plus récemment publié au plus ancien (aucune mesure de popularité). -->
             <p v-if="!loading && !error" class="list-count" aria-live="polite">
               <strong>{{ filteredPodcasts.length }}</strong>
-              podcast{{ filteredPodcasts.length !== 1 ? 's' : '' }}
+              {{ pluralWord(filteredPodcasts.length, 'podcast') }}
+              <span class="list-order">· du plus récent au plus ancien</span>
             </p>
-            <div class="sort-toggle" role="group" aria-label="Trier les podcasts">
-              <button
-                type="button"
-                :class="{ active: filters.sort === 'recent' }"
-                :aria-pressed="filters.sort === 'recent'"
-                @click="filters.sort = 'recent'"
-              >
-                Plus récents
-              </button>
-              <button
-                type="button"
-                :class="{ active: filters.sort === 'popular' }"
-                :aria-pressed="filters.sort === 'popular'"
-                @click="filters.sort = 'popular'"
-              >
-                Plus populaires
-              </button>
-            </div>
           </div>
         </div>
 
@@ -139,9 +123,7 @@
                 </div>
                 <h2 class="pod-title pub-display">{{ podcast.title }}</h2>
                 <p class="pod-meta">
-                  <time :datetime="podcast.created_at">
-                    {{ new Date(podcast.created_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) }}
-                  </time>
+                  <time :datetime="publishedOn(podcast)">{{ formatDay(publishedOn(podcast)) }}</time>
                   <template v-if="podcast.author"> · {{ podcast.author.name }}</template>
                 </p>
                 <p v-if="podcast.description" class="pod-desc">{{ podcast.description }}</p>
@@ -186,6 +168,7 @@ import PageHero from '../../components/layout/PageHero.vue'
 import { vReveal } from '../../directives/reveal'
 import { imageOrPlaceholder, fallbackImage, formatLabel } from '../../services/ui/media'
 import { resolveMediaUrl } from '../../services/api/upload'
+import { pluralWord } from '../../services/ui/plural'
 
 const contentStore = useContentStore()
 const onImageError = fallbackImage('podcast')
@@ -198,11 +181,13 @@ const FORMAT_FILTERS = [
 ]
 const WAVE = [38, 64, 92, 56, 78, 30, 70, 100, 48, 84, 60, 34, 74, 52]
 
-// media_url est le fichier audio/vidéo, jamais une image : couverture locale par défaut.
-const coverOf = (item: Content) => {
-  const raw = item as unknown as Record<string, string | null | undefined>
-  return imageOrPlaceholder(resolveMediaUrl(raw.image_url || raw.cover_url || raw.thumbnail_url), 'podcast')
-}
+// Image de couverture choisie par l'auteur (media_url est le son ou la vidéo), sinon image par défaut.
+const coverOf = (item: Content) => imageOrPlaceholder(resolveMediaUrl(item.cover_url), 'podcast')
+
+// Date affichée et ordre de la liste : la date de publication (pas celle de création).
+const publishedOn = (item: Content) => item.published_at || item.created_at
+const formatDay = (iso: string) =>
+  new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })
 
 // « Premium » est déjà signalé par le badge : pas de doublon dans les mots-clés.
 const visibleTags = (item: Content) =>
@@ -218,8 +203,7 @@ const isPremium = (item: Content): boolean =>
 
 const filters = ref({
   search: '',
-  format: '',
-  sort: 'recent'
+  format: ''
 })
 
 const loadPodcasts = async () => {
@@ -228,8 +212,8 @@ const loadPodcasts = async () => {
   try {
     const data = await contentStore.getContents('podcast')
     podcasts.value = data
-  } catch (err: any) {
-    error.value = typeof err === 'string' ? err : 'Les podcasts n’ont pas pu être chargés.'
+  } catch {
+    error.value = 'Les podcasts n’ont pas pu être chargés.'
   } finally {
     loading.value = false
   }
@@ -247,18 +231,12 @@ const filteredPodcasts = computed(() => {
   if (filters.value.format) {
     filtered = filtered.filter(p => p.format === filters.value.format)
   }
-  if (filters.value.sort === 'popular') {
-    filtered.sort((a, b) => b.id - a.id)
-  } else {
-    filtered.sort((a, b) =>
-      new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-    )
-  }
+  filtered.sort((a, b) => new Date(publishedOn(b)).getTime() - new Date(publishedOn(a)).getTime())
   return filtered
 })
 
 const resetFilters = () => {
-  filters.value = { search: '', format: '', sort: 'recent' }
+  filters.value = { search: '', format: '' }
 }
 
 onMounted(() => { loadPodcasts() })
@@ -373,38 +351,9 @@ onMounted(() => { loadPodcasts() })
     color: $ink;
   }
 }
-.sort-toggle {
-  display: inline-flex;
-  gap: 4px;
-  padding: 4px;
-  border: 1px solid $field;
-  border-radius: 999px;
-  background: #fff;
-  button {
-    min-height: 40px;
-    padding: 8px 16px;
-    border: 0;
-    border-radius: 999px;
-    background: transparent;
-    color: $muted;
-    font: inherit;
-    font-size: 14px;
-    font-weight: 600;
-    white-space: nowrap;
-    cursor: pointer;
-    transition: background 0.25s, color 0.25s;
-    &:hover {
-      color: $ink;
-    }
-    &.active {
-      background: $ink;
-      color: $cream;
-    }
-    &:focus-visible {
-      outline: 3px solid $teal;
-      outline-offset: 2px;
-    }
-  }
+.list-order {
+  margin-left: 4px;
+  font-size: 14px;
 }
 
 /* ═════ Grille : cartes horizontales, deux colonnes sur grand écran ═════ */
@@ -753,12 +702,6 @@ a.pod-card,
   }
   .list-bar {
     margin-left: 0;
-  }
-  .sort-toggle {
-    flex: 1 1 100%;
-    button {
-      flex: 1;
-    }
   }
   a.pod-card,
   .pod-card {

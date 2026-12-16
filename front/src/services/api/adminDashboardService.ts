@@ -127,6 +127,15 @@ const ACTIVITY_LABELS: Record<string, string> = {
   'course.reassigned': 'a confié à un autre formateur le cours',
   'course.deleted': 'a supprimé le cours',
   'settings.certificates_updated': 'a modifié le paramètre',
+  'professor.profile_updated': 'a modifié le profil public de',
+  'team.member_created': "a ajouté à l'équipe",
+  'team.member_updated': "a modifié le membre de l'équipe",
+  'team.member_deleted': "a retiré de l'équipe",
+  'users.newsletter_exported': 'a exporté la liste :',
+  'category.created': 'a créé la catégorie',
+  'category.updated': 'a modifié la catégorie',
+  'category.deleted': 'a supprimé la catégorie',
+  'course.quiz_attempt_granted': 'a accordé une tentative supplémentaire :',
 };
 
 export const activityLabel = (code: string | null | undefined): string => {

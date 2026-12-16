@@ -8,12 +8,15 @@ Endpoints exposed by the `professors` app.
 """
 from __future__ import annotations
 
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts import services as account_services
 from apps.accounts.serializers import UserSerializer
+from apps.audit.models import AuditAction
+from apps.audit.services import record
 from apps.permissions.permissions import HasPermission
 
 from . import services
@@ -36,6 +39,29 @@ from .serializers import (
 
 MANAGE_PROFESSOR_PROFILES = "manage_professor_profiles"
 VIEW_ANY_USER_PROFILE_DETAIL = "view_any_user_profile_detail"
+
+PROFILE_NOT_FOUND = "Ce professeur n'a pas encore de profil formateur."
+PROFILE_EXISTS = "Ce compte a déjà un profil formateur."
+USER_NOT_FOUND = "Cet utilisateur est introuvable."
+# Champs du profil public dont la modification est notée dans le journal.
+PROFILE_FIELD_LABELS = {
+    "specialization": "Spécialisation", "bio": "Biographie", "education": "Formation",
+    "experience": "Expérience", "skills": "Compétences", "social_links": "Réseaux sociaux",
+}
+
+
+def _update_profile_with_audit(request, user_id: int, data: dict):
+    """Met à jour le profil public d'un professeur et le note dans le journal."""
+    before = services.get_profile_by_user_id(user_id)
+    if not before:
+        return None
+    old = {f: getattr(before, f) for f in PROFILE_FIELD_LABELS}
+    profile = services.update_profile(user_id, data)
+    changed = [label for f, label in PROFILE_FIELD_LABELS.items() if getattr(profile, f) != old[f]]
+    if changed:
+        record(request.user, AuditAction.PROFESSOR_PROFILE_UPDATED, target_type="user", target_id=user_id,
+               target_label=profile.user.email, fields=changed)
+    return profile
 
 
 # --------------------------------------------------------------------------- #
@@ -87,11 +113,16 @@ class CreateProfessorView(APIView):
             )
         if result == "ProfessorRoleMissing":
             return Response(
-                {"detail": "Le rôle 'professor' est introuvable. Lance `seed_permissions`."},
+                {"detail": "Le rôle professeur n'existe pas encore sur la plateforme : prévenez le responsable technique."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
-        services.send_professor_welcome_email(result)
-        return Response(UserSerializer(result).data, status=status.HTTP_201_CREATED)
+        record(request.user, AuditAction.USER_CREATED, target_type="user", target_id=result.id,
+               target_label=result.email, role="professor")
+        # Même parcours que la page Utilisateurs : invitation seulement sans mot de passe.
+        invitation_sent = account_services.welcome_account_created_by_admin(
+            result, password_given=bool(serializer.validated_data.get("password")), invited_by=request.user)
+        return Response({**UserSerializer(result).data, "invitation_sent": invitation_sent},
+                        status=status.HTTP_201_CREATED)
 
 
 class AddProfileView(APIView):
@@ -103,12 +134,11 @@ class AddProfileView(APIView):
         serializer.is_valid(raise_exception=True)
         result = services.add_profile_to_existing_user(user_id, serializer.validated_data)
         if result == "UserNotFound":
-            return Response({"detail": "User not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"detail": USER_NOT_FOUND}, status=status.HTTP_404_NOT_FOUND)
         if result == "ProfileAlreadyExists":
-            return Response(
-                {"detail": "Professor profile already exists for this user."},
-                status=status.HTTP_409_CONFLICT,
-            )
+            return Response({"detail": PROFILE_EXISTS}, status=status.HTTP_409_CONFLICT)
+        record(request.user, AuditAction.PROFESSOR_PROFILE_UPDATED, target_type="user", target_id=user_id,
+               target_label=result.user.email, fields=["Profil formateur créé"])
         return Response(
             ProfessorProfileSerializer(result).data, status=status.HTTP_201_CREATED
         )
@@ -116,24 +146,17 @@ class AddProfileView(APIView):
     def put(self, request, user_id: int):
         serializer = ProfessorProfileUpdateSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        profile = services.update_profile(user_id, serializer.validated_data)
+        profile = _update_profile_with_audit(request, user_id, serializer.validated_data)
         if not profile:
-            return Response(
-                {
-                    "detail": "Profil de professeur non trouvé pour cet utilisateur, "
-                    "mise à jour impossible."
-                },
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return Response({"detail": PROFILE_NOT_FOUND}, status=status.HTTP_404_NOT_FOUND)
         return Response(ProfessorProfileSerializer(profile).data)
 
     def delete(self, request, user_id: int):
         profile = services.delete_profile(user_id)
         if not profile:
-            return Response(
-                {"detail": "Professor profile not found for this user, cannot delete."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return Response({"detail": PROFILE_NOT_FOUND}, status=status.HTTP_404_NOT_FOUND)
+        record(request.user, AuditAction.PROFESSOR_PROFILE_UPDATED, target_type="user", target_id=user_id,
+               target_label=profile.user.email, fields=["Profil formateur supprimé"])
         return Response(ProfessorProfileSerializer(profile).data)
 
 
@@ -144,15 +167,9 @@ class UpdateProfileView(APIView):
     def put(self, request, user_id: int):
         serializer = ProfessorProfileUpdateSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        profile = services.update_profile(user_id, serializer.validated_data)
+        profile = _update_profile_with_audit(request, user_id, serializer.validated_data)
         if not profile:
-            return Response(
-                {
-                    "detail": "Profil de professeur non trouvé pour cet utilisateur, "
-                    "mise à jour impossible."
-                },
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return Response({"detail": PROFILE_NOT_FOUND}, status=status.HTTP_404_NOT_FOUND)
         return Response(ProfessorProfileSerializer(profile).data)
 
 
@@ -168,10 +185,7 @@ class ProfessorDetailView(APIView):
             .first()
         )
         if not user:
-            return Response(
-                {"detail": "Professeur (Utilisateur) non trouvé."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return Response({"detail": "Ce professeur est introuvable."}, status=status.HTTP_404_NOT_FOUND)
         return Response(UserSerializer(user).data)
 
 
@@ -218,32 +232,25 @@ class ProfessorProfilePermissionView(APIView):
         self._check_perm(request, VIEW_ANY_USER_PROFILE_DETAIL)
         profile = services.get_profile_by_user_id(user_id)
         if not profile:
-            return Response(
-                {"detail": "Professor profile not found for this user."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return Response({"detail": PROFILE_NOT_FOUND}, status=status.HTTP_404_NOT_FOUND)
         return Response(ProfessorProfileSerializer(profile).data)
 
     def put(self, request, user_id: int):
         self._check_perm(request, MANAGE_PROFESSOR_PROFILES)
         serializer = ProfessorProfileUpdateSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        profile = services.update_profile(user_id, serializer.validated_data)
+        profile = _update_profile_with_audit(request, user_id, serializer.validated_data)
         if not profile:
-            return Response(
-                {"detail": "Professor profile not found for this user, cannot update."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return Response({"detail": PROFILE_NOT_FOUND}, status=status.HTTP_404_NOT_FOUND)
         return Response(ProfessorProfileSerializer(profile).data)
 
     def delete(self, request, user_id: int):
         self._check_perm(request, MANAGE_PROFESSOR_PROFILES)
         profile = services.delete_profile(user_id)
         if not profile:
-            return Response(
-                {"detail": "Professor profile not found for this user, cannot delete."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return Response({"detail": PROFILE_NOT_FOUND}, status=status.HTTP_404_NOT_FOUND)
+        record(request.user, AuditAction.PROFESSOR_PROFILE_UPDATED, target_type="user", target_id=user_id,
+               target_label=profile.user.email, fields=["Profil formateur supprimé"])
         return Response(ProfessorProfileSerializer(profile).data)
 
 
@@ -316,10 +323,16 @@ class ProfDashboardStatsView(_BaseProfessorDashboardView):
         )
 
 
+class PublishedCourseSerializer(CoursePerformanceSerializer):
+    """The dashboard's course list shows each course's own picture."""
+
+    image_url = serializers.CharField(allow_null=True, required=False)
+
+
 class ProfPublishedCoursesView(_BaseProfessorDashboardView):
     def get(self, request):
         return Response(
-            CoursePerformanceSerializer(
+            PublishedCourseSerializer(
                 services.get_professor_published_courses(request.user), many=True
             ).data
         )

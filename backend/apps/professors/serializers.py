@@ -8,9 +8,10 @@ from apps.accounts.serializers import (
     ProfessorProfileSerializer,
     UserSerializer,
     clean_name,
+    clean_password,
     clean_phone,
 )
-from apps.team.validators import clean_social_links
+from apps.team.validators import clean_photo_url, clean_social_links
 
 NAME_REQUIRED = "Le nom du professeur est requis."
 SPECIALIZATION_REQUIRED = "La spécialisation est requise."
@@ -52,7 +53,7 @@ class ProfessorUserAndProfileCreateSerializer(_SocialLinksMixin, serializers.Ser
     """
     # User fields
     email = serializers.EmailField()
-    # Optional: without it the welcome email lets the professor choose a password.
+    # Facultatif : sans mot de passe, le professeur reçoit une invitation pour le choisir.
     password = serializers.CharField(min_length=8, write_only=True, required=False, allow_blank=True)
     # Without a name the professor would show up as "N/A" everywhere.
     name = serializers.CharField(
@@ -61,6 +62,8 @@ class ProfessorUserAndProfileCreateSerializer(_SocialLinksMixin, serializers.Ser
     phone = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     country = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     birthdate = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    # Photo du compte (adresse renvoyée par /uploads/), facultative.
+    avatar_url = serializers.CharField(required=False, allow_null=True, allow_blank=True, max_length=512)
 
     # Profile fields
     specialization = serializers.CharField(
@@ -82,6 +85,19 @@ class ProfessorUserAndProfileCreateSerializer(_SocialLinksMixin, serializers.Ser
 
     def validate_phone(self, value):
         return clean_phone(value)
+
+    def validate_avatar_url(self, value):
+        return clean_photo_url(value)
+
+    def validate(self, attrs):
+        password = attrs.get("password")
+        if password:
+            candidate = User(email=attrs.get("email") or "", name=attrs.get("name") or "")
+            try:
+                clean_password(password, user=candidate)
+            except serializers.ValidationError as exc:
+                raise serializers.ValidationError({"password": exc.detail})
+        return attrs
 
 
 # --------------------------------------------------------------------------- #

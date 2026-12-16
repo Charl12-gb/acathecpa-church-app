@@ -51,9 +51,12 @@ export interface CourseTest {
   duration_minutes?: number | null;
   passing_score?: number | null;
   max_attempts?: number | null;
+  /** Absent pour un visiteur non inscrit, et pour un étudiant tant qu'un quiz chronométré n'est pas commencé. */
   questions: TestQuestion[];
-  /** Sent instead of `questions` to visitors who are not enrolled. */
+  /** Envoyé à la place de `questions` dans ces deux cas. */
   question_count?: number;
+  /** Quiz chronométré pas encore commencé : les questions arrivent au démarrage. */
+  questions_locked?: boolean;
 }
 
 export interface CourseTestCreatePayload {

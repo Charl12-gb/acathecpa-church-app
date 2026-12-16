@@ -4,8 +4,8 @@ Course-related ViewSets.
 Endpoint mapping (≈ FastAPI `course_router`):
 
     POST   /api/v1/courses/                                  create_course
-    GET    /api/v1/courses/                                  view_any_course_listing
-    GET    /api/v1/courses/{id}/                             view_course_detail
+    GET    /api/v1/courses/                                  public (catalogue)
+    GET    /api/v1/courses/{id}/                             public (published or followed)
     PUT    /api/v1/courses/{id}/                             edit_own_course
     PATCH  /api/v1/courses/{id}/                             edit_own_course
     DELETE /api/v1/courses/{id}/                             delete_own_course
@@ -27,18 +27,20 @@ Endpoint mapping (≈ FastAPI `course_router`):
 """
 from __future__ import annotations
 
+from django.http import Http404
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
+from apps.audit.models import AuditAction
+from apps.audit.services import record
 from apps.permissions.permissions import HasPermission, IsAdminRole
 
 from . import access
 from . import services as course_services
 from . import permissions_helpers as perm_helpers
-from rest_framework.exceptions import NotFound
 
 
 def _require(request, view, permission_name: str) -> None:
@@ -71,10 +73,39 @@ from .serializers import (
 )
 
 
+# Journal codes for categories (labels kept by the audit app).
+CATEGORY_CREATED = getattr(AuditAction, "CATEGORY_CREATED", "category.created")
+CATEGORY_UPDATED = getattr(AuditAction, "CATEGORY_UPDATED", "category.updated")
+CATEGORY_DELETED = getattr(AuditAction, "CATEGORY_DELETED", "category.deleted")
+
+
+class FrenchNotFoundMixin:
+    """« Ce cours est introuvable… » instead of Django's « No Course matches the given query. »"""
+
+    not_found_message = "Élément introuvable."
+
+    def get_object(self):
+        try:
+            return super().get_object()
+        except Http404:
+            raise NotFound(self.not_found_message)
+
+
+def _record_course_status(user, course, old_status) -> None:
+    if course.status != old_status:
+        record(user, AuditAction.COURSE_STATUS_CHANGED, target_type="course",
+               target_id=course.id, target_label=course.title, old=old_status, new=course.status)
+
+
 # --------------------------------------------------------------------------- #
 # Categories (admin-managed; public read)
 # --------------------------------------------------------------------------- #
-class CategoryViewSet(viewsets.ModelViewSet):
+def _yes_no(value) -> str:
+    return "oui" if value else "non"
+
+
+class CategoryViewSet(FrenchNotFoundMixin, viewsets.ModelViewSet):
+    not_found_message = "Cette catégorie est introuvable : elle a peut-être été supprimée."
     queryset = Category.objects.all()
     serializer_class = CategorySerializer
     search_fields = ["name"]
@@ -95,12 +126,28 @@ class CategoryViewSet(viewsets.ModelViewSet):
                 qs = qs.filter(is_active=True)
         return qs
 
+    def perform_create(self, serializer):
+        category = serializer.save()
+        record(self.request.user, CATEGORY_CREATED, target_type="category",
+               target_id=category.id, target_label=category.name)
+
     def perform_update(self, serializer):
         # Courses store their category by name: carry a rename over to them.
-        old_name = serializer.instance.name
+        before = serializer.instance
+        old = {"Nom": before.name, "Description": before.description or "",
+               "Visible dans le catalogue": _yes_no(before.is_active)}
+        old_name = before.name
         category = serializer.save()
+        renamed = 0
         if category.name != old_name:
-            Course.objects.filter(category=old_name).update(category=category.name)
+            renamed = Course.objects.filter(category=old_name).update(category=category.name)
+        new = {"Nom": category.name, "Description": category.description or "",
+               "Visible dans le catalogue": _yes_no(category.is_active)}
+        changes = {k: {"old": old[k], "new": new[k]} for k in old if old[k] != new[k]}
+        if changes:
+            record(self.request.user, CATEGORY_UPDATED, target_type="category",
+                   target_id=category.id, target_label=category.name,
+                   changes=changes, courses_renamed=renamed)
 
     def destroy(self, request, *args, **kwargs):
         category = self.get_object()
@@ -111,19 +158,21 @@ class CategoryViewSet(viewsets.ModelViewSet):
                            "ou désactivez-la plutôt que de la supprimer."},
                 status=status.HTTP_409_CONFLICT,
             )
+        record(request.user, CATEGORY_DELETED, target_type="category",
+               target_id=category.id, target_label=category.name)
         return super().destroy(request, *args, **kwargs)
 
 
 # --------------------------------------------------------------------------- #
 # Courses
 # --------------------------------------------------------------------------- #
-class CourseViewSet(viewsets.ModelViewSet):
+class CourseViewSet(FrenchNotFoundMixin, viewsets.ModelViewSet):
+    not_found_message = "Ce cours est introuvable : il a peut-être été supprimé."
     queryset = Course.objects.select_related("instructor", "instructor__role").all()
 
+    # list and retrieve are public (catalogue): see get_permissions.
     permission_map = {
-        "list": "view_any_course_listing",
         "create": "create_course",
-        "retrieve": "view_course_detail",
         "update": "edit_own_course",
         "partial_update": "edit_own_course",
         "destroy": "delete_own_course",
@@ -136,7 +185,8 @@ class CourseViewSet(viewsets.ModelViewSet):
     }
 
     filterset_fields = ["status", "category", "level", "is_free"]
-    search_fields = ["title", "description", "category"]
+    # Catalogue search: title, descriptions, category and trainer's name.
+    search_fields = ["title", "short_description", "description", "category", "instructor__name"]
     ordering_fields = ["created_at", "updated_at", "title", "price"]
 
     def get_serializer_class(self):
@@ -172,9 +222,10 @@ class CourseViewSet(viewsets.ModelViewSet):
         # Drafts are hidden from the public, but students already enrolled
         # keep their access when the instructor unpublishes the course.
         if course.status != CourseStatus.PUBLISHED and level == access.OUTLINE:
-            raise NotFound()
+            raise NotFound(self.not_found_message)
         data = CourseDetailSerializer(course, context=self.get_serializer_context()).data
-        return Response(access.redact_course(data, level))
+        readable = access.readable_quizzes(request.user, course, level)
+        return Response(access.redact_course(data, level, readable))
 
     # --- Custom create / update / destroy with ownership semantics ---
     def perform_create(self, serializer):
@@ -192,12 +243,20 @@ class CourseViewSet(viewsets.ModelViewSet):
         kwargs["partial"] = True
         return super().update(request, *args, **kwargs)
 
+    def perform_update(self, serializer):
+        old_status = serializer.instance.status
+        course = serializer.save()
+        _record_course_status(self.request.user, course, old_status)
+
     def destroy(self, request, *args, **kwargs):
         course = self.get_object()
         perm_helpers.assert_can_edit_course(request.user, course)
         error = course_services.delete_error(course)
         if error:
             return Response({"detail": error}, status=status.HTTP_409_CONFLICT)
+        record(request.user, AuditAction.COURSE_DELETED, target_type="course",
+               target_id=course.id, target_label=course.title,
+               instructor=getattr(course.instructor, "email", ""))
         return super().destroy(request, *args, **kwargs)
 
     # --- Custom actions ---
@@ -208,8 +267,10 @@ class CourseViewSet(viewsets.ModelViewSet):
         error = course_services.publish_error(course)
         if error:
             return Response({"detail": error}, status=status.HTTP_400_BAD_REQUEST)
+        old_status = course.status
         course.status = CourseStatus.PUBLISHED
         course.save(update_fields=["status", "updated_at"])
+        _record_course_status(request.user, course, old_status)
         return Response(CourseDetailSerializer(course).data)
 
     @action(detail=False, methods=["get"], url_path="instructor/me")
@@ -237,7 +298,8 @@ class CourseViewSet(viewsets.ModelViewSet):
             level = access.assert_can_view_content(request.user, course)
             qs = course.sections.all()
             data = CourseSectionSerializer(qs, many=True).data
-            return Response([access.redact_section(d, level) for d in data])
+            readable = access.readable_quizzes(request.user, course, level)
+            return Response([access.redact_section(d, level, readable) for d in data])
 
         # POST -> create section
         self.action = "create_section"
@@ -255,11 +317,13 @@ class CourseViewSet(viewsets.ModelViewSet):
 # Sections — detail / update / delete
 # --------------------------------------------------------------------------- #
 class CourseSectionViewSet(
+    FrenchNotFoundMixin,
     mixins.RetrieveModelMixin,
     mixins.UpdateModelMixin,
     mixins.DestroyModelMixin,
     viewsets.GenericViewSet,
 ):
+    not_found_message = "Cette section est introuvable : elle a peut-être été supprimée."
     queryset = CourseSection.objects.select_related("course", "test").prefetch_related("lessons")
 
     permission_map = {
@@ -285,7 +349,8 @@ class CourseSectionViewSet(
     def retrieve(self, request, *args, **kwargs):
         section = self.get_object()
         level = access.assert_can_view_content(request.user, section.course)
-        return Response(access.redact_section(CourseSectionSerializer(section).data, level))
+        readable = access.readable_quizzes(request.user, section.course, level)
+        return Response(access.redact_section(CourseSectionSerializer(section).data, level, readable))
 
     def update(self, request, *args, **kwargs):
         perm_helpers.assert_can_edit_section(request.user, self.get_object())
@@ -323,7 +388,8 @@ class CourseSectionViewSet(
             test_obj = getattr(section, "test", None)
             if not test_obj:
                 return Response({}, status=status.HTTP_200_OK)
-            return Response(access.redact_test(CourseTestSerializer(test_obj).data, level))
+            readable = access.readable_quizzes(request.user, section.course, level)
+            return Response(access.redact_test(CourseTestSerializer(test_obj).data, level, readable))
 
         _require(request, self, "create_course_test")
         perm_helpers.assert_can_edit_section(request.user, section)
@@ -337,11 +403,13 @@ class CourseSectionViewSet(
 # Lessons
 # --------------------------------------------------------------------------- #
 class CourseLessonViewSet(
+    FrenchNotFoundMixin,
     mixins.RetrieveModelMixin,
     mixins.UpdateModelMixin,
     mixins.DestroyModelMixin,
     viewsets.GenericViewSet,
 ):
+    not_found_message = "Cette leçon est introuvable : elle a peut-être été supprimée."
     queryset = CourseLesson.objects.select_related("section", "section__course").all()
     serializer_class = CourseLessonSerializer
 
@@ -386,11 +454,13 @@ def _test_level(user, test_obj) -> str:
 
 
 class CourseTestViewSet(
+    FrenchNotFoundMixin,
     mixins.RetrieveModelMixin,
     mixins.UpdateModelMixin,
     mixins.DestroyModelMixin,
     viewsets.GenericViewSet,
 ):
+    not_found_message = "Ce quiz est introuvable : il a peut-être été supprimé."
     queryset = CourseTest.objects.select_related("section", "section__course").prefetch_related("questions")
     serializer_class = CourseTestSerializer
 
@@ -411,7 +481,8 @@ class CourseTestViewSet(
     def retrieve(self, request, *args, **kwargs):
         test_obj = self.get_object()
         level = _test_level(request.user, test_obj)
-        return Response(access.redact_test(CourseTestSerializer(test_obj).data, level))
+        readable = access.readable_quizzes(request.user, test_obj.section.course, level) if test_obj.section_id else ()
+        return Response(access.redact_test(CourseTestSerializer(test_obj).data, level, readable))
 
     def update(self, request, *args, **kwargs):
         perm_helpers.assert_can_edit_test(request.user, self.get_object())
@@ -427,6 +498,7 @@ class CourseTestViewSet(
         if request.method == "GET":
             _require(request, self, "view_test_questions")
             level = _test_level(request.user, test_obj)
+            access.assert_can_read_questions(request.user, test_obj, level)
             data = TestQuestionSerializer(test_obj.questions.all(), many=True).data
             return Response([access.redact_question(q, level) for q in data])
 
@@ -442,11 +514,13 @@ class CourseTestViewSet(
 # Questions
 # --------------------------------------------------------------------------- #
 class TestQuestionViewSet(
+    FrenchNotFoundMixin,
     mixins.RetrieveModelMixin,
     mixins.UpdateModelMixin,
     mixins.DestroyModelMixin,
     viewsets.GenericViewSet,
 ):
+    not_found_message = "Cette question est introuvable : elle a peut-être été supprimée."
     queryset = TestQuestion.objects.select_related("test", "test__section", "test__section__course").all()
     serializer_class = TestQuestionSerializer
 
@@ -472,6 +546,7 @@ class TestQuestionViewSet(
     def retrieve(self, request, *args, **kwargs):
         question = self.get_object()
         level = _test_level(request.user, question.test)
+        access.assert_can_read_questions(request.user, question.test, level)
         return Response(access.redact_question(TestQuestionSerializer(question).data, level))
 
     def update(self, request, *args, **kwargs):

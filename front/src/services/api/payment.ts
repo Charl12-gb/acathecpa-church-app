@@ -34,6 +34,8 @@ export interface PaymentResponse {
   completed_at?: string | null;
   course_title?: string | null;
   content_title?: string | null;
+  /** Paiement déjà commencé (ou déjà payé) pour cet achat, renvoyé au lieu d'un nouveau débit. */
+  reused?: boolean;
 }
 
 export interface MobileMoneyChannel {
@@ -51,6 +53,8 @@ export interface PaymentConfig {
   available: boolean;
   mobile_money: MobileMoneyChannel[];
   card: boolean;
+  /** Mode test FeexPay : numéros de test à utiliser (texte du serveur). */
+  sandbox_notice?: string | null;
 }
 
 export const getPaymentConfig = async (): Promise<PaymentConfig> => {

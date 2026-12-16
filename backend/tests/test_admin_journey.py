@@ -143,25 +143,41 @@ def test_admin_deletes_an_account_without_history(people, roles):
     assert not User.objects.filter(pk=newcomer.id).exists()
 
 
-def test_super_admin_deletes_a_professor_permanently_with_data(people):
+def test_super_admin_deletes_a_professor_only_once_his_courses_are_handed_over(people, roles):
+    # Supprimer le professeur effaçait ses cours, et avec eux les inscriptions,
+    # paiements et certificats de ses étudiants : c'est désormais refusé.
     student, prof = people["student"], people["prof"]
     course = _paid_course_with_history(prof, student)
     c = _client(people["super"])
 
     impact = c.get(f"{API}/users/{prof.id}/deletion-impact").data
-    assert impact["can_delete"] and impact["history"]["courses"] == 1 and impact["history"]["course_enrollments"] == 1
+    assert not impact["can_delete"] and impact["history"]["courses"] == 1
+    assert "Confiez d'abord ses cours à un autre professeur." in impact["reason"]
+    resp = c.delete(f"{API}/users/{prof.id}")
+    assert resp.status_code == 409 and "Confiez d'abord ses cours à un autre professeur." in resp.data["detail"]
+    assert User.objects.filter(pk=prof.id).exists() and Course.objects.filter(pk=course.id).exists()
 
+    # Cours confié à un autre professeur : la suppression passe, rien n'est perdu pour l'étudiant.
+    other = _user("prof2@acathecpa.test", roles["professor"])
+    Course.objects.filter(pk=course.id).update(instructor=other)
+    assert c.get(f"{API}/users/{prof.id}/deletion-impact").data["can_delete"] is True
     assert c.delete(f"{API}/users/{prof.id}").status_code == 200
     assert not User.objects.filter(pk=prof.id).exists()
-    assert not Course.objects.filter(pk=course.id).exists()
-    assert (Payment.objects.count(), Certificate.objects.count(), Enrollment.objects.count()) == (0, 0, 0)
-    assert User.objects.filter(pk=student.id).exists()  # the student keeps their account
+    assert Course.objects.filter(pk=course.id, instructor=other).exists()
+    assert (Payment.objects.count(), Certificate.objects.count(), Enrollment.objects.count()) == (1, 1, 1)
 
 
 def test_super_admin_deletes_a_student_permanently_with_data(people):
     student = people["student"]
     _paid_course_with_history(people["prof"], student)
-    assert _client(people["super"]).delete(f"{API}/users/{student.id}").status_code == 200
+    client = _client(people["super"])
+    # Un paiement réussi fait partie de la comptabilité (et des revenus du formateur) : refusé.
+    resp = client.delete(f"{API}/users/{student.id}")
+    assert resp.status_code == 409 and "paiements enregistrés" in resp.data["detail"]
+    assert Payment.objects.count() == 1
+    # Paiement échoué : il part avec le compte, comme ses certificats.
+    Payment.objects.update(status=PaymentStatus.FAILED)
+    assert client.delete(f"{API}/users/{student.id}").status_code == 200
     assert (Payment.objects.count(), Certificate.objects.count()) == (0, 0)
 
 
@@ -174,15 +190,23 @@ def test_nobody_deletes_their_own_account_here(people):
 # --------------------------------------------------------------------------- #
 def test_professors_without_phone_and_welcome_email(people):
     c = _client(people["admin"])
-    for email in ("p1@acathecpa.test", "p2@acathecpa.test"):
-        resp = c.post(f"{API}/professors/", {"email": email, "password": "Password123!", "name": "Prof",
-                                             "phone": "", "specialization": "Audit"}, format="json")
-        assert resp.status_code == 201, resp.data
+    # Mot de passe saisi par l'admin : aucun email (il le communique lui-même).
+    resp = c.post(f"{API}/professors/", {"email": "p1@acathecpa.test", "password": "Password123!", "name": "Prof",
+                                         "phone": "", "specialization": "Audit"}, format="json")
+    assert resp.status_code == 201, resp.data
+    assert resp.data["invitation_sent"] is False and len(mail.outbox) == 0
+    # Sans mot de passe : la même invitation que la page Utilisateurs (7 jours, page « Bienvenue ! »).
+    resp = c.post(f"{API}/professors/", {"email": "p2@acathecpa.test", "name": "Prof",
+                                         "phone": "", "specialization": "Audit"}, format="json")
+    assert resp.status_code == 201, resp.data
+    assert resp.data["invitation_sent"] is True
     assert User.objects.filter(email__in=["p1@acathecpa.test", "p2@acathecpa.test"], phone__isnull=True).count() == 2
 
     welcome = mail.outbox[-1]
-    assert welcome.to == ["p2@acathecpa.test"] and "compte formateur" in welcome.subject
-    token = welcome.body.split("reset-password?token=")[1].split()[0]
+    assert welcome.to == ["p2@acathecpa.test"] and "choisissez votre mot de passe" in welcome.subject
+    assert "compte formateur" in welcome.body and "valable 7 jours" in welcome.body
+    assert "&invitation=1" in welcome.body
+    token = welcome.body.split("reset-password?token=")[1].split("&")[0].split()[0]
     resp = APIClient().post(f"{API}/auth/reset-password", {"token": token, "new_password": "MonNouveau123!"}, format="json")
     assert resp.status_code == 200
     assert User.objects.get(email="p2@acathecpa.test").check_password("MonNouveau123!")

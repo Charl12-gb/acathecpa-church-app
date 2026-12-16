@@ -196,7 +196,13 @@ def test_instructor_sees_students_progress_and_quiz_results(prof, student, roles
     [row] = resp.data
     assert row["name"] == "Awa Koné" and row["email"] == "eleve@acathecpa.test"
     assert row["progress_percentage"] == 50.0
-    assert row["quizzes"] == [{"test_id": test.id, "title": "Quiz TVA", "attempts": 1, "best_score": 0, "passed": False}]
+    [quiz] = row["quizzes"]
+    assert {k: quiz[k] for k in ("test_id", "title", "attempts", "best_score", "passed")} == {
+        "test_id": test.id, "title": "Quiz TVA", "attempts": 1, "best_score": 0, "passed": False,
+    }
+    # Détail des tentatives (recette du 15/12) : le formateur relit chaque essai.
+    assert quiz["attempts_allowed"] == 3 and quiz["in_progress"] is False
+    assert [a["attempt_number"] for a in quiz["attempt_details"]] == [1]
     assert row["certificate_code"] is None
 
     other_prof = _user("autre@acathecpa.test", roles["professor"])
@@ -277,8 +283,10 @@ def test_each_participant_gets_own_jitsi_token(prof, student):
     pem, public_key = _rsa_pair()
     course, *_ = _course_with_quiz(prof, status=CourseStatus.PUBLISHED, is_free=True)
     Enrollment.objects.create(user=student, course=course)
+    # Salle au format généré par l'API (« live-session- » + 32 caractères hexadécimaux).
+    room = "live-session-" + "0123456789abcdef" * 2
     session = LiveSession.objects.create(course=course, host=prof, title="Direct",
-                                         scheduled_for=timezone.now(), meeting_room_name="room-1")
+                                         scheduled_for=timezone.now(), meeting_room_name=room)
 
     with override_settings(JITSI_APP_ID="vpaas-magic-cookie-1", JITSI_KID="vpaas-magic-cookie-1/abc",
                            JITSI_PRIVATE_KEY=pem, JITSI_JWT="static-shared-token"):
@@ -295,4 +303,4 @@ def test_each_participant_gets_own_jitsi_token(prof, student):
     assert guest_claims["context"]["user"] == {
         "id": str(student.id), "name": "Awa Koné", "email": "eleve@acathecpa.test", "moderator": "false",
     }
-    assert guest_claims["room"] == "room-1"
+    assert guest_claims["room"] == room

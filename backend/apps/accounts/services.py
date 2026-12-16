@@ -247,6 +247,18 @@ def send_invitation_email(user: User, invited_by: Optional[User] = None) -> bool
     )
 
 
+def welcome_account_created_by_admin(user: User, *, password_given: bool, invited_by: Optional[User] = None) -> bool:
+    """
+    Compte créé par un administrateur (pages Utilisateurs et Professeurs).
+    Sans mot de passe : l'invitation (lien valable 7 jours vers la page
+    « Bienvenue ! ») part. Avec un mot de passe saisi par l'admin : aucun lien,
+    l'admin communique lui-même le mot de passe. Renvoie True si l'invitation est partie.
+    """
+    if password_given or not user.email:
+        return False
+    return send_invitation_email(user, invited_by=invited_by)
+
+
 def send_email(
     *, subject: str, recipient: str, body: str, subtype: str = "plain",
     reply_to: Optional[str] = None,

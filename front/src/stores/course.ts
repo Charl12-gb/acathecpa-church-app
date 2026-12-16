@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import apiClient from '../services/api'
+import { getApiErrorMessage } from '../services/api/errors'
 import { CourseTest } from '../types/api'
 
 export const useCourseStore = defineStore('course', {
@@ -19,7 +20,7 @@ export const useCourseStore = defineStore('course', {
         const response = await apiClient.get(`/courses/${courseId}`)
         this.currentCourse = response.data
       } catch (err: any) {
-        this.error = err.message || 'Failed to load course'
+        this.error = getApiErrorMessage(err, "Impossible de charger ce cours.")
         throw this.error
       } finally {
         this.loading = false
@@ -35,7 +36,7 @@ export const useCourseStore = defineStore('course', {
         const response = await apiClient.get(`/courses/tests/${testId}`)
         this.currentTest = response.data
       } catch (err: any) {
-        this.error = err.message || 'Failed to load test'
+        this.error = getApiErrorMessage(err, "Impossible de charger ce quiz.")
         throw this.error
       } finally {
         this.loading = false
@@ -51,7 +52,7 @@ export const useCourseStore = defineStore('course', {
         const response = await apiClient.post(`/courses/sections/${sectionId}/tests/`, test)
         return response.data
       } catch (err: any) {
-        this.error = err.message || 'Failed to save test'
+        this.error = getApiErrorMessage(err, "Le quiz n'a pas pu être enregistré.")
         throw this.error
       } finally {
         this.loading = false
@@ -77,7 +78,7 @@ export const useCourseStore = defineStore('course', {
           })
         }
       } catch (err: any) {
-        this.error = err.message || 'Failed to mark lesson as completed'
+        this.error = getApiErrorMessage(err, "Impossible d'enregistrer la leçon.")
         throw this.error
       } finally {
         this.loading = false
@@ -93,7 +94,7 @@ export const useCourseStore = defineStore('course', {
         const response = await apiClient.post(`/courses/${courseId}/tests/${testId}/attempt`, { answers })
         return response.data
       } catch (err: any) {
-        this.error = err.message || 'Failed to submit test'
+        this.error = getApiErrorMessage(err, "Vos réponses n'ont pas pu être envoyées.")
         throw this.error
       } finally {
         this.loading = false

@@ -17,7 +17,8 @@ class AlumniSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ("id", "name", "country", "certificates_count", "formations")
+        # avatar_url : photo choisie par l'alumni dans son profil (vide : initiales).
+        fields = ("id", "name", "country", "avatar_url", "certificates_count", "formations")
 
     def get_formations(self, obj: User) -> list[str]:
         # Distinct titles of the courses the alumnus has been certified for.

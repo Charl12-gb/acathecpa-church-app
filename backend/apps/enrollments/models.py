@@ -48,6 +48,16 @@ class Enrollment(models.Model):
     test_scores = models.JSONField(default=list, blank=True)
     # [{"test_id": 1, "score": 80}, ...]
 
+    # Dernière action de l'étudiant (inscription, leçon terminée, quiz commencé
+    # ou envoyé, certificat) : « Dernière activité » et tri « Plus récents ».
+    last_activity_at = models.DateTimeField(null=True, blank=True)
+    # Quiz commencés et pas encore envoyés : le chronomètre part de started_at,
+    # même si la page est rechargée. {"<test_id>": {"started_at": "...",
+    # "answers": {"<question_id>": ...}, "saved_at": "..."}}
+    quizzes_in_progress = models.JSONField(default=dict, blank=True)
+    # Tentatives accordées en plus par le formateur : {"<test_id>": 1}
+    extra_attempts = models.JSONField(default=dict, blank=True)
+
     class Meta:
         db_table = "enrollments"
         constraints = [

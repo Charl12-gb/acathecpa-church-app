@@ -32,7 +32,7 @@
         </div>
         <div v-else class="table-responsive">
           <div v-if="loadError" class="alert alert-danger">{{ loadError }}</div>
-          <table class="table table-hover align-middle">
+          <table v-if="filtered.length" class="table table-hover align-middle">
             <thead>
               <tr>
                 <th scope="col">Nom</th>
@@ -68,7 +68,13 @@
               </tr>
             </tbody>
           </table>
-          <div v-if="!filtered.length" class="empty-state">
+          <!-- Recherche sans résultat : on ne propose pas de créer une « première » catégorie. -->
+          <div v-else-if="categories.length && search.trim()" class="empty-state empty-search">
+            <div class="empty-icon"><i class="bi bi-search"></i></div>
+            <p class="mb-3">Aucune catégorie ne correspond à « {{ search.trim() }} ».</p>
+            <button type="button" class="btn btn-cancel" @click="search = ''">Effacer la recherche</button>
+          </div>
+          <div v-else-if="!loadError" class="empty-state">
             <div class="empty-icon"><i class="bi bi-tags"></i></div>
             <h3>Aucune catégorie</h3>
             <p class="text-muted">Créez votre première catégorie.</p>
@@ -104,8 +110,8 @@
           </div>
         </div>
         <div class="modal-foot">
-          <button type="button" class="btn btn-light" @click="closeModal">Annuler</button>
-          <button type="button" class="btn btn-primary-custom" @click="save" :disabled="saving">
+          <button type="button" class="btn btn-cancel" @click="closeModal">Annuler</button>
+          <button type="button" class="btn btn-main" @click="save" :disabled="saving">
             <span v-if="saving" class="spinner-border spinner-border-sm me-2"></span>
             {{ editing ? 'Enregistrer' : 'Créer' }}
           </button>
@@ -224,6 +230,8 @@ const removeCategory = async (cat: Category) => {
 </script>
 
 <style scoped lang="scss">
+@use './admin-buttons';
+
 .categories-page { max-width: 1000px; margin: 0 auto; }
 .page-title { font-size: 1.75rem; font-weight: 700; color: #1a2332; }
 .page-subtitle { color: #6b7280; font-size: 0.95rem; }

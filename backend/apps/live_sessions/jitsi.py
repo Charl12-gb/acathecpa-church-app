@@ -8,6 +8,8 @@ whatever rights it carries are shared by everyone who joins.
 """
 from __future__ import annotations
 
+import re
+import secrets
 import time
 from pathlib import Path
 from typing import Optional
@@ -16,6 +18,18 @@ import jwt
 from django.conf import settings
 
 TOKEN_LIFETIME_SECONDS = 3 * 60 * 60
+
+# Nom de salle : toujours généré par l'API, unique et imprévisible (128 bits).
+# Jamais de caractère spécial : « * » donnerait accès à toutes les salles du compte.
+ROOM_NAME_RE = re.compile(r"^live-session-[0-9a-f]{32}$")
+
+
+def new_room_name() -> str:
+    return f"live-session-{secrets.token_hex(16)}"
+
+
+def is_valid_room_name(room: Optional[str]) -> bool:
+    return bool(room) and bool(ROOM_NAME_RE.fullmatch(room))
 
 
 def _private_key() -> str:
@@ -32,6 +46,9 @@ def per_user_tokens_enabled() -> bool:
 def token_for(user, room: str, moderator: bool) -> Optional[str]:
     if not per_user_tokens_enabled():
         return settings.JITSI_JWT or None
+    # Le jeton ne vaut que pour la salle exacte de la session.
+    if not is_valid_room_name(room):
+        raise ValueError("Nom de salle invalide pour un jeton de visioconférence.")
     now = int(time.time())
     payload = {
         "aud": "jitsi",

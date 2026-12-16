@@ -29,6 +29,7 @@ const target = computed(() => {
 })
 
 const load = async () => {
+  clearTimeout(timer)
   const id = Number(route.query.payment)
   if (!id) {
     error.value = 'Paiement introuvable.'
@@ -50,6 +51,13 @@ const load = async () => {
   }
 }
 
+// « Vérifier à nouveau » après le délai d'attente : une nouvelle série de vérifications.
+const checkAgain = () => {
+  attempts = 0
+  timedOut.value = false
+  void load()
+}
+
 onMounted(load)
 onBeforeUnmount(() => clearTimeout(timer))
 </script>
@@ -66,14 +74,26 @@ onBeforeUnmount(() => clearTimeout(timer))
             <RouterLink to="/dashboard" class="pub-btn pub-btn--outline">Mon tableau de bord</RouterLink>
           </template>
 
-          <template v-else-if="!payment || payment.status === 'pending'">
-            <span class="return-icon return-icon--pending"><span class="return-spinner" role="status"></span></span>
-            <h1 class="return-title pub-display">Vérification du paiement…</h1>
-            <p v-if="timedOut" class="return-text">
+          <!-- Délai d'attente dépassé : plus d'indicateur qui tourne -->
+          <template v-else-if="timedOut && payment?.status === 'pending'">
+            <span class="return-icon return-icon--pending"><i class="bi bi-hourglass-split" aria-hidden="true"></i></span>
+            <h1 class="return-title pub-display">Confirmation en attente</h1>
+            <p class="return-text">
               La confirmation n'est pas encore arrivée. Si votre paiement a abouti, l'accès sera débloqué
               automatiquement dans quelques minutes.
             </p>
-            <p v-else class="return-text">Nous confirmons votre paiement auprès de FeexPay.</p>
+            <div class="return-actions">
+              <button type="button" class="pub-btn pub-btn--gold" @click="checkAgain">
+                <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Vérifier à nouveau
+              </button>
+              <RouterLink to="/dashboard" class="pub-btn pub-btn--outline">Mon tableau de bord</RouterLink>
+            </div>
+          </template>
+
+          <template v-else-if="!payment || payment.status === 'pending'">
+            <span class="return-icon return-icon--pending"><span class="return-spinner" role="status"></span></span>
+            <h1 class="return-title pub-display">Vérification du paiement…</h1>
+            <p class="return-text">Nous confirmons votre paiement auprès de FeexPay.</p>
           </template>
 
           <template v-else-if="payment.status === 'completed'">
@@ -130,6 +150,13 @@ onBeforeUnmount(() => clearTimeout(timer))
 }
 .return-icon--pending {
   background: $gold-soft;
+  color: #5c4100;
+}
+.return-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
 }
 .return-spinner {
   width: 32px;

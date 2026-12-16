@@ -2,7 +2,8 @@
   <div class="container-fluid py-4" style="max-width: 1100px">
     <h1 class="h3 mb-1">Journal d'audit</h1>
     <p class="text-muted mb-4">
-      Changements de rôle, désactivations, suppressions, modération des cours et des contenus, réglages des permissions,
+      Comptes créés, modifiés ou supprimés, changements de rôle, profils des professeurs, membres de l’équipe,
+      modération des cours et des contenus, réglages des permissions, exports des abonnés,
       du plus récent au plus ancien. Le journal se consulte ; il ne se modifie pas.
     </p>
 
@@ -39,7 +40,7 @@
             <td class="text-nowrap small">{{ formatDate(e.created_at) }}</td>
             <td class="small text-break">{{ e.actor_email || '—' }}</td>
             <td>{{ actionLabel(e) }}</td>
-            <td class="small text-break">{{ e.target_label }}</td>
+            <td class="small text-break">{{ targetLabel(e) }}</td>
             <td class="small text-muted text-break">{{ describe(e) }}</td>
           </tr>
         </tbody>
@@ -54,11 +55,23 @@ import { AUDIT_ACTION_LABELS, getAuditLogs, type AuditEntry } from '../../../ser
 import { courseStatusLabel } from '../../../services/api/adminCourses';
 import { getApiErrorMessage } from '../../../services/api/errors';
 import { ROLE_LABELS } from '../../../types/api/userTypes';
+import { plural } from '../../../services/ui/plural';
 
-const HISTORY: Record<string, string> = {
-  enrollments: 'inscription(s)', payments: 'paiement(s)', certificates: 'certificat(s)', courses: 'cours',
-  course_enrollments: 'inscription(s) à ses cours', contents: 'contenu(s)', live_sessions: 'session(s)',
+/** Historique d'un compte supprimé : [singulier, pluriel]. */
+const HISTORY: Record<string, [string, string]> = {
+  enrollments: ['inscription', 'inscriptions'], payments: ['paiement', 'paiements'],
+  certificates: ['certificat', 'certificats'], courses: ['cours', 'cours'],
+  course_enrollments: ['inscription à ses cours', 'inscriptions à ses cours'],
+  contents: ['contenu', 'contenus'], live_sessions: ['session en direct', 'sessions en direct'],
 };
+const historyPart = (key: string, n: number) => {
+  const words = HISTORY[key];
+  return words ? plural(n, words[0], words[1]) : `${n} ${key}`;
+};
+
+/** Élément visé : un rôle s'affiche par son nom en français (« Étudiant », pas « student »). */
+const targetLabel = (e: AuditEntry) =>
+  e.target_type === 'role' ? `Rôle ${ROLE_LABELS[e.target_label] ?? e.target_label}` : e.target_label;
 
 const actionLabel = (e: AuditEntry) => AUDIT_ACTION_LABELS[e.action] ?? e.action_label ?? e.action;
 
@@ -85,10 +98,20 @@ const describe = (e: AuditEntry) => {
   const d = e.details || {};
   if (d.old !== undefined) return `${readable(e, d.old)} → ${readable(e, d.new)}`;
   if (d.history) {
-    const parts = Object.entries(d.history as Record<string, number>).filter(([, n]) => n).map(([k, n]) => `${n} ${HISTORY[k] ?? k}`);
+    const parts = Object.entries(d.history as Record<string, number>).filter(([, n]) => n).map(([k, n]) => historyPart(k, n));
     return parts.length ? parts.join(', ') : 'aucun historique';
   }
-  if (d.permission) return d.type ? `${d.permission} (${d.type === 'Add' ? 'accordée' : 'retirée'})` : d.permission;
+  if (d.permission) {
+    // Libellé français (« Créer un contenu »), jamais le code interne.
+    const title = d.permission_title || d.permission;
+    return d.type ? `« ${title} » (${d.type === 'Add' ? 'accordée' : 'retirée'})` : `« ${title} »`;
+  }
+  if (e.action === 'users.newsletter_exported' && typeof d.count === 'number') {
+    return plural(d.count, 'abonné exporté', 'abonnés exportés');
+  }
+  if (e.action === 'course.quiz_attempt_granted' && typeof d.attempts_allowed === 'number') {
+    return `${plural(d.attempts_allowed, 'tentative autorisée', 'tentatives autorisées')} en tout`;
+  }
   if (d.instructor) return `Formateur : ${d.instructor}`;
   if (d.author) return `Auteur : ${d.author}`;
   if (d.role) return `Rôle : ${ROLE_LABELS[d.role] ?? d.role}`;

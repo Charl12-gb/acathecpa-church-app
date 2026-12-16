@@ -7,6 +7,7 @@ import { useStudentDashboardStore } from '../../../stores/studentDashboardStore'
 import { Chart as ChartJS, ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, Title } from 'chart.js'
 import { Doughnut, Line } from 'vue-chartjs'
 import { imageOrPlaceholder, fallbackImage } from '../../../services/ui/media'
+import { plural } from '../../../services/ui/plural'
 
 // Register Chart.js components
 ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, Title)
@@ -65,6 +66,11 @@ const formatMinutes = (minutes: number | null | undefined): string => {
   return rest ? `${hours} h ${String(rest).padStart(2, '0')}` : `${hours} h`;
 };
 
+// Cours en cours (avec « Continuer ») et cours terminés (avec « Revoir ») séparés.
+const isFinished = (course: { progress: number; completed?: boolean }) => !!course.completed || course.progress >= 100
+const inProgressCourses = computed(() => enrolledCourses.value.filter(course => !isFinished(course)))
+const finishedCourses = computed(() => enrolledCourses.value.filter(isFinished))
+
 const formatDate = (value: string | null | undefined): string =>
   value ? new Date(value).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) : '—';
 
@@ -117,7 +123,7 @@ const getRecommendedInstructor = (course: any): string => {
 /** « 4 leçons · 2 h 30 » d'après les leçons réelles du cours. */
 const getRecommendedLength = (course: any): string => {
   const count = Number(course?.lessons_count || 0);
-  const parts = [`${count} leçon${count > 1 ? 's' : ''}`];
+  const parts = [plural(count, 'leçon')];
   if (course?.duration_minutes) parts.push(formatMinutes(course.duration_minutes));
   return parts.join(' · ');
 };
@@ -134,8 +140,11 @@ export default {
   <div>
     <!-- Loading and Error States -->
     <div v-if="isLoading" class="alert alert-info">Chargement de votre tableau de bord...</div>
-    <div v-if="error" class="alert alert-danger">
-      {{ error }}
+    <div v-if="error" class="alert alert-danger d-flex flex-wrap align-items-center gap-2" role="alert">
+      <span class="me-auto">{{ error }}</span>
+      <button type="button" class="btn btn-sm btn-outline-danger" @click="studentDashboardStore.loadAllStudentDashboardData()">
+        Réessayer
+      </button>
     </div>
 
     <!-- Stats Cards -->
@@ -210,36 +219,53 @@ export default {
                 Explorer les cours
               </RouterLink>
             </div>
-            
-            <div v-else class="list-group list-group-flush">
-              <div v-for="course in enrolledCourses" :key="course.id" class="list-group-item px-0 py-3">
-                <div class="d-flex">
-                  <img :src="imageOrPlaceholder(course.image_url, 'course')" :alt="course.title" class="rounded me-3 flex-shrink-0" style="width: 100px; height: 60px; object-fit: cover;" @error="fallbackImage('course')($event)">
-                  <div class="flex-grow-1 min-w-0">
-                    <h6 class="mb-1">{{ course.title }}</h6>
-                    <div class="d-flex align-items-center mb-2">
-                      <div class="progress flex-grow-1" style="height: 8px;">
-                        <div 
-                          class="progress-bar" 
-                          role="progressbar" 
-                          :style="{ width: course.progress + '%' }" 
-                          :aria-valuenow="course.progress" 
-                          aria-valuemin="0" 
-                          aria-valuemax="100"
-                        ></div>
+
+            <template v-else>
+              <p v-if="inProgressCourses.length === 0" class="text-muted mb-0">
+                Vous avez terminé tous vos cours. Bravo ! Trouvez votre prochaine formation dans le catalogue.
+              </p>
+              <div v-else class="list-group list-group-flush">
+                <div v-for="course in inProgressCourses" :key="course.id" class="list-group-item px-0 py-3">
+                  <div class="d-flex">
+                    <img :src="imageOrPlaceholder(course.image_url, 'course')" :alt="course.title" class="rounded me-3 flex-shrink-0 course-thumb" @error="fallbackImage('course')($event)">
+                    <div class="flex-grow-1 min-w-0">
+                      <h6 class="mb-1 text-break">{{ course.title }}</h6>
+                      <div class="d-flex align-items-center mb-2">
+                        <div class="progress flex-grow-1" style="height: 8px;">
+                          <div
+                            class="progress-bar"
+                            role="progressbar"
+                            :style="{ width: course.progress + '%' }"
+                            :aria-valuenow="course.progress"
+                            aria-valuemin="0"
+                            aria-valuemax="100"
+                          ></div>
+                        </div>
+                        <span class="ms-2 small text-muted">{{ percent(course.progress) }}</span>
                       </div>
-                      <span class="ms-2 small text-muted">{{ percent(course.progress) }}</span>
-                    </div>
-                    <div class="d-flex justify-content-between align-items-center gap-2">
-                      <small class="text-muted">Dernière activité : {{ formatDate(course.last_activity_timestamp) }}</small>
-                      <router-link class="btn btn-sm btn-primary" :to="`/course/${course.id}`">
-                        Continuer
-                      </router-link>
+                      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <small class="text-muted">Dernière activité : {{ formatDate(course.last_activity_timestamp) }}</small>
+                        <router-link class="btn btn-sm btn-primary" :to="`/course/${course.id}`">
+                          Continuer
+                        </router-link>
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
-            </div>
+
+              <!-- Cours terminés : à revoir quand on veut -->
+              <div v-if="finishedCourses.length" class="finished-block">
+                <h6 class="finished-title">Cours terminés</h6>
+                <div v-for="course in finishedCourses" :key="course.id" class="finished-row">
+                  <i class="bi bi-patch-check-fill text-success" aria-hidden="true"></i>
+                  <span class="finished-name text-break">{{ course.title }}</span>
+                  <router-link class="btn btn-sm btn-outline-primary" :to="`/course/${course.id}`">
+                    Revoir
+                  </router-link>
+                </div>
+              </div>
+            </template>
           </div>
         </div>
 
@@ -262,12 +288,10 @@ export default {
                 <div class="card h-100 shadow-sm recommended-card border-0">
                   <img :src="imageOrPlaceholder(course.image_url, 'course')" class="card-img-top recommended-image" :alt="course.title" @error="fallbackImage('course')($event)">
                   <div class="card-body">
-                    <div class="d-flex justify-content-between align-items-start mb-2">
-                      <h6 class="card-title mb-0 pe-2">{{ course.title }}</h6>
-                      <span v-if="course.category" class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle">
-                        {{ course.category }}
-                      </span>
-                    </div>
+                    <span v-if="course.category" class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle recommended-badge" :title="course.category">
+                      {{ course.category }}
+                    </span>
+                    <h6 class="card-title mb-2 text-break">{{ course.title }}</h6>
                     <p class="card-text small text-muted mb-3">
                       <i class="bi bi-person-circle me-1"></i> {{ getRecommendedInstructor(course) }}<br>
                       <i class="bi bi-journal-text me-1"></i> {{ getRecommendedLength(course) }}
@@ -380,6 +404,21 @@ export default {
   color: #6b7280;
   font-size: 0.85rem;
   line-height: 1.25;
+  /* Coupure entre les mots seulement (jamais « Co urs sui vis »). */
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
+}
+/* Téléphone : l'icône au-dessus du texte, pour laisser toute la largeur aux libellés. */
+@media (max-width: 575.98px) {
+  .stat-card .card-body {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+    padding: 0.85rem;
+  }
+  .stat-icon { width: 38px; height: 38px; font-size: 1.05rem; }
+  .stat-value { font-size: 1.3rem; }
 }
 .stat-value {
   font-size: 1.5rem;
@@ -410,5 +449,44 @@ export default {
 .recommended-image {
   height: 150px;
   object-fit: cover;
+}
+
+/* Catégorie longue : coupée proprement au-dessus du titre, sans l'écraser. */
+.recommended-badge {
+  display: inline-block;
+  max-width: 100%;
+  margin-bottom: 0.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.course-thumb {
+  width: 100px;
+  height: 60px;
+  object-fit: cover;
+}
+
+.finished-block {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid #e9ecef;
+}
+.finished-title {
+  font-size: 0.9rem;
+  color: #6b7280;
+  margin-bottom: 0.5rem;
+}
+.finished-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.4rem 0;
+}
+.finished-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.9rem;
 }
 </style>

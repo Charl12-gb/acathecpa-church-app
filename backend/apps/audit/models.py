@@ -22,6 +22,15 @@ class AuditAction(models.TextChoices):
     COURSE_REASSIGNED = "course.reassigned", "Cours confié à un autre formateur"
     COURSE_DELETED = "course.deleted", "Cours supprimé"
     CERTIFICATE_SETTINGS_UPDATED = "settings.certificates_updated", "Signataire des certificats modifié"
+    PROFESSOR_PROFILE_UPDATED = "professor.profile_updated", "Profil public d'un professeur modifié"
+    TEAM_MEMBER_CREATED = "team.member_created", "Membre de l'équipe ajouté"
+    TEAM_MEMBER_UPDATED = "team.member_updated", "Membre de l'équipe modifié"
+    TEAM_MEMBER_DELETED = "team.member_deleted", "Membre de l'équipe supprimé"
+    NEWSLETTER_EXPORTED = "users.newsletter_exported", "Export des abonnés aux actualités"
+    CATEGORY_CREATED = "category.created", "Catégorie de cours créée"
+    CATEGORY_UPDATED = "category.updated", "Catégorie de cours modifiée"
+    CATEGORY_DELETED = "category.deleted", "Catégorie de cours supprimée"
+    COURSE_QUIZ_ATTEMPT_GRANTED = "course.quiz_attempt_granted", "Tentative supplémentaire accordée à un test"
 
 
 class AuditLog(models.Model):

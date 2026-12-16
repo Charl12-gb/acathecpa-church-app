@@ -60,7 +60,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { RouterLink } from 'vue-router'
-import { getTeamMembers, deleteTeamMember } from '../../../services/api/team'
+import { getAllTeamMembers, deleteTeamMember } from '../../../services/api/team'
 import { resolveMediaUrl } from '../../../services/api/upload'
 import type { TeamMember } from '../../../types/api'
 import { getApiErrorMessage } from '../../../services/api/errors'
@@ -80,7 +80,8 @@ const fetchMembers = async () => {
   isLoading.value = true
   loadError.value = ''
   try {
-    members.value = await getTeamMembers()
+    // Tous les membres, y compris ceux masqués sur l'accueil.
+    members.value = await getAllTeamMembers()
   } catch (err) {
     loadError.value = getApiErrorMessage(err, 'Impossible de charger les membres de l’équipe.')
   } finally {

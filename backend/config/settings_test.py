@@ -45,3 +45,7 @@ FEEXPAY_SHOP_ID = "shop-unit"
 FEEXPAY_WEBHOOK_SECRET = ""
 FEEXPAY_WEBHOOK_TOKEN = ""
 FEEXPAY_SANDBOX = True
+
+# Cache en mémoire : chaque test repart d'un cache vide (conftest.py), sans
+# fichiers sur disque.
+CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}

@@ -43,13 +43,15 @@
         </template>
 
         <span v-if="podcast.author" class="meta-chip">
-          <span class="meta-avatar" aria-hidden="true">{{ initials(podcast.author.name) }}</span>
+          <img v-if="podcast.author.avatar_url" class="meta-avatar meta-avatar--photo"
+               :src="resolveMediaUrl(podcast.author.avatar_url)" alt="" />
+          <span v-else class="meta-avatar" aria-hidden="true">{{ initials(podcast.author.name) }}</span>
           <span><span class="visually-hidden">Auteur : </span>{{ podcast.author.name }}</span>
         </span>
         <span class="meta-chip">
           <i class="bi bi-calendar3" aria-hidden="true"></i>
           <span class="visually-hidden">Publié le </span>
-          <time :datetime="podcast.created_at">{{ formatDate(podcast.created_at) }}</time>
+          <time :datetime="publishedOn">{{ formatDate(publishedOn) }}</time>
         </span>
         <span v-if="isPremium" class="meta-chip meta-chip--gold">
           <i class="bi bi-star-fill" aria-hidden="true"></i> Premium · {{ priceLabel }}
@@ -117,32 +119,44 @@
                   <span v-for="n in 28" :key="n" :style="eqBarStyle(n)"></span>
                 </div>
                 <audio
+                  v-if="audioUrl"
+                  :src="audioUrl"
                   controls
                   class="episode-audio"
                   @play="playing = true"
                   @pause="playing = false"
                   @ended="playing = false"
                 >
-                  <source :src="mediaUrl" type="audio/mpeg" />
                   Votre navigateur ne peut pas lire ce fichier audio.
                 </audio>
+                <p v-else class="pub-alert pub-alert--info media-missing" role="status">
+                  <i class="bi bi-info-circle" aria-hidden="true"></i><span>{{ MEDIA_MISSING.audio }}</span>
+                </p>
               </div>
             </div>
 
             <!-- Lecteur vidéo -->
-            <div v-else-if="podcast.format === 'video'" class="media-frame pub-rise">
-              <iframe
-                :src="mediaUrl"
-                :title="podcast.title"
-                allowfullscreen
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              ></iframe>
+            <div v-else-if="podcast.format === 'video'" class="pub-rise">
+              <div v-if="video.kind === 'embed'" class="media-frame">
+                <iframe
+                  :src="video.src"
+                  :title="podcast.title"
+                  allowfullscreen
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                ></iframe>
+              </div>
+              <div v-else-if="video.kind === 'file'" class="media-frame">
+                <video :src="video.src" controls preload="metadata" :aria-label="podcast.title"></video>
+              </div>
+              <p v-else class="pub-alert pub-alert--info media-missing" role="status">
+                <i class="bi bi-info-circle" aria-hidden="true"></i><span>{{ MEDIA_MISSING.video }}</span>
+              </p>
             </div>
 
             <!-- Notes de l'épisode -->
             <div v-if="pData.content_body || podcast.content" v-reveal class="episode-notes">
               <h2 class="notes-title">Notes de l'épisode</h2>
-              <div class="podcast-content pub-prose" v-html="pData.content_body || podcast.content"></div>
+              <div class="podcast-content pub-prose" v-html="safeContentHtml(pData.content_body || podcast.content)"></div>
             </div>
           </template>
 
@@ -182,6 +196,8 @@ import PaymentModal, { type PaymentTarget } from '../../components/payment/Payme
 import PageHero from '../../components/layout/PageHero.vue'
 import { vReveal } from '../../directives/reveal'
 import { PLACEHOLDER_IMAGES, formatLabel } from '../../services/ui/media'
+import { resolveMediaUrl } from '../../services/api/upload'
+import { safeContentHtml, uploadedFileUrl, contentVideo, AUDIO_EXTENSIONS } from '../../services/ui/safeHtml'
 
 const route = useRoute()
 const router = useRouter()
@@ -205,10 +221,21 @@ const isPremium = computed(() => !!(podcast.value?.is_premium ?? podcast.value?.
 const priceNumber = computed(() => Math.round(podcast.value?.price ?? 0).toLocaleString('fr-FR'))
 const priceLabel = computed(() => `${priceNumber.value} XOF`)
 const mediaUrl = computed(() => podcast.value?.media_url || podcast.value?.mediaUrl || '')
-// Le média d'un podcast est un fichier audio ou une vidéo, pas une image :
-// on ne l'utilise comme couverture que s'il s'agit bien d'une image.
-const coverImage = computed(() =>
-  /\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i.test(mediaUrl.value) ? mediaUrl.value : PLACEHOLDER_IMAGES.podcast)
+// Le média ne sert que s'il est sûr (fichier de la plateforme, YouTube ou Vimeo).
+const audioUrl = computed(() => uploadedFileUrl(mediaUrl.value, AUDIO_EXTENSIONS))
+const video = computed(() => contentVideo(mediaUrl.value))
+const MEDIA_MISSING = {
+  video: 'La vidéo n’est pas disponible pour le moment.',
+  audio: 'Le fichier audio n’est pas disponible pour le moment.',
+}
+// L'image de couverture choisie par l'auteur. Le média d'un podcast est un son ou une
+// vidéo : il ne sert de couverture que s'il s'agit d'une image (anciens contenus).
+const coverImage = computed(() => {
+  if (podcast.value?.cover_url) return resolveMediaUrl(podcast.value.cover_url)
+  return /\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i.test(mediaUrl.value) ? mediaUrl.value : PLACEHOLDER_IMAGES.podcast
+})
+// Date affichée : celle de la publication, pas de la création.
+const publishedOn = computed(() => podcast.value?.published_at || podcast.value?.created_at || '')
 const showCover = computed(() => coverImage.value !== PLACEHOLDER_IMAGES.podcast && !coverBroken.value)
 // « Podcast », ou « Podcast · Vidéo » pour un épisode filmé.
 const eyebrow = computed(() =>
@@ -334,6 +361,9 @@ onMounted(() => {
   font-family: $display;
   font-size: 12px;
   font-weight: 700;
+}
+.meta-avatar--photo {
+  object-fit: cover;
 }
 .meta-chip--gold {
   border-color: rgba($gold, 0.4);
@@ -580,12 +610,16 @@ onMounted(() => {
   border-radius: 24px;
   background: $night;
   box-shadow: 0 30px 60px -36px rgba($night, 0.55);
-  iframe {
+  iframe,
+  video {
     display: block;
     width: 100%;
     height: 100%;
     border: 0;
   }
+}
+.media-missing {
+  margin: 0;
 }
 
 /* ═════ Notes de l'épisode (texte saisi dans l'éditeur) ═════ */

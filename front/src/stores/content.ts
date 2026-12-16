@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import apiClient from '../services/api'
+import { getApiErrorMessage } from '../services/api/errors'
 
 export interface Content {
   id: number
@@ -14,16 +15,22 @@ export interface Content {
   // Names actually sent by the API (snake_case).
   content_body?: string | null
   media_url?: string | null
+  /** Image de couverture téléversée (cartes et haut de la page publique). */
+  cover_url?: string | null
   is_premium?: boolean
   price?: number | null
   author: {
     id: number
     name: string
+    /** Photo publique de l'auteur, s'il en a mis une. */
+    avatar_url?: string | null
   }
   status: 'draft' | 'published'
   tags: string[]
   created_at: string
   updated_at: string
+  /** Première mise en ligne : date affichée aux lecteurs et ordre des listes. */
+  published_at?: string | null
 }
 
 export const useContentStore = defineStore('content', () => {
@@ -40,9 +47,10 @@ export const useContentStore = defineStore('content', () => {
     try {
       const response = await apiClient.get(`/contents/${type ? `?type=${type}` : ''}`)
       return response.data
-    } catch (err: any) {
-      error.value = err.message || 'Failed to load contents'
-      throw error.value
+    } catch (err) {
+      // The original error is rethrown: pages explain it in French with getApiErrorMessage.
+      error.value = getApiErrorMessage(err, 'Une erreur est survenue. Réessayez dans un instant.')
+      throw err
     } finally {
       loading.value = false
     }
@@ -57,9 +65,10 @@ export const useContentStore = defineStore('content', () => {
       const response = await apiClient.get(`/contents/${contentId}`)
       currentContent.value = response.data
       return response.data
-    } catch (err: any) {
-      error.value = err.message || 'Failed to load content'
-      throw error.value
+    } catch (err) {
+      // The original error is rethrown: pages explain it in French with getApiErrorMessage.
+      error.value = getApiErrorMessage(err, 'Une erreur est survenue. Réessayez dans un instant.')
+      throw err
     } finally {
       loading.value = false
     }
@@ -75,9 +84,9 @@ export const useContentStore = defineStore('content', () => {
         ? await apiClient.put(`/contents/${contentId}`, payload)
         : await apiClient.post('/contents/', payload)
       return response.data
-    } catch (err: any) {
-      error.value = err.message || 'Failed to save content'
-      // The original error is rethrown: pages explain it with getApiErrorMessage.
+    } catch (err) {
+      // The original error is rethrown: pages explain it in French with getApiErrorMessage.
+      error.value = getApiErrorMessage(err, 'Une erreur est survenue. Réessayez dans un instant.')
       throw err
     } finally {
       loading.value = false
@@ -91,9 +100,9 @@ export const useContentStore = defineStore('content', () => {
     
     try {
       await apiClient.delete(`/contents/${contentId}`)
-    } catch (err: any) {
-      error.value = err.message || 'Failed to delete content'
-      // The original error is rethrown: pages explain it with getApiErrorMessage.
+    } catch (err) {
+      // The original error is rethrown: pages explain it in French with getApiErrorMessage.
+      error.value = getApiErrorMessage(err, 'Une erreur est survenue. Réessayez dans un instant.')
       throw err
     } finally {
       loading.value = false
@@ -109,9 +118,10 @@ export const useContentStore = defineStore('content', () => {
       const response = await apiClient.get('/contents/user')
       userContents.value = response.data
       return response.data
-    } catch (err: any) {
-      error.value = err.message || 'Failed to load user contents'
-      throw error.value
+    } catch (err) {
+      // The original error is rethrown: pages explain it in French with getApiErrorMessage.
+      error.value = getApiErrorMessage(err, 'Une erreur est survenue. Réessayez dans un instant.')
+      throw err
     } finally {
       loading.value = false
     }
@@ -125,9 +135,9 @@ export const useContentStore = defineStore('content', () => {
     try {
       const response = await apiClient.post(`/contents/${contentId}/publish`)
       return response.data
-    } catch (err: any) {
-      error.value = err.message || 'Failed to publish content'
-      // The original error is rethrown: pages explain it with getApiErrorMessage.
+    } catch (err) {
+      // The original error is rethrown: pages explain it in French with getApiErrorMessage.
+      error.value = getApiErrorMessage(err, 'Une erreur est survenue. Réessayez dans un instant.')
       throw err
     } finally {
       loading.value = false

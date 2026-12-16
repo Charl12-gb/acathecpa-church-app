@@ -15,14 +15,14 @@
       <label for="contents-search" class="visually-hidden">Rechercher</label>
       <input id="contents-search" v-model.trim="q" class="form-control" style="max-width: 280px" placeholder="Titre, auteur ou email">
       <label for="contents-status" class="visually-hidden">Statut</label>
-      <select id="contents-status" v-model="status" class="form-select" style="max-width: 180px" @change="load">
+      <select id="contents-status" v-model="status" class="form-select filter-select" @change="load">
         <option value="">Tous les statuts</option>
         <option value="published">Publiés</option>
         <option value="draft">Brouillons</option>
       </select>
       <label for="contents-type" class="visually-hidden">Type</label>
-      <select id="contents-type" v-model="type" class="form-select" style="max-width: 180px" @change="load">
-        <option value="">Articles et podcasts</option>
+      <select id="contents-type" v-model="type" class="form-select filter-select" @change="load">
+        <option value="">Tous les types</option>
         <option value="article">Articles</option>
         <option value="podcast">Podcasts</option>
       </select>
@@ -59,7 +59,7 @@
             <td class="status-cell">
               <label :for="`status-${c.id}`" class="visually-hidden">Statut de {{ c.title }}</label>
               <select :id="`status-${c.id}`" class="form-select form-select-sm" :value="c.status"
-                :disabled="busyId === c.id" @change="changeStatus(c, ($event.target as HTMLSelectElement).value)">
+                :disabled="busyId === c.id" @change="changeStatus(c, $event.target as HTMLSelectElement)">
                 <option value="draft">Brouillon</option>
                 <option value="published">Publié</option>
               </select>
@@ -82,9 +82,12 @@
       <div class="del-dialog" role="dialog" aria-modal="true" aria-labelledby="content-del-title">
         <h5 id="content-del-title">Supprimer « {{ toDelete.title }} » ?</h5>
         <p class="text-muted">Le contenu de {{ toDelete.author_name || 'cet auteur' }} sera supprimé définitivement.</p>
-        <div class="d-flex justify-content-end gap-2">
-          <button type="button" class="btn btn-light" @click="toDelete = null">Annuler</button>
-          <button type="button" class="btn btn-danger" :disabled="busyId === toDelete.id" @click="confirmDelete">Supprimer</button>
+        <p v-if="deleteError" class="alert alert-danger small mb-3" role="alert">{{ deleteError }}</p>
+        <div class="d-flex flex-wrap justify-content-end gap-2">
+          <button type="button" class="btn btn-cancel" @click="closeDelete">{{ deleteError ? 'Fermer' : 'Annuler' }}</button>
+          <button v-if="deleteError && toDelete.status === 'published'" type="button" class="btn btn-unpublish"
+            :disabled="busyId === toDelete.id" @click="unpublishInstead">Dépublier</button>
+          <button v-if="!deleteError" type="button" class="btn btn-danger" :disabled="busyId === toDelete.id" @click="confirmDelete">Supprimer</button>
         </div>
       </div>
     </div>
@@ -95,7 +98,7 @@
 import { onMounted, ref } from 'vue';
 import { getAllContentsForAdmin, updateContentStatus, deleteContent, type AdminContentRow } from '../../../services/api/content';
 import { getApiErrorMessage } from '../../../services/api/errors';
-import { notifySuccess } from '../../../services/ui/feedback';
+import { notifyError, notifySuccess } from '../../../services/ui/feedback';
 
 const FORMATS: Record<string, string> = { text: 'texte', audio: 'audio', video: 'vidéo', pdf: 'PDF' };
 
@@ -107,8 +110,14 @@ const status = ref('');
 const type = ref('');
 const busyId = ref<number | null>(null);
 const toDelete = ref<AdminContentRow | null>(null);
+// Refus de l'API (contenu déjà acheté…), affiché dans la fenêtre de suppression.
+const deleteError = ref('');
 
-const formatDate = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { dateStyle: 'medium' });
+// Jamais « Invalid Date » : une date absente ou illisible ne s'affiche pas.
+const formatDate = (iso?: string | null) => {
+  const date = iso ? new Date(iso) : null;
+  return date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString('fr-FR', { dateStyle: 'medium' }) : '—';
+};
 const publicLink = (c: AdminContentRow) => (c.type === 'podcast' ? `/podcasts/${c.id}` : `/articles/${c.id}`);
 const apiError = (err: unknown, fallback: string) => getApiErrorMessage(err, fallback);
 
@@ -123,21 +132,25 @@ const load = async () => {
   }
 };
 
-const changeStatus = async (c: AdminContentRow, next: string) => {
+const changeStatus = async (c: AdminContentRow, select: HTMLSelectElement) => {
+  const next = select.value as AdminContentRow['status'];
   busyId.value = c.id;
   try {
-    const updated = await updateContentStatus(c.id, next as AdminContentRow['status']);
-    c.status = updated.status;
-    c.updated_at = updated.updated_at;
-    notifySuccess(updated.status === 'published' ? 'Contenu publié.' : 'Contenu repassé en brouillon.');
+    const updated = await updateContentStatus(c.id, next);
+    c.status = updated.status ?? next;
+    if (updated.updated_at) c.updated_at = updated.updated_at;
+    notifySuccess(c.status === 'published' ? 'Contenu publié.' : 'Contenu repassé en brouillon.');
   } catch (err: any) {
-    error.value = apiError(err, 'Le statut n\'a pas pu être modifié.');
+    // Refusé : la liste revient à l'ancien statut.
+    select.value = c.status;
+    notifyError(apiError(err, 'Le statut n\'a pas pu être modifié.'));
   } finally {
     busyId.value = null;
   }
 };
 
-const askDelete = (c: AdminContentRow) => { toDelete.value = c; };
+const askDelete = (c: AdminContentRow) => { deleteError.value = ''; toDelete.value = c; };
+const closeDelete = () => { toDelete.value = null; deleteError.value = ''; };
 
 const confirmDelete = async () => {
   const target = toDelete.value;
@@ -146,10 +159,28 @@ const confirmDelete = async () => {
   try {
     await deleteContent(target.id);
     contents.value = contents.value.filter(c => c.id !== target.id);
-    toDelete.value = null;
+    closeDelete();
     notifySuccess('Contenu supprimé.');
   } catch (err: any) {
-    error.value = apiError(err, 'Le contenu n\'a pas pu être supprimé.');
+    deleteError.value = apiError(err, 'Le contenu n\'a pas pu être supprimé.');
+  } finally {
+    busyId.value = null;
+  }
+};
+
+// Contenu déjà acheté : on propose de le retirer du site à la place.
+const unpublishInstead = async () => {
+  const target = toDelete.value;
+  if (!target) return;
+  busyId.value = target.id;
+  try {
+    const updated = await updateContentStatus(target.id, 'draft');
+    target.status = updated.status ?? 'draft';
+    if (updated.updated_at) target.updated_at = updated.updated_at;
+    closeDelete();
+    notifySuccess('Contenu dépublié : il n\'apparaît plus sur le site.');
+  } catch (err: any) {
+    deleteError.value = apiError(err, 'Le contenu n\'a pas pu être dépublié.');
   } finally {
     busyId.value = null;
   }
@@ -194,4 +225,14 @@ onMounted(load);
   width: 100%;
   max-width: 460px;
 }
+/* Annuler neutre, Supprimer en rouge (le style global des boutons les rendait identiques). */
+.del-dialog .btn { border-radius: 8px; padding: 0.45rem 1rem; font-weight: 600; box-shadow: none; transform: none; }
+.del-dialog .btn-cancel { background: #fff; color: #374151; border: 1px solid #d1d5db; }
+.del-dialog .btn-cancel:hover { background: #f3f4f6; color: #111827; }
+.del-dialog .btn-danger { background: #dc2626; color: #fff; border: 1px solid #dc2626; }
+.del-dialog .btn-danger:hover:not(:disabled) { background: #b91c1c; border-color: #b91c1c; }
+.del-dialog .btn-unpublish { background: #fff; color: #2453a7; border: 1px solid #c7d7f2; }
+.del-dialog .btn-unpublish:hover:not(:disabled) { background: #eef4ff; }
+/* Filtres : largeur suffisante pour « Tous les statuts », « Tous les types ». */
+.filter-select { width: auto; min-width: 170px; max-width: 220px; }
 </style>

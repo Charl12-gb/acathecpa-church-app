@@ -13,18 +13,45 @@ from .models import LiveSession, LiveSessionStatus
 PAST_TOLERANCE = timedelta(minutes=5)
 PAST_DATE_MESSAGE = "La date et l'heure de la session sont déjà passées : choisissez un moment à venir."
 
+# Durée d'une session : mêmes bornes que les formulaires (création, modification, reprogrammation).
+MIN_DURATION_MINUTES = 15
+MAX_DURATION_MINUTES = 480
+DURATION_MESSAGE = (
+    f"La durée doit être comprise entre {MIN_DURATION_MINUTES} et {MAX_DURATION_MINUTES} minutes."
+)
+COURSE_CHOICE_MESSAGE = "Choisissez une formation, ou « Aucune formation : session ouverte à tous »."
+
 
 def assert_not_past(value):
     if value < timezone.now() - PAST_TOLERANCE:
         raise serializers.ValidationError({"scheduled_for": PAST_DATE_MESSAGE})
 
 
+def duration_field():
+    return serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        min_value=MIN_DURATION_MINUTES,
+        max_value=MAX_DURATION_MINUTES,
+        error_messages={
+            "min_value": DURATION_MESSAGE,
+            "max_value": DURATION_MESSAGE,
+            "invalid": DURATION_MESSAGE,
+        },
+    )
+
+
 class LiveSessionSerializer(serializers.ModelSerializer):
     host_id = serializers.IntegerField(read_only=True)
     course_id = serializers.IntegerField(read_only=True, allow_null=True)
     host_name = serializers.CharField(source="host.name", read_only=True)
+    # Nom de la formation (null pour une session ouverte à tous).
+    course_title = serializers.SerializerMethodField()
     # Students see the sessions of their courses: only the host's public profile.
     host = PublicUserSerializer(read_only=True)
+
+    def get_course_title(self, obj):
+        return obj.course.title if obj.course_id and obj.course else None
 
     class Meta:
         model = LiveSession
@@ -36,40 +63,48 @@ class LiveSessionSerializer(serializers.ModelSerializer):
             "duration_minutes",
             "status",
             "course_id",
+            "course_title",
+            "open_to_all",
             "host",
             "host_id",
             "host_name",
             "actual_started_at",
             "actual_ended_at",
-            "meeting_room_name",
         ]
         read_only_fields = [
             "id",
             "host",
             "host_id",
             "course_id",
+            "course_title",
+            "open_to_all",
             "host_name",
             "actual_started_at",
             "actual_ended_at",
-            "meeting_room_name",
         ]
 
 
 class LiveSessionCreateSerializer(serializers.Serializer):
-    # Required: without a course no student can see or join the session.
-    course_id = serializers.IntegerField()
+    # Une formation, ou explicitement aucune (open_to_all) : une session ouverte à
+    # tous prévient tous les étudiants, elle ne doit jamais l'être par oubli.
+    course_id = serializers.IntegerField(required=False, allow_null=True)
+    open_to_all = serializers.BooleanField(required=False, default=False)
     title = serializers.CharField(max_length=255)
     description = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     scheduled_for = serializers.DateTimeField()
-    duration_minutes = serializers.IntegerField(required=False, allow_null=True)
+    duration_minutes = duration_field()
     status = serializers.ChoiceField(
         choices=LiveSessionStatus.choices,
         required=False,
         default=LiveSessionStatus.SCHEDULED,
     )
-    meeting_room_name = serializers.CharField(required=False, allow_null=True)
 
     def validate(self, attrs):
+        has_course = bool(attrs.get("course_id"))
+        if has_course == bool(attrs.get("open_to_all")):
+            raise serializers.ValidationError({"course_id": COURSE_CHOICE_MESSAGE})
+        if not has_course:
+            attrs["course_id"] = None
         if attrs.get("status", LiveSessionStatus.SCHEDULED) == LiveSessionStatus.SCHEDULED:
             assert_not_past(attrs["scheduled_for"])
         return attrs
@@ -79,9 +114,8 @@ class LiveSessionUpdateSerializer(serializers.Serializer):
     title = serializers.CharField(max_length=255, required=False)
     description = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     scheduled_for = serializers.DateTimeField(required=False)
-    duration_minutes = serializers.IntegerField(required=False, allow_null=True)
+    duration_minutes = duration_field()
     status = serializers.ChoiceField(choices=LiveSessionStatus.choices, required=False)
-    meeting_room_name = serializers.CharField(required=False, allow_null=True)
 
     def validate(self, attrs):
         # Moving a scheduled session: the new date must be ahead.
@@ -100,7 +134,7 @@ class LiveSessionStatusUpdateSerializer(serializers.Serializer):
 
 class LiveSessionRescheduleSerializer(serializers.Serializer):
     scheduled_for = serializers.DateTimeField()
-    duration_minutes = serializers.IntegerField(required=False, allow_null=True)
+    duration_minutes = duration_field()
     title = serializers.CharField(required=False, allow_null=True)
     description = serializers.CharField(required=False, allow_null=True, allow_blank=True)
 

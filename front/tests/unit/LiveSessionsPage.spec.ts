@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
 import { reactive } from 'vue'
 import LiveSessionsPage from '../../src/views/dashboard/student/LiveSessionsPage.vue'
 import * as liveApi from '../../src/services/api/liveSession'
@@ -7,6 +7,7 @@ import * as liveApi from '../../src/services/api/liveSession'
 const videoStore = reactive({
   activeMeetingUrl: '' as string,
   error: '',
+  endedMessage: '',
   joinMeeting: vi.fn(async () => { videoStore.activeMeetingUrl = 'https://8x8.test/app/live-session-1' }),
   leaveMeeting: vi.fn(async () => { videoStore.activeMeetingUrl = '' }),
 })
@@ -23,6 +24,8 @@ vi.mock('vue-router', async (importOriginal) => ({
 }))
 
 const mocked = vi.mocked(liveApi)
+// Each page listens to the document (visibility): unmount it after each test.
+enableAutoUnmount(afterEach)
 
 const session = (id: number, status: string, scheduled_for: string, extra: Record<string, unknown> = {}) => ({
   id, title: `Session ${id}`, status, scheduled_for, duration_minutes: 60, host_id: 2, host: { name: 'Prof. Diallo' }, ...extra,
@@ -92,6 +95,80 @@ describe('Student LiveSessionsPage', () => {
     mocked.getAllLiveSessions.mockResolvedValue([])
     const wrapper = mount(LiveSessionsPage)
     await flushPromises()
-    expect(wrapper.text()).toContain('Aucune session en direct pour vos cours')
+    expect(wrapper.text()).toContain('Aucune session en direct pour le moment.')
+  })
+
+  it('shows the course of each session, or « Ouverte à tous »', async () => {
+    mocked.getAllLiveSessions.mockResolvedValue([
+      session(1, 'scheduled', '2026-10-20T10:00:00Z', { course_id: 4, course_title: 'Introduction à la missiologie' }),
+      session(2, 'scheduled', '2026-10-21T10:00:00Z', { course_id: null, course_title: null, open_to_all: true }),
+    ] as any)
+    const wrapper = mount(LiveSessionsPage)
+    await flushPromises()
+    expect(wrapper.findAll('.session-course').map(e => e.text()))
+      .toEqual(['Introduction à la missiologie', 'Ouverte à tous'])
+  })
+
+  it('refreshes by itself every minute and when the page is shown again', async () => {
+    vi.useRealTimers()
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] })
+    vi.setSystemTime(new Date('2026-10-17T10:30:00Z'))
+    mocked.getAllLiveSessions.mockReset()
+    mocked.getAllLiveSessions.mockResolvedValueOnce([session(1, 'scheduled', '2026-10-17T10:31:30Z')] as any)
+    const wrapper = mount(LiveSessionsPage)
+    await flushPromises()
+    expect(wrapper.find('.group-upcoming').exists()).toBe(true)
+    expect(mocked.getAllLiveSessions).toHaveBeenCalledTimes(1)
+
+    // The trainer starts the session: the next refresh shows « Rejoindre ».
+    mocked.getAllLiveSessions.mockResolvedValue([
+      session(1, 'live', '2026-10-17T10:31:30Z', { actual_started_at: '2026-10-17T10:31:00Z' }),
+    ] as any)
+    await vi.advanceTimersByTimeAsync(60_000)
+    await flushPromises()
+    expect(mocked.getAllLiveSessions).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('.group-live button.btn-primary').text()).toContain('Rejoindre')
+
+    // Hidden page: no refresh.
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mocked.getAllLiveSessions).toHaveBeenCalledTimes(2)
+    // Back on the page: refreshed at once.
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(mocked.getAllLiveSessions).toHaveBeenCalledTimes(3)
+  })
+
+  it('loads older sessions on demand', async () => {
+    const page = Array.from({ length: 50 }, (_, i) => session(100 + i, 'ended', '2026-09-01T10:00:00Z'))
+    mocked.getAllLiveSessions.mockReset()
+    mocked.getAllLiveSessions.mockResolvedValueOnce(page as any).mockResolvedValueOnce([session(7, 'ended', '2026-08-01T10:00:00Z')] as any)
+    const wrapper = mount(LiveSessionsPage)
+    await flushPromises()
+    const more = wrapper.findAll('button').find(b => b.text().includes('Afficher les sessions plus anciennes'))!
+    await more.trigger('click')
+    await flushPromises()
+    expect(mocked.getAllLiveSessions).toHaveBeenLastCalledWith({ skip: 50, limit: 50 })
+    expect(wrapper.findAll('.group-past .session-item')).toHaveLength(51)
+    expect(wrapper.text()).not.toContain('Afficher les sessions plus anciennes')
+  })
+
+  it('tells the participant when the trainer ended the session', async () => {
+    mocked.getAllLiveSessions.mockResolvedValue([session(1, 'live', '2026-10-17T10:00:00Z')] as any)
+    const wrapper = mount(LiveSessionsPage)
+    await flushPromises()
+    await wrapper.get('button.btn-primary').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('iframe').exists()).toBe(true)
+
+    // The store noticed the end (periodic check) and left the meeting.
+    videoStore.activeMeetingUrl = ''
+    videoStore.endedMessage = 'La session est terminée.'
+    await flushPromises()
+    expect(wrapper.find('iframe').exists()).toBe(false)
+    expect(wrapper.text()).toContain('La session est terminée.')
+    wrapper.unmount()
+    expect(videoStore.endedMessage).toBe('')
   })
 })

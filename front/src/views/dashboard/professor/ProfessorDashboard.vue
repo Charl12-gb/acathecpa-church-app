@@ -7,6 +7,8 @@ import { Chart as ChartJS, ArcElement, Tooltip, Legend, CategoryScale, LinearSca
 import { Doughnut, Bar } from 'vue-chartjs'
 import { fallbackImage, imageOrPlaceholder } from '../../../services/ui/media'
 import { plural } from '../../../services/ui/plural'
+import { percent } from '../../../services/ui/percent'
+import { resolveMediaUrl } from '../../../services/api/upload'
 
 ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, BarElement, Title)
 
@@ -39,19 +41,33 @@ const studentDistributionOptions = {
   },
 };
 
+// One series only: no legend (it was cut on narrow screens), the card title
+// says what is shown and the axis carries the « % ».
 const engagementChartOptions = {
   responsive: true,
   maintainAspectRatio: false,
   plugins: {
-    legend: {
-      display: true,
-      position: 'bottom' as const,
+    legend: { display: false },
+    tooltip: {
+      callbacks: {
+        label: (ctx: { parsed: { y: number } }) => ` Progression moyenne : ${percent(ctx.parsed.y)}`,
+      },
     },
   },
   scales: {
     y: {
       beginAtZero: true,
       max: 100,
+      ticks: { callback: (value: string | number) => `${value} %` },
+    },
+    x: {
+      ticks: {
+        // Long course titles are shortened under the bars (full title in the tooltip).
+        callback(this: { getLabelForValue: (v: number) => string }, value: string | number) {
+          const label = this.getLabelForValue(Number(value));
+          return label.length > 16 ? `${label.slice(0, 15)}…` : label;
+        },
+      },
     },
   },
 };
@@ -85,7 +101,7 @@ const computedEngagementChartData = computed(() => {
     labels: studentEngagement.value.map(item => item.course_name),
     datasets: [
       {
-        label: 'Progression moyenne des étudiants (%)',
+        label: 'Progression moyenne des étudiants',
         backgroundColor: ['#3498db', '#2ecc71', '#9b59b6', '#f1c40f', '#e74c3c'], // Add more colors if more courses
         data: studentEngagement.value.map(item => item.average_progress),
       },
@@ -103,7 +119,7 @@ const getCourseImage = (course: unknown) => {
   const imageUrl = course && typeof course === 'object' && 'image_url' in course
     ? (course as { image_url?: string | null }).image_url
     : null
-  return imageOrPlaceholder(imageUrl, 'course')
+  return imageOrPlaceholder(resolveMediaUrl(imageUrl), 'course')
 }
 const onImageError = fallbackImage('course')
 
@@ -126,74 +142,74 @@ export default {
     <!-- Stats Cards -->
     <div v-if="!isLoading && stats" class="row g-3 mb-4">
       <div class="col-6 col-lg-4 col-xxl">
-        <div class="card h-100 border-0 shadow-sm">
+        <div class="card h-100 border-0 shadow-sm stat-card">
           <div class="card-body">
-            <div class="d-flex align-items-center">
-              <div class="rounded-circle bg-primary bg-opacity-10 p-3 me-3">
+            <div class="stat-row">
+              <div class="rounded-circle stat-icon bg-primary bg-opacity-10 p-3">
                 <i class="bi bi-book text-primary fs-4"></i>
               </div>
               <div>
-                <h6 class="mb-0 text-muted">Cours publiés</h6>
-                <h3 class="mb-0">{{ stats.published_courses_count ?? 'N/A' }}</h3>
+                <h6 class="mb-0 text-muted stat-label">Cours publiés</h6>
+                <h3 class="mb-0">{{ stats.published_courses_count ?? '—' }}</h3>
               </div>
             </div>
           </div>
         </div>
       </div>
       <div class="col-6 col-lg-4 col-xxl">
-        <div class="card h-100 border-0 shadow-sm">
+        <div class="card h-100 border-0 shadow-sm stat-card">
           <div class="card-body">
-            <div class="d-flex align-items-center">
-              <div class="rounded-circle bg-success bg-opacity-10 p-3 me-3">
+            <div class="stat-row">
+              <div class="rounded-circle stat-icon bg-success bg-opacity-10 p-3">
                 <i class="bi bi-people text-success fs-4"></i>
               </div>
               <div>
-                <h6 class="mb-0 text-muted">Étudiants</h6>
-                <h3 class="mb-0">{{ stats.total_students_count ?? 'N/A' }}</h3>
+                <h6 class="mb-0 text-muted stat-label">Étudiants</h6>
+                <h3 class="mb-0">{{ stats.total_students_count ?? '—' }}</h3>
               </div>
             </div>
           </div>
         </div>
       </div>
       <div class="col-6 col-lg-4 col-xxl">
-        <div class="card h-100 border-0 shadow-sm">
+        <div class="card h-100 border-0 shadow-sm stat-card">
           <div class="card-body">
-            <div class="d-flex align-items-center">
-              <div class="rounded-circle bg-warning bg-opacity-10 p-3 me-3">
+            <div class="stat-row">
+              <div class="rounded-circle stat-icon bg-warning bg-opacity-10 p-3">
                 <i class="bi bi-patch-check text-warning fs-4"></i>
               </div>
               <div>
-                <h6 class="mb-0 text-muted">Certificats délivrés</h6>
-                <h3 class="mb-0">{{ stats.certificates_count ?? 'N/A' }}</h3>
+                <h6 class="mb-0 text-muted stat-label">Certificats délivrés</h6>
+                <h3 class="mb-0">{{ stats.certificates_count ?? '—' }}</h3>
               </div>
             </div>
           </div>
         </div>
       </div>
       <div class="col-6 col-lg-4 col-xxl">
-        <div class="card h-100 border-0 shadow-sm">
+        <div class="card h-100 border-0 shadow-sm stat-card">
           <div class="card-body">
-            <div class="d-flex align-items-center">
-              <div class="rounded-circle bg-info bg-opacity-10 p-3 me-3">
+            <div class="stat-row">
+              <div class="rounded-circle stat-icon bg-info bg-opacity-10 p-3">
                 <i class="bi bi-ui-checks text-info fs-4"></i>
               </div>
               <div>
-                <h6 class="mb-0 text-muted">Questions de quiz</h6>
-                <h3 class="mb-0">{{ stats.total_questions_count ?? 'N/A' }}</h3>
+                <h6 class="mb-0 text-muted stat-label">Questions de quiz</h6>
+                <h3 class="mb-0">{{ stats.total_questions_count ?? '—' }}</h3>
               </div>
             </div>
           </div>
         </div>
       </div>
           <div class="col-6 col-lg-4 col-xxl">
-        <div class="card h-100 border-0 shadow-sm">
+        <div class="card h-100 border-0 shadow-sm stat-card">
           <div class="card-body">
-            <div class="d-flex align-items-center">
-              <div class="rounded-circle bg-danger bg-opacity-10 p-3 me-3">
+            <div class="stat-row">
+              <div class="rounded-circle stat-icon bg-danger bg-opacity-10 p-3">
                 <i class="bi bi-cash-coin text-danger fs-4"></i>
               </div>
               <div>
-                <h6 class="mb-0 text-muted">Revenus encaissés</h6>
+                <h6 class="mb-0 text-muted stat-label">Revenus encaissés</h6>
                 <h3 class="mb-0">{{ (stats.revenue ?? 0).toLocaleString('fr-FR') }} <small class="fs-6 text-muted">XOF</small></h3>
               </div>
             </div>
@@ -208,10 +224,10 @@ export default {
       <div class="col-lg-8">
         <div class="card border-0 shadow-sm mb-4">
           <div class="card-header bg-white py-3">
-            <div class="d-flex justify-content-between align-items-center">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
               <h5 class="mb-0">Mes cours publiés</h5>
-              <div>
-                <RouterLink to="/manage-courses" class="btn btn-sm btn-outline-primary me-2">
+              <div class="d-flex flex-wrap gap-2">
+                <RouterLink to="/manage-courses" class="btn btn-sm btn-outline-primary">
                   Gérer mes cours
                 </RouterLink>
                 <RouterLink to="/course-editor" class="btn btn-sm btn-primary">
@@ -232,13 +248,13 @@ export default {
             <div v-else class="list-group list-group-flush">
               <div v-for="course in publishedCourses" :key="course.id" class="list-group-item px-0 py-3">
                 <div class="d-flex">
-                  <img :src="getCourseImage(course)" :alt="course.title" class="rounded me-3" style="width: 100px; height: 60px; object-fit: cover;" @error="onImageError">
-                  <div class="flex-grow-1">
-                    <div class="d-flex justify-content-between align-items-start">
-                      <h6 class="mb-1">{{ course.title }}</h6>
-                      <span class="badge bg-success d-flex align-items-center" title="Progression moyenne des étudiants">
+                  <img :src="getCourseImage(course)" :alt="course.title" class="rounded me-3 course-thumb" @error="onImageError">
+                  <div class="flex-grow-1 course-info">
+                    <div class="d-flex justify-content-between align-items-start gap-2">
+                      <h6 class="mb-1 text-break">{{ course.title }}</h6>
+                      <span class="badge bg-success d-flex align-items-center flex-shrink-0" title="Progression moyenne des étudiants">
                         <i class="bi bi-graph-up me-1"></i>
-                        {{ Math.round(course.average_progress) }} %
+                        {{ percent(course.average_progress) }}
                       </span>
                     </div>
                     <div class="d-flex flex-wrap mb-2">
@@ -249,8 +265,8 @@ export default {
                         <i class="bi bi-calendar me-1"></i> Mis à jour le {{ new Date(course.last_updated).toLocaleDateString('fr-FR') }}
                       </span>
                     </div>
-                    <div class="d-flex">
-                      <RouterLink :to="`/course-editor/${course.id}`" class="btn btn-sm btn-outline-primary me-2">
+                    <div class="d-flex flex-wrap gap-2">
+                      <RouterLink :to="`/course-editor/${course.id}`" class="btn btn-sm btn-outline-primary">
                         Modifier
                       </RouterLink>
                       <RouterLink :to="`/manage-courses/${course.id}/students`" class="btn btn-sm btn-outline-secondary">
@@ -323,6 +339,7 @@ export default {
         <div class="card border-0 shadow-sm mb-4">
           <div class="card-header bg-white py-3">
             <h5 class="mb-0">Engagement par cours</h5>
+            <p class="small text-muted mb-0 mt-1">Progression moyenne des étudiants, en %</p>
           </div>
           <div class="card-body">
             <div v-if="studentEngagement.length > 0" style="height: 250px;">
@@ -369,5 +386,44 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+/* Stat cards: icon beside the figure; on phones above it, so that labels
+   such as « Certificats délivrés » are never cut. */
+.stat-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.stat-icon { flex-shrink: 0; }
+.stat-row > div:last-child { min-width: 0; }
+.stat-label { overflow-wrap: break-word; }
+
+.course-thumb {
+  width: 100px;
+  height: 60px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.course-info { min-width: 0; }
+
+@media (max-width: 575.98px) {
+  .stat-card .card-body { padding: 1rem; }
+  .stat-label { font-size: 0.85rem; }
+  .stat-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+  .stat-icon {
+    width: 40px;
+    height: 40px;
+    padding: 0 !important;
+  }
+  .stat-icon i { font-size: 1.1rem !important; }
+  .course-thumb {
+    width: 64px;
+    height: 44px;
+  }
 }
 </style>

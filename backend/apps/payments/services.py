@@ -12,7 +12,7 @@ from datetime import timedelta
 from typing import Optional
 
 from django.conf import settings
-from django.db import transaction
+from django.db import models, transaction
 from django.utils import timezone
 
 from . import feexpay
@@ -29,9 +29,11 @@ def create_payment(
     payment_method: Optional[str] = None,
     *,
     content_id: Optional[int] = None,
+    **provider_fields,
 ) -> Payment:
+    """``provider_fields``: provider, channel, phone_number (FeexPay)."""
     if bool(course_id) == bool(content_id):
-        raise ValueError("Exactly one of course_id / content_id must be provided.")
+        raise ValueError("Indiquez soit un cours, soit un contenu (un seul des deux).")
     return Payment.objects.create(
         user_id=user_id,
         course_id=course_id,
@@ -41,6 +43,7 @@ def create_payment(
         payment_method=payment_method,
         status=PaymentStatus.PENDING,
         transaction_ref=f"TXN-{uuid.uuid4().hex[:12].upper()}",
+        **provider_fields,
     )
 
 
@@ -108,10 +111,34 @@ def simulation_enabled() -> bool:
     )
 
 
-def _mark_completed(payment: Payment) -> Payment:
+def may_still_succeed(payment: Payment) -> bool:
+    """
+    Failed on our side without certainty: the start request may have reached
+    FeexPay (no answer, unreadable answer, server error) or we closed it as
+    expired. FeexPay may still report it paid: the money is then recorded.
+    """
+    return (
+        payment.status == PaymentStatus.FAILED
+        and payment.provider == "feexpay"
+        and _is_uncertain(payment.failure_reason)
+    )
+
+
+def _is_uncertain(reason: Optional[str]) -> bool:
+    reason = (reason or "").upper()
+    return reason in UNCERTAIN_FAILURES or reason.startswith("HTTP_5")
+
+
+def _final_reason(data: dict, status: str) -> str:
+    """Why FeexPay says a payment failed: final, never one of our uncertain codes."""
+    reason = str(data.get("reason") or status)
+    return f"FEEXPAY_{reason}" if _is_uncertain(reason) else reason
+
+
+def _mark_completed(payment: Payment, *, reopen: bool = False) -> Payment:
     with transaction.atomic():
         locked = Payment.objects.select_for_update().get(pk=payment.pk)
-        if locked.status != PaymentStatus.PENDING:
+        if locked.status != PaymentStatus.PENDING and not (reopen and may_still_succeed(locked)):
             return locked
         locked.status = PaymentStatus.COMPLETED
         locked.completed_at = timezone.now()
@@ -121,10 +148,11 @@ def _mark_completed(payment: Payment) -> Payment:
     return locked
 
 
-def _mark_failed(payment: Payment, reason: str = "") -> Payment:
+def _mark_failed(payment: Payment, reason: str = "", *, settle: bool = False) -> Payment:
+    """``settle``: FeexPay's final answer also settles a payment failed without certainty."""
     with transaction.atomic():
         locked = Payment.objects.select_for_update().get(pk=payment.pk)
-        if locked.status != PaymentStatus.PENDING:
+        if locked.status != PaymentStatus.PENDING and not (settle and may_still_succeed(locked)):
             return locked
         locked.status = PaymentStatus.FAILED
         locked.failure_reason = (reason or "FAILED")[:128]
@@ -132,25 +160,57 @@ def _mark_failed(payment: Payment, reason: str = "") -> Payment:
     return locked
 
 
+def _reopen(payment: Payment) -> Payment:
+    """FeexPay still waits for the buyer: the payment is pending again."""
+    with transaction.atomic():
+        locked = Payment.objects.select_for_update().get(pk=payment.pk)
+        if may_still_succeed(locked):
+            locked.status = PaymentStatus.PENDING
+            locked.failure_reason = None
+            locked.save(update_fields=["status", "failure_reason"])
+    return locked
+
+
 def _after_completion(payment: Payment) -> None:
-    """A paid course: enrol the student right away (even if he closed the page)."""
+    """
+    A paid course: enrol the student right away (even if he closed the page),
+    and even if the course was unpublished meanwhile: he paid for it.
+    """
     if not payment.course_id:
         return
     from apps.enrollments.services import enroll_student_in_course
 
-    enroll_student_in_course(payment.course_id, payment.user_id)
+    try:
+        result = enroll_student_in_course(payment.course_id, payment.user_id, allow_unpublished=True)
+    except Exception:  # the payment stays recorded: the academy enrols him by hand
+        logger.exception("Payment %s completed but the enrolment failed", payment.pk)
+        return
+    if isinstance(result, str) and result != "AlreadyEnrolled":
+        logger.error(
+            "Payment %s completed but the enrolment failed: %s (user %s, course %s)",
+            payment.pk, result, payment.user_id, payment.course_id,
+        )
 
 
 # --------------------------------------------------------------------------- #
 # FeexPay
 # --------------------------------------------------------------------------- #
+SERVICE_DOWN = "Le service de paiement ne répond pas pour le moment. Réessayez dans quelques minutes."
+NUMBER_REFUSED = "Ce numéro a été refusé. Vérifiez le numéro et le réseau choisis, puis réessayez."
+START_FAILED = "Le paiement n'a pas pu être lancé. Réessayez dans quelques minutes."
+
+# Start errors after which FeexPay may have received the request anyway, and
+# payments we closed ourselves as expired (see may_still_succeed).
+UNCERTAIN_FAILURES = {"UNREACHABLE", "BAD_RESPONSE", "EXPIRED"}
+
 FAILURE_MESSAGES = {
     "LOW_BALANCE_OR_PAYEE_LIMIT_REACHED_OR_NOT_ALLOWED": "Solde insuffisant ou plafond atteint sur ce compte Mobile Money.",
     "PAYER_NOT_FOUND": "Ce numéro n'a pas de compte Mobile Money chez cet opérateur.",
     "INVALID_PHONE_NUMBER": "Numéro de téléphone invalide pour ce réseau.",
-    "INVALID_SANDBOX_TEST_NUMBER": "Numéro de test invalide : en mode test, utilisez un numéro se terminant par 00 (succès), 01 (échec) ou 05 (validation différée).",
+    "INVALID_SANDBOX_TEST_NUMBER": f"Numéro de test invalide : en mode test, utilisez un numéro {feexpay.SANDBOX_TEST_NUMBERS}.",
     "CHANNEL_NOT_AVAILABLE_IN_SANDBOX": "Ce réseau n'est pas disponible en mode test.",
-    "UNREACHABLE": "Le service de paiement ne répond pas. Réessayez dans un instant.",
+    "UNREACHABLE": SERVICE_DOWN,
+    "BAD_RESPONSE": SERVICE_DOWN,
     "UNAUTHORIZED": "Le paiement en ligne est mal configuré. Contactez-nous.",
     "API_KEY_BLOCKED": "Le paiement en ligne est momentanément indisponible. Contactez-nous.",
     "AMOUNT_MISMATCH": "Le montant payé ne correspond pas au prix : paiement refusé.",
@@ -163,7 +223,27 @@ FAILURE_MESSAGES = {
 def failure_message(code: Optional[str]) -> Optional[str]:
     if not code:
         return None
-    return FAILURE_MESSAGES.get(code.upper(), "Le paiement a échoué. Vous pouvez réessayer.")
+    code = code.upper().removeprefix("FEEXPAY_")
+    if code.startswith("HTTP_5"):
+        return SERVICE_DOWN
+    return FAILURE_MESSAGES.get(code, "Le paiement a échoué. Vous pouvez réessayer.")
+
+
+def start_error_message(code: str) -> str:
+    """Why FeexPay refused to start a payment, without blaming the number by mistake."""
+    code = (code or "").upper()
+    if code in FAILURE_MESSAGES:
+        return FAILURE_MESSAGES[code]
+    if code.startswith("HTTP_5"):
+        return SERVICE_DOWN
+    if any(word in code for word in ("PHONE", "NUMBER", "PAYER", "MSISDN")):
+        return NUMBER_REFUSED
+    return START_FAILED
+
+
+def is_service_down(code: str) -> bool:
+    code = (code or "").upper()
+    return code in {"UNREACHABLE", "BAD_RESPONSE"} or code.startswith("HTTP_5")
 
 
 class PaymentProviderError(Exception):
@@ -240,10 +320,7 @@ def start_feexpay_payment(
     except feexpay.FeexPayError as exc:
         logger.warning("FeexPay refused payment %s: %s (%s)", payment.pk, exc.code, exc)
         _mark_failed(payment, exc.code)
-        raise PaymentProviderError(
-            FAILURE_MESSAGES.get(exc.code.upper(), "Le paiement n'a pas pu être lancé. Vérifiez le numéro et réessayez."),
-            code=exc.code,
-        ) from None
+        raise PaymentProviderError(start_error_message(exc.code), code=exc.code) from None
 
     payment.provider_reference = response.get("reference") or None
     payment.payment_url = response.get("payment_url") or None
@@ -251,7 +328,7 @@ def start_feexpay_payment(
 
     status = str(response.get("status") or "").upper()
     if status in feexpay.FAILURE_STATUSES:
-        return _mark_failed(payment, str(response.get("reason") or status))
+        return _mark_failed(payment, _final_reason(response, status))
     if status in feexpay.SUCCESS_STATUSES:
         return sync_payment(payment, force=True)
     return payment
@@ -262,8 +339,14 @@ STATUS_CHECK_INTERVAL = timedelta(seconds=3)
 
 
 def sync_payment(payment: Payment, *, force: bool = False) -> Payment:
-    """Check a pending FeexPay payment against FeexPay's status API."""
-    if payment.status != PaymentStatus.PENDING or payment.provider != "feexpay":
+    """
+    Check a pending FeexPay payment against FeexPay's status API. A forced check
+    (webhook, new purchase attempt) also looks again at a payment that failed
+    without certainty (see may_still_succeed).
+    """
+    if payment.provider != "feexpay" or not feexpay.is_configured():
+        return payment
+    if payment.status != PaymentStatus.PENDING and not (force and may_still_succeed(payment)):
         return payment
     now = timezone.now()
     if not force and payment.last_checked_at and now - payment.last_checked_at < STATUS_CHECK_INTERVAL:
@@ -292,19 +375,119 @@ def apply_provider_status(payment: Payment, data: dict) -> Payment:
     if status in feexpay.SUCCESS_STATUSES:
         try:
             paid_amount = int(round(float(data.get("amount"))))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             paid_amount = None
+        callback_info = data.get("callback_info")
+        if paid_amount is None or callback_info in (None, ""):
+            # The answer comes from FeexPay itself, asked by the platform with
+            # the reference FeexPay gave for this very payment: a missing field
+            # is logged, not held against the buyer. The sandbox could not
+            # confirm that the status API always returns both, and refusing
+            # would leave every real payment pending.
+            logger.warning("FeexPay success without amount or callback_info for payment %s", payment.pk)
         if paid_amount is not None and paid_amount != int(round(payment.amount)):
             logger.error("FeexPay amount mismatch for payment %s: %s", payment.pk, data.get("amount"))
-            return _mark_failed(payment, "AMOUNT_MISMATCH")
-        callback_info = data.get("callback_info")
+            return _mark_failed(payment, "AMOUNT_MISMATCH", settle=True)
         if callback_info not in (None, "") and str(callback_info) != payment.transaction_ref:
             logger.error("FeexPay callback_info mismatch for payment %s", payment.pk)
-            return _mark_failed(payment, "REFERENCE_MISMATCH")
-        return _mark_completed(payment)
+            return _mark_failed(payment, "REFERENCE_MISMATCH", settle=True)
+        return _mark_completed(payment, reopen=True)
     if status in feexpay.FAILURE_STATUSES:
-        return _mark_failed(payment, str(data.get("reason") or status))
+        return _mark_failed(payment, _final_reason(data, status), settle=True)
+    if status and may_still_succeed(payment):
+        return _reopen(payment)
     return payment
+
+
+# --------------------------------------------------------------------------- #
+# One purchase, one debit
+# --------------------------------------------------------------------------- #
+# A Mobile Money request waits a few minutes on the buyer's phone, a FeexPay
+# payment page stays open about as long: within this window a new attempt for
+# the same purchase reuses the pending payment instead of charging twice.
+PENDING_REUSE_WINDOW = timedelta(minutes=10)
+
+
+def _target_filter(course_id: Optional[int], content_id: Optional[int]) -> dict:
+    return {"course_id": course_id} if course_id else {"content_id": content_id}
+
+
+def _attempts(user_id: int, course_id: Optional[int], content_id: Optional[int]):
+    return Payment.objects.filter(user_id=user_id, **_target_filter(course_id, content_id))
+
+
+def refresh_attempts(user_id: int, *, course_id: Optional[int] = None, content_id: Optional[int] = None) -> None:
+    """
+    Before a new attempt to buy a course or a content: ask FeexPay again about
+    the buyer's earlier attempts (still pending, or failed lately without
+    certainty). Network calls (up to the FeexPay timeout each): never made
+    under the buyer's lock (see open_payment).
+    """
+    recent_since = timezone.now() - PENDING_REUSE_WINDOW
+    attempts = _attempts(user_id, course_id, content_id).filter(
+        models.Q(status=PaymentStatus.PENDING)
+        | models.Q(status=PaymentStatus.FAILED, created_at__gte=recent_since)
+    ).order_by("-created_at")
+    for payment in attempts:
+        if payment.status == PaymentStatus.FAILED and not may_still_succeed(payment):
+            continue
+        sync_payment(payment, force=True)
+
+
+def open_payment(user_id: int, *, course_id: Optional[int] = None, content_id: Optional[int] = None) -> Optional[Payment]:
+    """
+    Under the buyer's lock, after refresh_attempts, from the database only:
+    a payment already paid, or the most recent one still waiting for the buyer,
+    or None (a new payment may start). Older payments still pending are closed
+    as expired (FeexPay may still report them paid: see may_still_succeed).
+    """
+    attempts = _attempts(user_id, course_id, content_id)
+    paid = attempts.filter(status=PaymentStatus.COMPLETED).order_by("-completed_at").first()
+    if paid:
+        return paid
+    recent_since = timezone.now() - PENDING_REUSE_WINDOW
+    waiting = None
+    for payment in attempts.filter(status=PaymentStatus.PENDING).order_by("-created_at"):
+        if payment.created_at >= recent_since:
+            waiting = waiting or payment
+        else:
+            _mark_failed(payment, "EXPIRED")
+    return waiting
+
+
+def same_request(payment: Payment, *, method: str, channel: Optional[str], phone_number: str) -> bool:
+    """The pending payment was started with the same means of payment."""
+    expected_channel = "card" if method == PaymentMethod.CARD else channel
+    return (
+        payment.payment_method == method
+        and (payment.channel or None) == (expected_channel or None)
+        and (payment.phone_number or "") == (phone_number or "")
+    )
+
+
+def display_phone(payment: Payment) -> str:
+    """« +229 01 97 00 00 00 » from the stored « 2290197000000 »."""
+    digits = payment.phone_number or ""
+    dial_code = feexpay.MOBILE_CHANNELS.get(payment.channel or "", {}).get("dial_code", "")
+    if not dial_code or not digits.startswith(dial_code):
+        return f"+{digits}"
+    local = digits[len(dial_code):]
+    pairs = [local[i:i + 2] for i in range(0, len(local), 2)]
+    return f"+{dial_code} {' '.join(pairs)}"
+
+
+def pending_message(payment: Payment) -> str:
+    """Why a new attempt is refused while an earlier one waits for the buyer."""
+    if payment.payment_url or payment.channel == "card":
+        return (
+            "Un paiement pour cet achat est déjà en cours sur la page de paiement FeexPay. "
+            "Terminez-le, ou réessayez dans quelques minutes."
+        )
+    number = f" sur le {display_phone(payment)}" if payment.phone_number else ""
+    return (
+        f"Une demande de paiement pour cet achat attend déjà votre validation{number}. "
+        "Validez-la sur ce téléphone, ou réessayez dans quelques minutes."
+    )
 
 
 def handle_feexpay_webhook(payload: dict) -> Optional[Payment]:

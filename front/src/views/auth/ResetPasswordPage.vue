@@ -5,6 +5,8 @@ import { useAuthStore } from '../../stores/auth'
 import AuthShell from './AuthShell.vue'
 
 const PASSWORD_MIN_LENGTH = 8 // same rule as the server
+// Règles du serveur (AUTH_PASSWORD_VALIDATORS), expliquées avant la saisie.
+const PASSWORD_RULES = `Au moins ${PASSWORD_MIN_LENGTH} caractères, pas uniquement des chiffres, ni un mot de passe courant ou proche de votre nom.`
 
 const authStore = useAuthStore()
 const route = useRoute()
@@ -27,6 +29,8 @@ const message = ref('')
 const customError = ref('')
 const loading = computed(() => authStore.loading)
 const storeError = computed(() => authStore.error)
+// Mot de passe refusé par les règles : le lien reste bon, inutile d'en demander un autre.
+const passwordRejected = ref(false)
 
 onMounted(() => {
   authStore.error = ''
@@ -42,6 +46,7 @@ const handleSubmit = async () => {
   message.value = ''
   customError.value = ''
   authStore.error = ''
+  passwordRejected.value = false
 
   if (!token.value) {
     customError.value = 'Ce lien est incomplet. Ouvrez à nouveau le lien reçu par email, ou demandez-en un nouveau.'
@@ -57,6 +62,7 @@ const handleSubmit = async () => {
   }
 
   const result = await authStore.resetPassword(token.value, password.value)
+  if (!result.success) passwordRejected.value = !!result.fieldErrors?.new_password
   if (result.success) {
     message.value = result.message || 'Mot de passe enregistré. Vous pouvez maintenant vous connecter.'
     password.value = ''
@@ -72,7 +78,7 @@ const handleSubmit = async () => {
       ? 'Votre compte a été créé par l’équipe. Choisissez votre mot de passe pour y accéder.'
       : 'Choisissez un nouveau mot de passe pour retrouver l’accès à votre espace.'"
     :title="isInvitation ? 'Choisissez votre mot de passe' : 'Nouveau mot de passe'"
-    :subtitle="`Au moins ${PASSWORD_MIN_LENGTH} caractères.`"
+    :subtitle="PASSWORD_RULES"
     :points="[
       'Un mot de passe que vous n’utilisez nulle part ailleurs',
       'Plus il est long, plus il est sûr',
@@ -83,7 +89,7 @@ const handleSubmit = async () => {
       <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
       <span>
         <span class="auth-alert-text">{{ storeError || customError }}</span>
-        <span v-if="storeError" class="reset-alert-action">
+        <span v-if="storeError && !passwordRejected" class="reset-alert-action">
           <RouterLink to="/forgot-password" class="auth-link">Demander un nouveau lien</RouterLink>
         </span>
       </span>

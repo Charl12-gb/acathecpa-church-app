@@ -1,12 +1,16 @@
 """
 Live session endpoints (`/api/v1/live-sessions/`).
 
-    GET    /                        list (host's own; admins see all)
-    POST   /                        create_live_session
+    GET    /                        sessions où l'on est invité (formations suivies ou
+                                    enseignées, sessions ouvertes à tous)
+    GET    /?scope=manage           sessions que l'on gère (animées ; toutes pour un admin),
+                                    paginées : {results, count, counts}
+    POST   /                        create_live_session (une formation, ou ouverte à tous)
+    GET    /courses                 formations auxquelles rattacher une session
     GET    /course/{course_id}      list per course
     GET    /{id}/                   detail
-    PUT    /{id}/                   update (host or admin)
-    DELETE /{id}/                   delete (host or admin)
+    PUT    /{id}/                   update (host or admin) ; email si la date change
+    DELETE /{id}/                   delete (host or admin) ; email si elle était à venir
     PATCH  /{id}/status             update status (scheduled/live/ended)
     POST   /{id}/reschedule         create a clone with a new schedule
     GET    /{id}/attendance         attendance summary
@@ -14,6 +18,8 @@ Live session endpoints (`/api/v1/live-sessions/`).
     POST   /{id}/leave              record leave
 """
 from __future__ import annotations
+
+import logging
 
 from django.conf import settings as dj_settings
 from rest_framework import status
@@ -36,31 +42,41 @@ from .serializers import (
     LiveSessionUpdateSerializer,
 )
 
+logger = logging.getLogger(__name__)
 
-def _can_attend(user, session) -> bool:
-    """Host, admins, and students enrolled in the session's course."""
-    if _is_admin(user) or session.host_id == user.id:
-        return True
-    return bool(session.course_id) and Enrollment.objects.filter(
-        user_id=user.id, course_id=session.course_id
-    ).exists()
+_can_attend = services.can_attend
+_can_manage = services.can_manage
 
 
-def _can_manage(user, session) -> bool:
-    return _is_admin(user) or session.host_id == user.id
+def _int_param(request, name: str, default: int, maximum: int) -> int:
+    """Entier positif lu dans l'adresse ; valeur par défaut si absent ou invalide."""
+    try:
+        value = int(request.query_params.get(name, default))
+    except (TypeError, ValueError):
+        return default
+    return min(max(value, 0), maximum)
 
 
-def _is_admin(user) -> bool:
-    role = getattr(user, "role", None)
-    return bool(role and role.name in ("admin", "super_admin"))
+def _with_notification(session, notification):
+    """Session + résultat de l'email aux étudiants (null si aucun email n'était à envoyer)."""
+    data = dict(LiveSessionSerializer(session).data)
+    data["notification"] = notification
+    return data
+
+
+def _too_many_open_sessions():
+    return Response(
+        {"detail": services.OPEN_SESSIONS_LIMIT_MESSAGE},
+        status=status.HTTP_429_TOO_MANY_REQUESTS,
+    )
 
 
 SESSION_NOT_FOUND = "Session introuvable."
 # Shown to students: the configuration is the staff's business.
 UNAVAILABLE_FOR_STUDENTS = "Session indisponible pour le moment, contactez le formateur."
+# Shown to the trainers: no technical detail (it goes to the server logs).
 UNCONFIGURED_FOR_STAFF = (
-    "La visioconférence n'est pas configurée sur le serveur (identifiants Jitsi / JaaS "
-    "manquants : JITSI_APP_ID). Contactez l'administrateur technique."
+    "La visioconférence n'est pas encore configurée sur la plateforme. Prévenez l'administrateur."
 )
 
 
@@ -73,9 +89,9 @@ def _string_to_response(result):
         ),
         "NotAuthorizedToHost": (
             status.HTTP_403_FORBIDDEN,
-            "Vous ne pouvez programmer des sessions que pour vos propres cours.",
+            "Vous ne pouvez programmer des sessions que pour vos propres formations.",
         ),
-        "CourseNotFound": (status.HTTP_404_NOT_FOUND, "Cours introuvable."),
+        "CourseNotFound": (status.HTTP_404_NOT_FOUND, "Formation introuvable."),
         "HostUserNotFound": (status.HTTP_404_NOT_FOUND, "Animateur introuvable."),
     }
     code, msg = mapping.get(result, (status.HTTP_400_BAD_REQUEST, result))
@@ -92,13 +108,24 @@ class LiveSessionListCreateView(APIView):
         ):
             self.permission_denied(request)
 
-        skip = int(request.query_params.get("skip", 0))
-        limit = int(request.query_params.get("limit", 50))
-        if _is_admin(request.user):
-            sessions = services.get_all_live_sessions(skip, limit)
-        else:
-            # Sessions the user hosts plus those of the courses they follow.
-            sessions = services.get_live_sessions_for_user(request.user.id, skip, limit)
+        skip = _int_param(request, "skip", 0, 1_000_000)
+        limit = _int_param(request, "limit", 50, 100) or 50
+        if request.query_params.get("scope") == "manage":
+            # Liste de gestion : seulement les sessions que l'on peut gérer.
+            wanted = request.query_params.get("status") or None
+            if wanted not in (None, *LiveSessionStatus.values):
+                wanted = None
+            qs = services.manageable_sessions(request.user, wanted)
+            counts = services.manageable_counts(request.user)
+            return Response(
+                {
+                    "results": LiveSessionSerializer(qs[skip : skip + limit], many=True).data,
+                    "count": counts[wanted] if wanted else counts["all"],
+                    "counts": counts,
+                }
+            )
+        # Sessions où l'on est invité comme participant.
+        sessions = services.attendable_sessions(request.user)[skip : skip + limit]
         return Response(LiveSessionSerializer(sessions, many=True).data)
 
     def post(self, request):
@@ -109,12 +136,31 @@ class LiveSessionListCreateView(APIView):
 
         serializer = LiveSessionCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        if serializer.validated_data.get("open_to_all") and services.open_sessions_limit_reached(request.user):
+            return _too_many_open_sessions()
         result = services.create_live_session(serializer.validated_data, request.user.id)
         if isinstance(result, str):
             return _string_to_response(result)
-        services.notify_enrolled_students(result, rescheduled=False)
+        notification = services.notify_students(result, services.SCHEDULED)
+        return Response(_with_notification(result, notification), status=status.HTTP_201_CREATED)
+
+
+class LiveSessionCourseOptionsView(APIView):
+    """Formations proposées dans le formulaire : les siennes, toutes pour un admin."""
+
+    permission_classes = [IsAuthenticated, HasPermission.with_name("create_live_session")]
+
+    def get(self, request):
         return Response(
-            LiveSessionSerializer(result).data, status=status.HTTP_201_CREATED
+            [
+                {
+                    "id": course.id,
+                    "title": course.title,
+                    "status": course.status,
+                    "instructor_name": course.instructor.name if course.instructor_id else None,
+                }
+                for course in services.course_options(request.user)
+            ]
         )
 
 
@@ -160,11 +206,13 @@ class LiveSessionDetailView(APIView):
 
     def put(self, request, session_id: int):
         self._check_perm(request, "edit_live_session")
+        before = services.get_live_session(session_id)
         serializer = LiveSessionUpdateSerializer(
             data=request.data, partial=True,
-            context={"session": services.get_live_session(session_id)},
+            context={"session": before},
         )
         serializer.is_valid(raise_exception=True)
+        previous_when = before.scheduled_for if before else None
         result = services.update_live_session(
             session_id, serializer.validated_data, request.user
         )
@@ -175,10 +223,26 @@ class LiveSessionDetailView(APIView):
             )
         if isinstance(result, str):
             return _string_to_response(result)
-        return Response(LiveSessionSerializer(result).data)
+        # Date ou heure changée d'une session programmée : « session déplacée ».
+        # Au plus un email « déplacée » toutes les 10 minutes pour une même session.
+        notification = None
+        if result.status == LiveSessionStatus.SCHEDULED and result.scheduled_for != previous_when:
+            notification = services.notify_moved(result, previous_when)
+        return Response(_with_notification(result, notification))
 
     def delete(self, request, session_id: int):
         self._check_perm(request, "delete_live_session")
+        session = services.get_live_session(session_id)
+        if not session or not _can_attend(request.user, session):
+            return Response(
+                {"detail": SESSION_NOT_FOUND},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        # Une session à venir est annulée : l'email est préparé avant la suppression.
+        notice = None
+        if _can_manage(request.user, session) and services.is_upcoming(session):
+            notice = services.prepare_notice(session, services.CANCELLED)
+        data = LiveSessionSerializer(session).data
         result = services.delete_live_session(session_id, request.user)
         if result is None:
             return Response(
@@ -187,7 +251,8 @@ class LiveSessionDetailView(APIView):
             )
         if isinstance(result, str):
             return _string_to_response(result)
-        return Response(LiveSessionSerializer(result).data)
+        notification = services.send_notice(notice) if notice else None
+        return Response({**data, "notification": notification})
 
 
 class LiveSessionStatusView(APIView):
@@ -221,6 +286,10 @@ class LiveSessionRescheduleView(APIView):
     def post(self, request, session_id: int):
         serializer = LiveSessionRescheduleSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        original = services.get_live_session(session_id)
+        if original and original.open_to_all and _can_manage(request.user, original) \
+                and services.open_sessions_limit_reached(request.user):
+            return _too_many_open_sessions()
         result = services.reschedule_live_session(
             session_id, serializer.validated_data, request.user
         )
@@ -231,10 +300,8 @@ class LiveSessionRescheduleView(APIView):
             )
         if isinstance(result, str):
             return _string_to_response(result)
-        services.notify_enrolled_students(result, rescheduled=True)
-        return Response(
-            LiveSessionSerializer(result).data, status=status.HTTP_201_CREATED
-        )
+        notification = services.notify_students(result, services.RESCHEDULED)
+        return Response(_with_notification(result, notification), status=status.HTTP_201_CREATED)
 
 
 class LiveSessionAttendanceView(APIView):
@@ -271,7 +338,7 @@ class LiveSessionJoinView(APIView):
             )
         if not _can_attend(request.user, session):
             self.permission_denied(
-                request, message="Inscrivez-vous au cours pour rejoindre cette session."
+                request, message="Inscrivez-vous à la formation pour rejoindre cette session."
             )
         if session.status == LiveSessionStatus.ENDED:
             return Response(
@@ -279,14 +346,19 @@ class LiveSessionJoinView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         if not dj_settings.JITSI_APP_ID:
+            # Le détail technique va dans les journaux du serveur, jamais à l'écran.
+            logger.error(
+                "Visioconférence non configurée : JITSI_APP_ID est vide (session %s).", session.id
+            )
             staff = _can_manage(request.user, session)
             return Response(
                 {"detail": UNCONFIGURED_FOR_STAFF if staff else UNAVAILABLE_FOR_STUDENTS},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
+        # Toujours le nom exact (généré) de la salle de cette session.
+        room = services.ensure_room_name(session)
         services.record_join(session, request.user)
-        room = session.meeting_room_name or f"live-session-{session.id}"
         domain = dj_settings.JITSI_DOMAIN
         return Response(
             {

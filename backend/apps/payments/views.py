@@ -13,6 +13,8 @@ Mounted at `/api/v1/payments/`.
     POST   /{payment_id}/confirm   Simulated checkout only (development).
     GET    /me                     Current user's payment history
     POST   /webhook/feexpay        FeexPay notification: triggers a re-check.
+                                   Signed (secret or token): refused unsigned
+                                   outside the sandbox.
 
 A payment is marked as paid ONLY by the server, after FeexPay's status API has
 confirmed the transaction (amount and reference included). The browser can
@@ -24,13 +26,16 @@ import json
 import logging
 
 from django.conf import settings
+from django.db import transaction
+from rest_framework import serializers as drf_serializers
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.content.models import Content
-from apps.courses.models import Course
+from apps.accounts.models import User
+from apps.content.models import Content, ContentStatus
+from apps.courses.models import Course, CourseStatus
 
 from . import feexpay, services
 from .models import PaymentStatus
@@ -42,6 +47,25 @@ EMAIL_NOT_VERIFIED = (
     "Confirmez d'abord votre adresse email (lien envoyé à l'inscription) "
     "avant d'effectuer un paiement."
 )
+COURSE_NOT_OPEN = "Cette formation n'est pas ouverte aux inscriptions pour le moment."
+CONTENT_NOT_ON_SALE = "Ce contenu n'est pas en vente pour le moment."
+
+
+def _refusal(errors) -> Response:
+    """
+    A refused purchase request: one French sentence in ``detail``, never the
+    technical field name (« payment_method : … »); the field goes in ``field``.
+    """
+    field, value = None, errors
+    while isinstance(value, (dict, list)) and value:
+        if isinstance(value, dict):
+            field, value = next(iter(value.items()))
+        else:
+            value = value[0]
+    body = {"detail": str(value) if value else "Demande de paiement invalide."}
+    if field and field not in ("non_field_errors", "detail"):
+        body["field"] = field
+    return Response(body, status=status.HTTP_400_BAD_REQUEST)
 
 
 class PaymentConfigView(APIView):
@@ -69,6 +93,8 @@ class PaymentConfigView(APIView):
             "available": feexpay.is_configured(),
             "mobile_money": channels,
             "card": bool(settings.FEEXPAY_CARD_ENABLED),
+            # Test numbers of the sandbox, shown in the checkout window.
+            "sandbox_notice": feexpay.SANDBOX_NOTICE if settings.FEEXPAY_SANDBOX else None,
         })
 
 
@@ -77,7 +103,8 @@ class InitiatePaymentView(APIView):
 
     def post(self, request):
         serializer = PaymentCreateSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+        if not serializer.is_valid():
+            return _refusal(serializer.errors)
         data = serializer.validated_data
         currency = data.get("currency", "XOF")
 
@@ -100,6 +127,9 @@ class InitiatePaymentView(APIView):
                     {"detail": "Vous avez déjà payé pour ce cours."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+            # A draft course takes no enrolment: it cannot be bought either.
+            if course.status != CourseStatus.PUBLISHED:
+                return Response({"detail": COURSE_NOT_OPEN}, status=status.HTTP_400_BAD_REQUEST)
             target = {"course_id": course.id}
             amount = course.price
             description = f"ACATHECPA cours {course.id}"
@@ -117,19 +147,27 @@ class InitiatePaymentView(APIView):
                     {"detail": "Vous avez déjà payé pour ce contenu."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+            if content.status != ContentStatus.PUBLISHED:
+                return Response({"detail": CONTENT_NOT_ON_SALE}, status=status.HTTP_400_BAD_REQUEST)
             target = {"content_id": content.id}
             amount = content.price
             description = f"ACATHECPA contenu {content.id}"
 
         # --- Simulated checkout (development only) ---------------------------
         if services.simulation_enabled():
-            payment = services.create_payment(
-                user_id=request.user.id,
-                amount=amount,
-                currency=currency,
-                payment_method=data.get("payment_method"),
-                **target,
-            )
+            with transaction.atomic():
+                # One purchase at a time per buyer (double click, two tabs).
+                User.objects.select_for_update().only("pk").get(pk=request.user.pk)
+                earlier = services.open_payment(request.user.id, **target)
+                if earlier:
+                    return self._earlier_payment(earlier)
+                payment = services.create_payment(
+                    user_id=request.user.id,
+                    amount=amount,
+                    currency=currency,
+                    payment_method=data.get("payment_method"),
+                    **target,
+                )
             return Response(PaymentResponseSerializer(payment).data, status=status.HTTP_201_CREATED)
 
         if settings.PAYMENT_PROVIDER != "feexpay" or not feexpay.is_configured():
@@ -138,14 +176,46 @@ class InitiatePaymentView(APIView):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
-        options = serializer.validate_for_feexpay()
-        payment = services.create_payment(
-            user_id=request.user.id,
-            amount=amount,
-            currency=currency,
-            payment_method=options["method"],
-            **target,
-        )
+        try:
+            options = serializer.validate_for_feexpay()
+        except drf_serializers.ValidationError as exc:
+            return _refusal(exc.detail)
+
+        # --- One purchase, one debit ----------------------------------------
+        # An earlier attempt still waiting for the buyer is reused (same means
+        # of payment) or blocks a second request to the buyer's phone.
+        # FeexPay is asked about the earlier attempts first, outside the lock:
+        # under it, only the database is read (a request arriving meanwhile
+        # sees the payment created here and reuses it).
+        services.refresh_attempts(request.user.id, **target)
+        with transaction.atomic():
+            User.objects.select_for_update().only("pk").get(pk=request.user.pk)
+            earlier = services.open_payment(request.user.id, **target)
+            if earlier and (
+                earlier.status != PaymentStatus.PENDING
+                or services.same_request(
+                    earlier,
+                    method=options["method"],
+                    channel=options["channel"],
+                    phone_number=options["phone_number"],
+                )
+            ):
+                return self._earlier_payment(earlier)
+            if earlier:
+                return Response(
+                    {"detail": services.pending_message(earlier), "code": "PAYMENT_PENDING", "payment_id": earlier.id},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            payment = services.create_payment(
+                user_id=request.user.id,
+                amount=amount,
+                currency=currency,
+                payment_method=options["method"],
+                provider="feexpay",
+                channel="card" if options["method"] == "card" else options["channel"],
+                phone_number=options["phone_number"],
+                **target,
+            )
         try:
             payment = services.start_feexpay_payment(
                 payment,
@@ -156,11 +226,24 @@ class InitiatePaymentView(APIView):
                 description=description,
             )
         except services.PaymentProviderError as exc:
+            # FeexPay unreachable or failing: not the buyer's fault (503).
             return Response(
                 {"detail": exc.message, "code": exc.code, "payment_id": payment.id},
-                status=status.HTTP_400_BAD_REQUEST,
+                status=status.HTTP_503_SERVICE_UNAVAILABLE
+                if services.is_service_down(exc.code)
+                else status.HTTP_400_BAD_REQUEST,
             )
         return Response(PaymentResponseSerializer(payment).data, status=status.HTTP_201_CREATED)
+
+    @staticmethod
+    def _earlier_payment(payment) -> Response:
+        """
+        The buyer's earlier attempt, already paid or still waiting for him:
+        answered instead of a new payment (``reused``), never a second debit.
+        """
+        data = PaymentResponseSerializer(payment).data
+        data["reused"] = True
+        return Response(data, status=status.HTTP_200_OK)
 
 
 class ConfirmPaymentView(APIView):
@@ -217,6 +300,11 @@ class FeexPayWebhookView(APIView):
     def post(self, request):
         raw_body = request.body
         if not feexpay.verify_webhook(raw_body, request.headers):
+            if not feexpay.webhook_auth_configured():
+                logger.error(
+                    "FeexPay webhook refused: set FEEXPAY_WEBHOOK_SECRET or FEEXPAY_WEBHOOK_TOKEN "
+                    "(required outside the sandbox)"
+                )
             return Response({"detail": "Signature invalide."}, status=status.HTTP_401_UNAUTHORIZED)
         try:
             payload = json.loads(raw_body or b"{}")

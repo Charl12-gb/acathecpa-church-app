@@ -1,14 +1,20 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import Optional
 
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.permissions.models import Role, UserRoleEnum
 from apps.permissions.serializers import RoleSerializer
+from apps.team.validators import clean_photo_url
 
 from .models import ProfessorProfile, User
+from .hierarchy import can_assign_role
 from .services import normalize_phone
 
 EMAIL_TAKEN = "Un compte existe déjà avec cette adresse email."
@@ -37,6 +43,27 @@ def clean_name(value):
     if value and ("<" in value or ">" in value):
         raise serializers.ValidationError(NAME_FORBIDDEN_CHARS)
     return value.strip() if isinstance(value, str) else value
+
+
+def clean_password(password, user=None):
+    """
+    Règles de mot de passe configurées (AUTH_PASSWORD_VALIDATORS : longueur,
+    ressemblance avec le nom ou l'email, mots de passe courants, chiffres seuls).
+    `user` peut être un compte pas encore enregistré (création).
+    """
+    try:
+        validate_password(password, user=user)
+    except DjangoValidationError as exc:
+        raise serializers.ValidationError(list(exc.messages))
+    return password
+
+
+def clean_avatar(serializer, value):
+    """Photo du compte : une image envoyée sur la plateforme, ou vide pour la retirer."""
+    instance = getattr(serializer, "instance", None)
+    if instance is not None and value == instance.avatar_url:
+        return value  # inchangée : déjà acceptée
+    return clean_photo_url(value)
 
 
 def clean_birthdate(value):
@@ -74,7 +101,7 @@ class PublicUserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ("id", "name", "professor_profile")
+        fields = ("id", "name", "avatar_url", "professor_profile")
         read_only_fields = fields
 
 
@@ -89,7 +116,7 @@ class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = (
-            "id", "email", "name", "phone", "country", "birthdate",
+            "id", "email", "name", "phone", "country", "birthdate", "avatar_url",
             "role", "is_active", "is_visible", "email_verified", "created_at", "updated_at",
             "professor_profile",
         )
@@ -101,7 +128,7 @@ class MeUpdateSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ("name", "phone", "country", "birthdate", "is_visible")
+        fields = ("name", "phone", "country", "birthdate", "is_visible", "avatar_url")
         extra_kwargs = {
             **{f: {"required": False} for f in fields},
             "phone": {"required": False, "validators": []},
@@ -113,8 +140,50 @@ class MeUpdateSerializer(serializers.ModelSerializer):
     def validate_phone(self, value):
         return clean_phone(value, exclude_pk=self.instance.pk if self.instance else None)
 
+    def validate_avatar_url(self, value):
+        return clean_avatar(self, value)
+
     def validate_birthdate(self, value):
         return clean_birthdate(value)
+
+
+ROLE_UNKNOWN = "Rôle inconnu."
+ROLE_CONFLICT = "Deux rôles différents ont été envoyés : choisissez-en un seul."
+
+
+def _role_by_id(role_id) -> Optional[Role]:
+    try:
+        return Role.objects.filter(pk=role_id).first()
+    except (DjangoValidationError, ValueError, TypeError):
+        return None  # identifiant mal formé
+
+
+def resolve_requested_role(*, role_name=None, role_id=None, other_name=None) -> Optional[Role]:
+    """
+    Le rôle demandé, qu'il soit envoyé par son nom, par son identifiant, ou les
+    deux : None si aucun, erreur s'ils désignent deux rôles différents ou un
+    rôle inconnu. Un seul rôle peut ressortir : celui qui sera enregistré.
+    """
+    if isinstance(role_name, dict):
+        role_name = role_name.get("name")
+    if isinstance(other_name, dict):
+        other_name = other_name.get("name")
+    found = []
+    for field, name in (("role", role_name), ("role", other_name)):
+        if name in (None, ""):
+            continue
+        role = Role.objects.filter(name=str(name)).first()
+        if role is None:
+            raise serializers.ValidationError({field: [ROLE_UNKNOWN]})
+        found.append(role)
+    if role_id not in (None, ""):
+        role = _role_by_id(role_id)
+        if role is None:
+            raise serializers.ValidationError({"role_id": [ROLE_UNKNOWN]})
+        found.append(role)
+    if len({role.pk for role in found}) > 1:
+        raise serializers.ValidationError({"role": [ROLE_CONFLICT]})
+    return found[0] if found else None
 
 
 class RegisterSerializer(serializers.ModelSerializer):
@@ -123,18 +192,20 @@ class RegisterSerializer(serializers.ModelSerializer):
     (context `can_assign_role`): then the role may be chosen and the password
     may be left out — the person receives an invitation link to choose it.
     """
-    password = serializers.CharField(write_only=True, min_length=8, required=False)
+    # Création par un admin : vide = invitation par email pour choisir son mot de passe.
+    password = serializers.CharField(write_only=True, min_length=8, required=False, allow_blank=True)
     role_name = serializers.CharField(write_only=True, required=False)
     role = serializers.CharField(write_only=True, required=False)
 
     class Meta:
         model = User
-        fields = ("email", "name", "phone", "country", "birthdate", "password", "role_name", "role")
+        fields = ("email", "name", "phone", "country", "birthdate", "avatar_url", "password", "role_name", "role")
         extra_kwargs = {
             "email": {"validators": []},
             "phone": {"validators": []},
             "country": {"required": False, "allow_null": True, "allow_blank": True},
             "birthdate": {"required": False, "allow_null": True, "allow_blank": True},
+            "avatar_url": {"required": False, "allow_null": True, "allow_blank": True},
         }
 
     @property
@@ -158,6 +229,8 @@ class RegisterSerializer(serializers.ModelSerializer):
     def get_fields(self):
         fields = super().get_fields()
         if not self._by_admin:
+            # Inscription publique : pas de photo (on l'ajoute ensuite depuis son profil).
+            fields.pop("avatar_url", None)
             # Public sign-up: the person types their own password and country.
             fields["password"] = serializers.CharField(
                 write_only=True, min_length=8,
@@ -172,16 +245,41 @@ class RegisterSerializer(serializers.ModelSerializer):
     def validate_country(self, value):
         return (value or "").strip() or None
 
+    def validate_avatar_url(self, value):
+        return clean_photo_url(value)
+
+    def validate(self, attrs):
+        role_name, other_name = attrs.pop("role_name", None), attrs.pop("role", None)
+        new_role = None
+        if self._by_admin:
+            # Un seul rôle, celui qui sera enregistré ; « role_name » et « role »
+            # ne peuvent pas désigner deux rôles différents.
+            new_role = resolve_requested_role(role_name=role_name, other_name=other_name)
+            actor = self.context.get("actor")
+            if new_role is not None and actor is not None:
+                if not can_assign_role(actor, new_role.name):
+                    raise PermissionDenied("Seul un super administrateur peut créer un compte super administrateur.")
+        # Inscription publique : toujours étudiant, quoi qu'on envoie.
+        attrs["new_role"] = new_role
+        password = attrs.get("password")
+        if password:
+            # Compte pas encore enregistré : sert à la règle « trop proche du nom ou de l'email ».
+            candidate = User(email=attrs.get("email") or "", name=attrs.get("name") or "")
+            try:
+                clean_password(password, user=candidate)
+            except serializers.ValidationError as exc:
+                raise serializers.ValidationError({"password": exc.detail})
+        return attrs
+
     def create(self, validated_data: dict) -> User:
         password = validated_data.pop("password", None)
-        requested_role = validated_data.pop("role_name", None) or validated_data.pop("role", None)
+        new_role = validated_data.pop("new_role", None)
+        validated_data.pop("role_name", None)
         validated_data.pop("role", None)
         # Public sign-up always yields a student. Only a caller allowed to
-        # create users (admin back-office) may pick another role.
-        role_name = UserRoleEnum.STUDENT
-        if requested_role and self._by_admin:
-            role_name = requested_role
-        role = Role.objects.filter(name=role_name).first()
+        # create users (admin back-office) may pick another role (see validate).
+        role = new_role if (new_role is not None and self._by_admin) else \
+            Role.objects.filter(name=UserRoleEnum.STUDENT).first()
 
         user = User(role=role, **validated_data)
         if password:
@@ -201,7 +299,7 @@ class UserUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = (
-            "email", "name", "phone", "country", "birthdate",
+            "email", "name", "phone", "country", "birthdate", "avatar_url",
             "is_active", "password", "role_id", "role",
         )
         extra_kwargs = {
@@ -231,20 +329,44 @@ class UserUpdateSerializer(serializers.ModelSerializer):
         return clean_birthdate(value)
 
     def validate_role_id(self, value):
-        if value and not Role.objects.filter(pk=value).exists():
-            raise serializers.ValidationError("Rôle inconnu.")
+        if value in (None, ""):
+            return None
+        if _role_by_id(value) is None:
+            raise serializers.ValidationError(ROLE_UNKNOWN)
         return value
+
+    def validate_avatar_url(self, value):
+        return clean_avatar(self, value)
+
+    def validate(self, attrs):
+        # Le rôle réellement enregistré, que le formulaire l'envoie par son nom
+        # (« role ») ou par son identifiant (« role_id ») : c'est sur CE rôle que
+        # la vue vérifie qui a le droit de l'attribuer (voir requested_role).
+        attrs["new_role"] = resolve_requested_role(
+            role_name=attrs.pop("role", None), role_id=attrs.pop("role_id", None))
+        password = attrs.get("password")
+        if password:
+            # Ressemblance comparée au nom et à l'email tels qu'ils seront enregistrés.
+            candidate = User(
+                email=attrs.get("email", self.instance.email),
+                name=attrs.get("name", self.instance.name),
+            )
+            try:
+                clean_password(password, user=candidate)
+            except serializers.ValidationError as exc:
+                raise serializers.ValidationError({"password": exc.detail})
+        return attrs
+
+    @property
+    def requested_role(self) -> Optional[Role]:
+        """Rôle demandé (après is_valid), ou None si le rôle ne change pas."""
+        return self.validated_data.get("new_role")
 
     def update(self, instance: User, validated_data: dict) -> User:
         password = validated_data.pop("password", None)
-        role_id = validated_data.pop("role_id", serializers.empty)
-        role_name = validated_data.pop("role", serializers.empty)
-        if role_id is not serializers.empty:
-            instance.role_id = role_id
-        elif role_name is not serializers.empty and role_name:
-            role_obj = Role.objects.filter(name=role_name).first()
-            if role_obj is not None:
-                instance.role = role_obj
+        new_role = validated_data.pop("new_role", None)
+        if new_role is not None:
+            instance.role = new_role
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         if password:

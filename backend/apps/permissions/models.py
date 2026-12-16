@@ -17,10 +17,10 @@ class UserRoleEnum:
     STUDENT = "student"
 
     CHOICES = (
-        (SUPER_ADMIN, "Super admin"),
-        (ADMIN, "Admin"),
-        (PROFESSOR, "Professor"),
-        (STUDENT, "Student"),
+        (SUPER_ADMIN, "Super administrateur"),
+        (ADMIN, "Administrateur"),
+        (PROFESSOR, "Professeur"),
+        (STUDENT, "Étudiant"),
     )
 
 
@@ -71,8 +71,8 @@ class RolePermission(models.Model):
 
 
 class UserPermissionType(models.TextChoices):
-    ADD = "Add", "Add"
-    REMOVE = "Remove", "Remove"
+    ADD = "Add", "Accordée"
+    REMOVE = "Remove", "Retirée"
 
 
 class UserPermission(models.Model):

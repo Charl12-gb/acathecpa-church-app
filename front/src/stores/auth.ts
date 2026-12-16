@@ -6,7 +6,8 @@ import {
   getMe as apiGetMe,
   updateMe as apiUpdateMe,
   requestPasswordReset as apiRequestPasswordReset,
-  resetPassword as apiResetPassword
+  resetPassword as apiResetPassword,
+  changePassword as apiChangePassword,
 } from '../services/api/auth'
 import type { User as ApiUser, UserRole, MeUpdatePayload } from '../types/api/userTypes'
 import { getApiErrorMessage, getApiFieldErrors } from '../services/api/errors'
@@ -97,7 +98,8 @@ export const useAuthStore = defineStore('auth', () => {
       const userDetails = await apiGetMe()
       user.value = userDetails
       localStorage.setItem('user', JSON.stringify(userDetails))
-      
+      lastSync = Date.now()
+
       // The API client interceptor handles setting the Authorization header
       router.push(safeRedirect(redirect))
     } catch (err: any) {
@@ -174,21 +176,74 @@ export const useAuthStore = defineStore('auth', () => {
     error.value = ''
     try {
       const response = await apiResetPassword(token, newPassword)
-      return { success: true, message: response.message }
+      return { success: true, message: response.message, fieldErrors: {} as Record<string, string> }
     } catch (err: unknown) {
       error.value = getApiErrorMessage(err, "Le mot de passe n'a pas pu être enregistré. Réessayez dans un instant.")
-      return { success: false }
+      // fieldErrors.new_password : mot de passe refusé par les règles (le lien reste bon).
+      return { success: false, fieldErrors: getApiFieldErrors(err) }
     } finally {
       loading.value = false
     }
+  }
+
+  /**
+   * Changement du mot de passe depuis le profil. Le serveur ferme les sessions des
+   * autres appareils et renvoie de nouveaux jetons : cet appareil reste connecté.
+   */
+  const changePassword = async (currentPassword: string, newPassword: string) => {
+    const response = await apiChangePassword(currentPassword, newPassword)
+    if (response.access_token) {
+      token.value = response.access_token
+      localStorage.setItem('token', response.access_token)
+    }
+    if (response.refresh_token) localStorage.setItem('refreshToken', response.refresh_token)
+    return response
   }
 
   // Reload the current user (e.g. after confirming the email address).
   const refreshMe = async () => {
     if (!token.value) return
     const fresh = await apiGetMe()
+    // Session fermée pendant l'appel (déconnexion, session expirée) : on n'y revient pas.
+    if (!token.value) return
     user.value = fresh
     localStorage.setItem('user', JSON.stringify(fresh))
+    lastSync = Date.now()
+  }
+
+  // ─── Compte à jour (menus, rôle, adresse confirmée…) ───
+  // Les données du compte sont relues au démarrage de l'application et quand la
+  // fenêtre revient au premier plan, au plus une fois par minute : un rôle changé
+  // par l'administration ou une adresse confirmée sur un autre appareil apparaît
+  // sans se reconnecter.
+  const SYNC_INTERVAL_MS = 60_000
+  let lastSync = 0
+  let syncing = false
+  const syncAccount = async (force = false) => {
+    if (!token.value || syncing) return
+    if (!force && Date.now() - lastSync < SYNC_INTERVAL_MS) return
+    syncing = true
+    lastSync = Date.now()
+    try {
+      await refreshMe()
+      // Rôle retiré entre-temps : la page ouverte n'est plus permise, retour au tableau de bord.
+      const minRole = router.currentRoute.value?.meta?.minRole as RoleName | undefined
+      if (minRole && user.value && !hasMinRole(minRole)) router.replace('/dashboard')
+    } catch {
+      // Hors ligne ou session expirée (gérée par le client de l'API) : on garde l'état connu.
+    } finally {
+      syncing = false
+    }
+  }
+  let syncStarted = false
+  const startAccountSync = () => {
+    if (syncStarted || typeof window === 'undefined') return
+    syncStarted = true
+    syncAccount(true)
+    window.addEventListener('focus', () => { syncAccount() })
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') syncAccount()
+    })
   }
 
   const updateProfile = async (payload: MeUpdatePayload) => {
@@ -231,6 +286,9 @@ export const useAuthStore = defineStore('auth', () => {
     isAuthenticated,
     hasRole,
     refreshMe,
+    syncAccount,
+    startAccountSync,
+    changePassword,
     hasMinRole,
     login,
     register,

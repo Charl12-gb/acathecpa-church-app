@@ -43,13 +43,15 @@
         </template>
 
         <span v-if="article.author" class="meta-chip">
-          <span class="meta-avatar" aria-hidden="true">{{ initials(article.author.name) }}</span>
+          <img v-if="article.author.avatar_url" class="meta-avatar meta-avatar--photo"
+               :src="resolveMediaUrl(article.author.avatar_url)" alt="" />
+          <span v-else class="meta-avatar" aria-hidden="true">{{ initials(article.author.name) }}</span>
           <span><span class="visually-hidden">Auteur : </span>{{ article.author.name }}</span>
         </span>
         <span class="meta-chip">
           <i class="bi bi-calendar3" aria-hidden="true"></i>
           <span class="visually-hidden">Publié le </span>
-          <time :datetime="article.created_at">{{ formatDate(article.created_at) }}</time>
+          <time :datetime="publishedOn">{{ formatDate(publishedOn) }}</time>
         </span>
         <span v-if="isPremium" class="meta-chip meta-chip--gold">
           <i class="bi bi-star-fill" aria-hidden="true"></i> Premium · {{ priceLabel }}
@@ -58,7 +60,7 @@
 
       <section class="pub-section detail-body">
         <div class="pub-wrap pub-wrap--narrow">
-          <!-- Image de couverture : seulement pour un article texte -->
+          <!-- Image de couverture -->
           <figure v-if="coverImage && !coverBroken" class="detail-cover pub-rise">
             <img :src="coverImage" alt="" @error="coverBroken = true" />
           </figure>
@@ -98,27 +100,40 @@
             <div
               v-if="article.format === 'text' || !article.format"
               class="article-content pub-prose pub-rise"
-              v-html="aData.content_body || article.content"
+              v-html="safeContentHtml(aData.content_body || article.content)"
             ></div>
 
-            <!-- PDF -->
+            <!-- PDF : seulement un fichier PDF téléversé sur la plateforme -->
             <div v-else-if="article.format === 'pdf'" class="pub-rise">
-              <div class="media-frame media-frame--pdf">
-                <iframe :src="mediaUrl" :title="article.title" allowfullscreen></iframe>
-              </div>
-              <a v-if="mediaUrl" :href="mediaUrl" target="_blank" rel="noopener" class="media-open">
-                Ouvrir le PDF dans un nouvel onglet <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
-              </a>
+              <template v-if="pdfUrl">
+                <div class="media-frame media-frame--pdf">
+                  <iframe :src="pdfUrl" :title="article.title" allowfullscreen></iframe>
+                </div>
+                <a :href="pdfUrl" target="_blank" rel="noopener noreferrer" class="media-open">
+                  Ouvrir le PDF dans un nouvel onglet <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
+                </a>
+              </template>
+              <p v-else class="pub-alert pub-alert--info media-missing" role="status">
+                <i class="bi bi-info-circle" aria-hidden="true"></i><span>{{ MEDIA_MISSING.pdf }}</span>
+              </p>
             </div>
 
-            <!-- Vidéo -->
-            <div v-else-if="article.format === 'video'" class="media-frame media-frame--video pub-rise">
-              <iframe
-                :src="mediaUrl"
-                :title="article.title"
-                allowfullscreen
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              ></iframe>
+            <!-- Vidéo : YouTube, Vimeo ou fichier téléversé -->
+            <div v-else-if="article.format === 'video'" class="pub-rise">
+              <div v-if="video.kind === 'embed'" class="media-frame media-frame--video">
+                <iframe
+                  :src="video.src"
+                  :title="article.title"
+                  allowfullscreen
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                ></iframe>
+              </div>
+              <div v-else-if="video.kind === 'file'" class="media-frame media-frame--video">
+                <video :src="video.src" controls preload="metadata" :aria-label="article.title"></video>
+              </div>
+              <p v-else class="pub-alert pub-alert--info media-missing" role="status">
+                <i class="bi bi-info-circle" aria-hidden="true"></i><span>{{ MEDIA_MISSING.video }}</span>
+              </p>
             </div>
 
             <!-- Audio -->
@@ -134,15 +149,19 @@
                 <span v-for="n in 28" :key="n" :style="eqBarStyle(n)"></span>
               </div>
               <audio
+                v-if="audioUrl"
+                :src="audioUrl"
                 controls
                 class="listen-audio"
                 @play="playing = true"
                 @pause="playing = false"
                 @ended="playing = false"
               >
-                <source :src="mediaUrl" type="audio/mpeg" />
                 Votre navigateur ne peut pas lire ce fichier audio.
               </audio>
+              <p v-else class="pub-alert pub-alert--info media-missing" role="status">
+                <i class="bi bi-info-circle" aria-hidden="true"></i><span>{{ MEDIA_MISSING.audio }}</span>
+              </p>
             </div>
           </template>
 
@@ -182,6 +201,10 @@ import PaymentModal, { type PaymentTarget } from '../../components/payment/Payme
 import PageHero from '../../components/layout/PageHero.vue'
 import { vReveal } from '../../directives/reveal'
 import { formatLabel } from '../../services/ui/media'
+import { resolveMediaUrl } from '../../services/api/upload'
+import {
+  safeContentHtml, uploadedFileUrl, contentVideo, PDF_EXTENSIONS, AUDIO_EXTENSIONS,
+} from '../../services/ui/safeHtml'
 
 const route = useRoute()
 const router = useRouter()
@@ -204,9 +227,25 @@ const isPremium = computed(() => !!(article.value?.is_premium ?? article.value?.
 const priceNumber = computed(() => Math.round(article.value?.price ?? 0).toLocaleString('fr-FR'))
 const priceLabel = computed(() => `${priceNumber.value} XOF`)
 const mediaUrl = computed(() => article.value?.media_url || article.value?.mediaUrl || '')
-// Pour un article texte, le média est son image de couverture.
-const coverImage = computed(() =>
-  article.value && (article.value.format === 'text' || !article.value.format) ? mediaUrl.value : '')
+// Le média ne sert que s'il est sûr (fichier de la plateforme, YouTube ou Vimeo).
+const pdfUrl = computed(() => uploadedFileUrl(mediaUrl.value, PDF_EXTENSIONS))
+const audioUrl = computed(() => uploadedFileUrl(mediaUrl.value, AUDIO_EXTENSIONS))
+const video = computed(() => contentVideo(mediaUrl.value))
+const MEDIA_MISSING = {
+  pdf: 'Le document PDF n’est pas disponible pour le moment.',
+  video: 'La vidéo n’est pas disponible pour le moment.',
+  audio: 'Le fichier audio n’est pas disponible pour le moment.',
+}
+// L'image de couverture choisie par l'auteur ; pour un ancien article texte sans
+// couverture, son média (qui servait alors d'image).
+const coverImage = computed(() => {
+  const a = article.value
+  if (!a) return ''
+  if (a.cover_url) return resolveMediaUrl(a.cover_url)
+  return a.format === 'text' || !a.format ? mediaUrl.value : ''
+})
+// Date affichée : celle de la publication, pas de la création.
+const publishedOn = computed(() => article.value?.published_at || article.value?.created_at || '')
 // « Article », ou « Article · Vidéo » pour un article audio, vidéo ou PDF.
 const eyebrow = computed(() => {
   const format = article.value?.format
@@ -333,6 +372,9 @@ onMounted(() => {
   font-size: 12px;
   font-weight: 700;
 }
+.meta-avatar--photo {
+  object-fit: cover;
+}
 .meta-chip--gold {
   border-color: rgba($gold, 0.4);
   background: rgba($gold, 0.12);
@@ -429,6 +471,15 @@ onMounted(() => {
 }
 .media-frame--video {
   aspect-ratio: 16 / 9;
+  video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: $night;
+  }
+}
+.media-missing {
+  margin: 0;
 }
 .media-frame--pdf {
   height: min(80vh, 860px);

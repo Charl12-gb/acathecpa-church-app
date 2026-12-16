@@ -34,9 +34,13 @@ const onImageError = fallbackImage('course')
 
 // Filters
 const filters = ref({
+  search: '', // part of the title
   status: 'all', // all, published, draft
   sort: 'recent' // recent, students, revenue
 })
+
+// Title search: no difference between capitals and accents (« genese » finds « Genèse »).
+const fold = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 
 const fetchCourses = async () => {
   isLoading.value = true
@@ -61,7 +65,10 @@ onMounted(() => {
 // Computed filtered courses
 const filteredCourses = computed(() => {
   let filtered = [...courses.value]
-  
+
+  const search = fold(filters.value.search.trim())
+  if (search) filtered = filtered.filter(course => fold(course.title || '').includes(search))
+
   // Status filter
   if (filters.value.status !== 'all') {
     // Ensure course.status matches the enum values if it's an enum
@@ -83,10 +90,14 @@ const filteredCourses = computed(() => {
   return filtered
 })
 
-// students_count and revenue come from GET /courses/instructor/me.
-const totalStudents = computed(() =>
-  courses.value.reduce((sum, course) => sum + (course.students_count || 0), 0)
-)
+// students_count and revenue come from GET /courses/instructor/me. The chip counts
+// distinct students: one student in two courses is one student (as on the dashboard).
+const totalStudents = computed(() => {
+  const distinct = (courses.value[0] as (Course & { instructor_students_count?: number | null }) | undefined)
+    ?.instructor_students_count
+  if (typeof distinct === 'number') return distinct
+  return courses.value.reduce((sum, course) => sum + (course.students_count || 0), 0)
+})
 
 const totalRevenue = computed(() =>
   courses.value.reduce((sum, course) => sum + (course.revenue || 0), 0).toLocaleString('fr-FR')
@@ -129,7 +140,10 @@ const setCourseStatus = (courseId: number, value: string | number | boolean | nu
 // }
 
 const updateCourseStatus = async (courseId: number, newStatus: CourseStatus) => {
-  // Simple loading state for now, could be per-course
+  const course = courses.value.find(c => c.id === courseId);
+  if (!course || course.status === newStatus) return;
+  // A message from an earlier action no longer applies.
+  notice.value = null;
   statusSaving.value = true;
   try {
     if (newStatus === 'published') { // Assuming CourseStatus.PUBLISHED is 'published'
@@ -138,11 +152,10 @@ const updateCourseStatus = async (courseId: number, newStatus: CourseStatus) => 
       await updateCourse(courseId, { status: newStatus });
     }
     // Update local data to reflect the change immediately
-    const course = courses.value.find(c => c.id === courseId);
-    if (course) {
-      course.status = newStatus;
-    }
-    // Or re-fetch: await fetchCourses();
+    course.status = newStatus;
+    notifySuccess(newStatus === 'published'
+      ? `« ${course.title} » est publié : il est visible dans le catalogue.`
+      : `« ${course.title} » est repassé en brouillon : il n’est plus visible dans le catalogue.`);
   } catch (err: any) {
     console.error('Failed to update course status:', err);
     notice.value = apiMessage(err, 'Le statut du cours n\'a pas pu être modifié.');
@@ -160,6 +173,7 @@ const deleteCourse = async (courseId: number) => {
     danger: true,
   })
   if (!ok) return
+  notice.value = null
   try {
     await apiDeleteCourse(courseId) // Using aliased import
     courses.value = courses.value.filter(course => course.id !== courseId)
@@ -204,6 +218,20 @@ const deleteCourse = async (courseId: number) => {
       </div>
 
       <div class="toolbar-bottom">
+        <div class="toolbar-search" role="search">
+          <label for="course-search" class="visually-hidden">Rechercher un cours par son titre</label>
+          <i class="bi bi-search" aria-hidden="true"></i>
+          <input
+            id="course-search"
+            v-model="filters.search"
+            type="search"
+            placeholder="Rechercher un cours par son titre"
+            autocomplete="off"
+          >
+          <button v-if="filters.search" type="button" class="search-clear" aria-label="Effacer la recherche" @click="filters.search = ''">
+            <i class="bi bi-x-lg"></i>
+          </button>
+        </div>
         <div class="toolbar-selects">
           <SearchableSelect
             v-model="filters.status"
@@ -323,8 +351,21 @@ const deleteCourse = async (courseId: number) => {
       </article>
     </div>
 
+    <!-- No course matches the search or the status filter -->
+    <div v-if="!isLoading && !error && courses.length > 0 && filteredCourses.length === 0" class="empty-state">
+      <div class="empty-illustration">
+        <i class="bi bi-search"></i>
+      </div>
+      <h3>Aucun cours ne correspond</h3>
+      <p v-if="filters.search.trim()">Aucun de vos cours ne contient « {{ filters.search.trim() }} » dans son titre.</p>
+      <p v-else>Aucun cours avec ce statut.</p>
+      <button type="button" class="btn-reset" @click="filters.search = ''; filters.status = 'all'">
+        <i class="bi bi-arrow-counterclockwise"></i> Afficher tous mes cours
+      </button>
+    </div>
+
     <!-- Empty State -->
-    <div v-if="!isLoading && !error && filteredCourses.length === 0" class="empty-state">
+    <div v-if="!isLoading && !error && courses.length === 0" class="empty-state">
       <div class="empty-illustration">
         <i class="bi bi-journal-x"></i>
       </div>
@@ -436,8 +477,54 @@ $radius:      14px;
 }
 
 .toolbar-bottom {
-  padding-top: 0.75rem;
-  border-top: 1px solid color.adjust($border, $lightness: 3%);
+  // The stats strip above already draws the separating line.
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.toolbar-search {
+  position: relative;
+  flex: 1 1 260px;
+  min-width: 0;
+
+  > i {
+    position: absolute;
+    left: 0.75rem;
+    top: 50%;
+    transform: translateY(-50%);
+    color: $gray;
+    font-size: 0.85rem;
+    pointer-events: none;
+  }
+
+  input {
+    width: 100%;
+    border: 1.5px solid $border;
+    border-radius: 10px;
+    padding: 0.5rem 2.2rem 0.5rem 2.1rem;
+    font-size: 0.85rem;
+    color: $dark;
+    background: $gray-light;
+    outline: none;
+    transition: border-color 0.2s;
+    &:focus { border-color: $primary; background: #fff; }
+    &::-webkit-search-cancel-button { display: none; }
+  }
+}
+
+.search-clear {
+  position: absolute;
+  right: 0.4rem;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 0;
+  background: none;
+  color: $gray;
+  padding: 0.2rem 0.4rem;
+  cursor: pointer;
+  &:hover { color: $dark; }
 }
 
 .toolbar-selects {
@@ -815,6 +902,10 @@ $radius:      14px;
   .stat-chip {
     font-size: 0.72rem;
     padding: 0.3rem 0.6rem;
+  }
+
+  .toolbar-search {
+    flex-basis: 100%;
   }
 
   .toolbar-selects {

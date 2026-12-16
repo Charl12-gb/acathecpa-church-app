@@ -77,7 +77,7 @@ def delete_profile(user_id: int) -> Optional[ProfessorProfile]:
 # --------------------------------------------------------------------------- #
 # Combined User + Profile creation
 # --------------------------------------------------------------------------- #
-USER_FIELDS = {"email", "name", "phone", "country", "birthdate"}
+USER_FIELDS = {"email", "name", "phone", "country", "birthdate", "avatar_url"}
 PROFILE_FIELDS = {
     "specialization", "bio", "education", "experience", "skills", "social_links"
 }
@@ -85,7 +85,7 @@ PROFILE_FIELDS = {
 
 @transaction.atomic
 def create_professor_user_and_profile(payload: dict) -> Union[User, str]:
-    if User.objects.filter(email=payload["email"]).exists():
+    if User.objects.filter(email__iexact=payload["email"]).exists():
         return "EmailAlreadyExists"
 
     professor_role = _get_role("professor")
@@ -96,6 +96,7 @@ def create_professor_user_and_profile(payload: dict) -> Union[User, str]:
     profile_data = {k: v for k, v in payload.items() if k in PROFILE_FIELDS}
     # Phone is unique: store "no phone" as NULL, never as "".
     user_data["phone"] = user_data.get("phone") or None
+    user_data["avatar_url"] = user_data.get("avatar_url") or None
     if user_data["phone"] and User.objects.filter(phone=user_data["phone"]).exists():
         return "PhoneAlreadyExists"
 
@@ -103,38 +104,12 @@ def create_professor_user_and_profile(payload: dict) -> Union[User, str]:
     if payload.get("password"):
         user.set_password(payload["password"])
     else:
-        # Invitation: the welcome email links to the page where the password is chosen.
+        # Invitation : le lien envoyé par email mène à la page où il choisit son mot de passe.
         user.set_unusable_password()
     user.save()
 
     ProfessorProfile.objects.create(user=user, **profile_data)
     return user
-
-
-WELCOME_LINK_LIFETIME_MINUTES = 72 * 60
-
-
-def send_professor_welcome_email(user: User) -> bool:
-    """Tell a new professor their account exists, with a link to choose a password."""
-    from django.conf import settings
-
-    from apps.accounts import services as account_services
-
-    token = account_services.generate_password_reset_token(
-        email=user.email, lifetime_minutes=WELCOME_LINK_LIFETIME_MINUTES
-    )
-    return account_services.send_email(
-        subject=f"Votre compte formateur sur {settings.PROJECT_NAME}",
-        recipient=user.email,
-        body=(
-            f"Bonjour {user.name or ''},\n\n"
-            f"Un compte formateur vient d'être créé pour vous sur {settings.PROJECT_NAME}.\n"
-            "Choisissez votre mot de passe en suivant ce lien (valable 3 jours) :\n"
-            f"{settings.FRONTEND_URL}/reset-password?token={token}\n\n"
-            f"Vous pourrez ensuite vous connecter avec l'adresse {user.email}.\n\n"
-            f"L'équipe {settings.PROJECT_NAME}"
-        ),
-    )
 
 
 # --------------------------------------------------------------------------- #
@@ -317,6 +292,13 @@ def _instructor_enrollments(user):
     return Enrollment.objects.filter(course__instructor_id=user.id)
 
 
+def _french_percent(value) -> str:
+    """100.0 → « 100 % », 72.5 → « 72,5 % » (espace insécable avant le signe)."""
+    number = round(float(value or 0), 1)
+    text = f"{number:.1f}".rstrip("0").rstrip(".")
+    return f"{text.replace('.', ',')}\u00a0%"
+
+
 def get_professor_dashboard_stats(user) -> dict:
     from apps.enrollments.models import Certificate
     from apps.payments.models import Payment, PaymentStatus
@@ -349,6 +331,7 @@ def get_professor_published_courses(user) -> List[dict]:
         {
             "id": course.id,
             "title": course.title,
+            "image_url": course.image_url or None,
             "students_count": course.students,
             "average_progress": round(course.avg_progress or 0, 1),
             "last_updated": (course.updated_at or timezone.now()).isoformat(),
@@ -395,14 +378,14 @@ def get_professor_recent_activities(user, limit: int = 8) -> List[dict]:
     for e in _instructor_enrollments(user).select_related("user", "course").order_by("-enrolled_at")[:limit]:
         events.append({
             "id": f"enroll-{e.id}", "student_name": _name(e.user), "course_name": e.course.title,
-            "activity_type": "enrollment", "content": "S'est inscrit au cours",
+            "activity_type": "enrollment", "content": "Inscription au cours",
             "timestamp": e.enrolled_at.isoformat(),
         })
         for i, a in enumerate(e.test_attempts or []):
             events.append({
                 "id": f"quiz-{e.id}-{i}", "student_name": _name(e.user), "course_name": e.course.title,
                 "activity_type": "quiz",
-                "content": f"Quiz {'réussi' if a.get('passed') else 'échoué'} ({a.get('score', 0)} %)",
+                "content": f"Quiz {'réussi' if a.get('passed') else 'échoué'} ({_french_percent(a.get('score'))})",
                 "timestamp": a.get("attempted_at") or e.enrolled_at.isoformat(),
             })
     for c in Certificate.objects.filter(course__instructor_id=user.id).select_related("user", "course").order_by("-issue_date")[:limit]:

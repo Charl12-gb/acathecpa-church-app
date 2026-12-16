@@ -26,6 +26,8 @@ export interface CoursePerformance {
   id: number;
   /** Title of the course. */
   title: string;
+  /** Picture of the course (null: the default picture is shown). */
+  image_url?: string | null;
   /** Number of students enrolled in the course. */
   students_count: number;
   /** Average progress of the course's students (0-100). */

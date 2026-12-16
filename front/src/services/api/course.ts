@@ -350,5 +350,6 @@ export const videoUrlError = (url: string | null | undefined): string | null => 
     return segments.some(s => /^\d+$/.test(s)) ? null : `Ce lien Vimeo ne mène pas à une vidéo. ${VIDEO_URL_HINT}`;
   }
   if (parsed.pathname.startsWith('/media/uploads/')) return null; // vidéo téléversée (vérifiée par l'API)
-  return 'Seules les vidéos YouTube, Vimeo ou téléversées sur la plateforme sont acceptées.';
+  // Une leçon ne reçoit qu'un lien : même phrase que l'API, sans proposer de téléverser.
+  return `Seules les vidéos YouTube ou Vimeo sont acceptées. ${VIDEO_URL_HINT}`;
 };

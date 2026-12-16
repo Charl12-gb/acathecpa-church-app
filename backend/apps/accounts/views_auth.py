@@ -4,6 +4,8 @@ from __future__ import annotations
 import logging
 import re
 
+from django.contrib.auth import password_validation
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -12,7 +14,8 @@ from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.audit.services import record
-from apps.permissions.permissions import HasPermission, check_permission
+from config.auth_tokens import has_fingerprint, refresh_token_for, token_matches_password
+from apps.permissions.permissions import check_permission
 
 from . import services, throttle
 from .hierarchy import can_assign_role, role_name
@@ -26,7 +29,6 @@ from .serializers import (
     RefreshTokenSerializer,
     RegisterSerializer,
     ResetPasswordSerializer,
-    TokenPairSerializer,
     UserSerializer,
 )
 
@@ -45,11 +47,43 @@ def _wait_text(seconds: int) -> str:
     return f"{minutes} minute{'s' if minutes > 1 else ''}"
 
 
+def token_pair(user: User, *, with_fingerprint: bool = True) -> dict:
+    """Response of login and refresh. The tokens carry the password fingerprint:
+    changing the password closes the sessions of the other devices. A token
+    without fingerprint is never given one when refreshed (config/auth_tokens.py)."""
+    refresh = refresh_token_for(user, with_fingerprint=with_fingerprint)
+    return {
+        "access_token": str(refresh.access_token),
+        "refresh_token": str(refresh),
+        "token_type": "bearer",
+        "user": UserSerializer(user).data,
+    }
+
+
+def password_errors(password: str, user: User | None = None) -> list[str]:
+    """Rules of settings.AUTH_PASSWORD_VALIDATORS the password breaks (French
+    messages, see config/password_validators.py); empty list: accepted."""
+    try:
+        password_validation.validate_password(password, user)
+    except DjangoValidationError as exc:
+        return list(dict.fromkeys(exc.messages))
+    return []
+
+
+def unblock_login(user: User) -> None:
+    """A successful password reset lifts the login block of the account."""
+    identifiers = [services.login_identifier(user.email)] if user.email else []
+    if user.phone:
+        identifiers.append(services.login_identifier(user.phone))
+    throttle.login_unblock_account(*identifiers)
+
+
 class RegisterView(APIView):
     """
-    Public sign-up, or account created from the back-office by a user allowed
-    to create users (then the role may be chosen and the person receives an
-    invitation email with a link to choose their password).
+    Inscription publique (toujours un étudiant). Ancien chemin conservé : un compte
+    créé par une personne autorisée à créer des utilisateurs (le back-office passe
+    maintenant par POST /users/) ; le rôle peut alors être choisi, et l'invitation
+    par email ne part que si aucun mot de passe n'a été saisi.
     """
     permission_classes = [AllowAny]
 
@@ -62,15 +96,32 @@ class RegisterView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
         serializer = RegisterSerializer(data=request.data, context={"can_assign_role": by_admin})
-        serializer.is_valid(raise_exception=True)
+        password = request.data.get("password")
+        if not serializer.is_valid():
+            errors = dict(serializer.errors)
+            if password and isinstance(password, str) and "password" not in errors:
+                # Le serializer ne vérifie les règles du mot de passe (AUTH_PASSWORD_VALIDATORS)
+                # que si les autres champs sont bons : on les ajoute ici pour que la
+                # personne voie toutes ses erreurs en une fois.
+                candidate = User(
+                    email=str(request.data.get("email") or ""),
+                    name=str(request.data.get("name") or ""),
+                    phone=str(request.data.get("phone") or ""),
+                )
+                rules = password_errors(password, candidate)
+                if rules:
+                    errors["password"] = rules
+            return Response(errors, status=status.HTTP_400_BAD_REQUEST)
         user = serializer.save()
 
         if by_admin:
             record(request.user, AUDIT_USER_CREATED, target_type="user", target_id=user.id,
                    target_label=user.email, role=role_name(user))
-            if user.email:
-                # The link lets the person choose a password and confirms the address.
-                services.send_invitation_email(user, invited_by=request.user)
+            # Même règle que les pages Utilisateurs et Professeurs : l'invitation
+            # ne part que si l'admin n'a pas fixé de mot de passe.
+            services.welcome_account_created_by_admin(
+                user, password_given=bool(password), invited_by=request.user
+            )
         elif user.email:
             # Welcome email with the confirmation link (login works meanwhile).
             services.send_verification_email(user)
@@ -119,11 +170,15 @@ class LoginView(APIView):
                 {"detail": "Ce compte est désactivé. Contactez l'administration pour le réactiver."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        return Response(TokenPairSerializer.for_user(user))
+        return Response(token_pair(user))
 
 
 class RefreshTokenView(APIView):
     permission_classes = [AllowAny]
+    # The refresh token comes in the Authorization header (front convention):
+    # the default authentication would read it as an access token and refuse it
+    # (401), so every session ended when its access token expired.
+    authentication_classes: list = []
 
     def post(self, request):
         # Accept refresh token from either request body (`refresh_token`) OR
@@ -153,7 +208,16 @@ class RefreshTokenView(APIView):
                 {"detail": "Compte introuvable ou désactivé : reconnectez-vous."},
                 status=status.HTTP_401_UNAUTHORIZED,
             )
-        return Response(TokenPairSerializer.for_user(user))
+        # Password changed since this session was opened (on this device or
+        # another): the session is closed. A token without fingerprint (issued
+        # before this rule) is still accepted if it is more recent than the last
+        # password change, and its replacement stays without fingerprint.
+        if not token_matches_password(refresh.payload, user):
+            return Response(
+                {"detail": "Votre mot de passe a été modifié : reconnectez-vous.", "code": "password_changed"},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+        return Response(token_pair(user, with_fingerprint=has_fingerprint(refresh.payload)))
 
 
 FORGOT_PASSWORD_MESSAGE = (
@@ -207,15 +271,28 @@ class ResetPasswordView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        user.set_password(serializer.validated_data["new_password"])
+        new_password = serializer.validated_data["new_password"]
+        rules = password_errors(new_password, user)
+        if rules:
+            return Response({"new_password": rules}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Account created by an administrator: no password yet, the person
+        # chooses the first one through the invitation link.
+        first_password = not user.has_usable_password()
+        # set_password also dates the change: every token issued before is refused.
+        user.set_password(new_password)
         # Opening a link sent to the inbox also proves the address.
         user.email_verified = True
-        user.save(update_fields=["password", "email_verified", "updated_at"])
+        user.save(update_fields=["password", "password_changed_at", "email_verified", "updated_at"])
+        # Whoever opened the link owns the mailbox: the login block is lifted.
+        unblock_login(user)
 
-        try:
-            services.send_password_changed_email(user)
-        except Exception as exc:  # noqa: BLE001
-            logger.error("Password change confirmation email failed for %s: %s", user.email, exc)
+        # "Your password has been changed" only when there was one before.
+        if not first_password:
+            try:
+                services.send_password_changed_email(user)
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Password change confirmation email failed for %s: %s", user.email, exc)
 
         return Response(
             {"message": "Mot de passe enregistré. Vous pouvez maintenant vous connecter."}
@@ -223,12 +300,8 @@ class ResetPasswordView(APIView):
 
 
 class MeView(APIView):
-    def get_permissions(self):
-        # GET keeps the existing named-permission check; PATCH only requires
-        # authentication (any user may edit their own profile).
-        if self.request.method == "PATCH":
-            return [IsAuthenticated()]
-        return [IsAuthenticated(), HasPermission.with_name("view_own_profile")()]
+    # Tout compte connecté lit et modifie son propre profil.
+    permission_classes = [IsAuthenticated]
 
     def get(self, request):
         return Response(UserSerializer(request.user).data)
@@ -265,15 +338,40 @@ class ChangePasswordView(APIView):
         serializer = ChangePasswordSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = request.user
+        # With a stolen session, the current password must not be guessable:
+        # 5 wrong tries per account in 15 minutes, then a pause.
+        wait = throttle.password_change_retry_after(user)
+        if wait:
+            response = Response(
+                {"detail": f"Trop d'essais : réessayez dans {_wait_text(wait)}.", "retry_after": wait},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+            response["Retry-After"] = str(wait)
+            return response
         if not user.check_password(serializer.validated_data["current_password"]):
+            throttle.password_change_failed(user)
             return Response(
                 {"detail": "Le mot de passe actuel est incorrect."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        user.set_password(serializer.validated_data["new_password"])
-        user.save(update_fields=["password", "updated_at"])
+        throttle.password_change_succeeded(user)
+        new_password = serializer.validated_data["new_password"]
+        rules = password_errors(new_password, user)
+        if rules:
+            return Response({"new_password": rules}, status=status.HTTP_400_BAD_REQUEST)
+        # set_password also dates the change: every token issued before is refused.
+        user.set_password(new_password)
+        user.save(update_fields=["password", "password_changed_at", "updated_at"])
         services.send_password_changed_email(user, from_profile=True)
-        return Response({"message": "Mot de passe modifié."})
+        # The other devices are signed out (their tokens carry the old
+        # fingerprint); this one receives new tokens and stays signed in.
+        pair = token_pair(user)
+        return Response({
+            "message": "Mot de passe modifié. Vos autres appareils ont été déconnectés.",
+            "access_token": pair["access_token"],
+            "refresh_token": pair["refresh_token"],
+            "token_type": pair["token_type"],
+        })
 
 
 class VerifyEmailView(APIView):

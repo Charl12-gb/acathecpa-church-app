@@ -42,6 +42,10 @@ const config = ref<PaymentConfig | null>(null)
 const error = ref('')
 const submitting = ref(false)
 const payment = ref<PaymentResponse | null>(null)
+// Demande déjà envoyée au téléphone lors d'un essai précédent (pas de second débit).
+const reused = ref(false)
+// Plus de 5 minutes sans confirmation : on arrête d'interroger le serveur.
+const timedOut = ref(false)
 
 const method = ref<PaymentMethodId>('mobile_money')
 const country = ref('')
@@ -84,6 +88,8 @@ const reset = async () => {
   stopPolling()
   error.value = ''
   payment.value = null
+  reused.value = false
+  timedOut.value = false
   submitting.value = false
   step.value = 'loading'
   if (authStore.user && authStore.user.email_verified === false) {
@@ -135,6 +141,13 @@ const recheckEmail = async () => {
 }
 
 // ── Paiement ─────────────────────────────────────────────────────────────
+// Le serveur explique toujours un refus en français (« detail »), y compris quand
+// le service de paiement ne répond pas (503) ou qu'un paiement attend déjà (409).
+const paymentError = (err: unknown, fallback: string) => {
+  const detail = (err as { response?: { data?: { detail?: unknown } } } | null)?.response?.data?.detail
+  return typeof detail === 'string' && detail ? detail : getApiErrorMessage(err, fallback)
+}
+
 const canSubmit = computed(() => {
   if (!config.value?.available || submitting.value) return false
   if (isSimulation.value) return true
@@ -164,11 +177,20 @@ const poll = async () => {
   }
   if (step.value !== 'waiting') return
   if (Date.now() > pollDeadline) {
+    timedOut.value = true
     error.value =
       "Nous n'avons pas encore reçu la confirmation. Si vous avez validé sur votre téléphone, l'accès sera débloqué automatiquement dans quelques minutes."
     return
   }
   pollTimer = setTimeout(poll, 4000)
+}
+
+// « Vérifier à nouveau » après le délai d'attente : deux minutes de plus.
+const checkAgain = () => {
+  timedOut.value = false
+  error.value = ''
+  pollDeadline = Date.now() + 2 * 60 * 1000
+  void poll()
 }
 
 const pay = async () => {
@@ -184,7 +206,8 @@ const pay = async () => {
       phone_number:
         method.value === 'card' ? cardPhone.value : `${dialCode.value}${localNumber.value.replace(/\D/g, '')}`,
     })
-    if (isSimulation.value) result = await confirmPayment(result.id)
+    reused.value = !!result.reused
+    if (isSimulation.value && result.status === 'pending') result = await confirmPayment(result.id)
     payment.value = result
     if (result.status !== 'pending') {
       finish(result)
@@ -195,14 +218,12 @@ const pay = async () => {
       window.location.assign(result.payment_url)
     } else {
       step.value = 'waiting'
+      timedOut.value = false
       pollDeadline = Date.now() + 5 * 60 * 1000
       pollTimer = setTimeout(poll, 4000)
     }
   } catch (err) {
-    error.value = getApiErrorMessage(err, "Le paiement n'a pas pu être lancé. Réessayez dans un instant.", {
-      phone_number: 'Numéro',
-      channel: 'Réseau',
-    })
+    error.value = paymentError(err, "Le paiement n'a pas pu être lancé. Réessayez dans un instant.")
   } finally {
     submitting.value = false
   }
@@ -250,18 +271,34 @@ const retry = () => {
 
         <!-- En attente de validation sur le téléphone -->
         <div v-else-if="step === 'waiting'" class="pay-state">
-          <span class="pay-result pay-result--pending"><span class="pay-spinner" role="status" aria-label="En attente"></span></span>
-          <h2 id="pay-modal-title" class="pay-title">Validez sur votre téléphone</h2>
+          <span class="pay-result pay-result--pending">
+            <i v-if="timedOut" class="bi bi-hourglass-split" aria-hidden="true"></i>
+            <span v-else class="pay-spinner" role="status" aria-label="En attente"></span>
+          </span>
+          <h2 id="pay-modal-title" class="pay-title">{{ timedOut ? 'Confirmation en attente' : 'Validez sur votre téléphone' }}</h2>
           <p class="pay-text">
-            Une demande de paiement de <strong>{{ priceLabel }}</strong> a été envoyée au
-            <strong class="text-nowrap">+{{ dialCode }} {{ localNumber }}</strong>. Saisissez votre code secret
-            Mobile Money pour la valider.
+            <template v-if="reused">
+              Une demande de paiement de <strong>{{ priceLabel }}</strong> attend déjà votre validation sur le
+              <strong class="text-nowrap">+{{ dialCode }} {{ localNumber }}</strong> : aucune nouvelle demande n'a été
+              envoyée. Saisissez votre code secret Mobile Money pour la valider.
+            </template>
+            <template v-else>
+              Une demande de paiement de <strong>{{ priceLabel }}</strong> a été envoyée au
+              <strong class="text-nowrap">+{{ dialCode }} {{ localNumber }}</strong>. Saisissez votre code secret
+              Mobile Money pour la valider.
+            </template>
           </p>
-          <p v-if="error" class="pub-alert pub-alert--info pay-state-alert">
-            <i class="bi bi-hourglass-split" aria-hidden="true"></i><span>{{ error }}</span>
+          <p v-if="timedOut" class="pub-alert pub-alert--info pay-state-alert">
+            <i class="bi bi-info-circle" aria-hidden="true"></i><span>{{ error }}</span>
           </p>
           <p v-else class="pay-hint"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> Cette fenêtre se met à jour automatiquement.</p>
-          <button class="pub-btn pub-btn--outline" type="button" @click="close">Fermer</button>
+          <div v-if="timedOut" class="pay-actions">
+            <button class="pub-btn pub-btn--outline" type="button" @click="close">Fermer</button>
+            <button class="pub-btn pub-btn--gold" type="button" @click="checkAgain">
+              <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Vérifier à nouveau
+            </button>
+          </div>
+          <button v-else class="pub-btn pub-btn--outline" type="button" @click="close">Fermer</button>
         </div>
 
         <!-- Redirection vers la page FeexPay -->
@@ -391,10 +428,8 @@ const retry = () => {
               </p>
               <p v-else-if="config?.mode === 'sandbox'" class="pay-notice">
                 <i class="bi bi-info-circle" aria-hidden="true"></i>
-                <span>
-                  Paiement de test FeexPay : aucun argent réel n'est débité. Utilisez un numéro de test se
-                  terminant par 00 (paiement accepté) ou 01 (paiement refusé).
-                </span>
+                <!-- Numéros de test : texte du serveur, le même que son message d'erreur. -->
+                <span>{{ config.sandbox_notice || "Paiement de test FeexPay : aucun argent réel n'est débité." }}</span>
               </p>
               <p v-else-if="config" class="pay-notice">
                 <i class="bi bi-shield-lock" aria-hidden="true"></i>

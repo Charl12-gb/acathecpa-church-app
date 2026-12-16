@@ -7,9 +7,16 @@
           <h1 class="page-title mb-1">Gestion des utilisateurs</h1>
           <p class="page-subtitle mb-0">Gérez les utilisateurs de la plateforme</p>
         </div>
-        <RouterLink to="/user-form" class="btn btn-primary-custom">
-          <i class="bi bi-plus-lg me-2"></i>Ajouter un utilisateur
-        </RouterLink>
+        <div class="d-flex flex-wrap gap-2">
+          <button type="button" class="btn btn-outline-export" :disabled="exporting" @click="exportSubscribers"
+            title="Fichier à ouvrir dans un tableur : nom, email et date d’inscription des comptes actifs abonnés">
+            <span v-if="exporting" class="spinner-border spinner-border-sm me-2"></span>
+            <i v-else class="bi bi-download me-2"></i>Exporter les abonnés aux actualités
+          </button>
+          <RouterLink to="/user-form" class="btn btn-primary-custom">
+            <i class="bi bi-plus-lg me-2"></i>Ajouter un utilisateur
+          </RouterLink>
+        </div>
       </div>
     </div>
 
@@ -26,7 +33,10 @@
         </div>
         <div class="stat-info">
           <span class="stat-label">Total utilisateurs</span>
-          <span class="stat-value">{{ users.length }}</span>
+          <span v-if="isLoading" class="stat-value stat-loading" role="status">
+            <span class="spinner-border spinner-border-sm"></span><span class="visually-hidden">Chargement</span>
+          </span>
+          <span v-else class="stat-value">{{ users.length }}</span>
         </div>
       </div>
       <div class="stat-card">
@@ -35,7 +45,10 @@
         </div>
         <div class="stat-info">
           <span class="stat-label">Actifs</span>
-          <span class="stat-value">{{ activeUsers }}</span>
+          <span v-if="isLoading" class="stat-value stat-loading" role="status">
+            <span class="spinner-border spinner-border-sm"></span><span class="visually-hidden">Chargement</span>
+          </span>
+          <span v-else class="stat-value">{{ activeUsers }}</span>
         </div>
       </div>
       <div class="stat-card">
@@ -44,7 +57,10 @@
         </div>
         <div class="stat-info">
           <span class="stat-label">Inactifs</span>
-          <span class="stat-value">{{ inactiveUsers }}</span>
+          <span v-if="isLoading" class="stat-value stat-loading" role="status">
+            <span class="spinner-border spinner-border-sm"></span><span class="visually-hidden">Chargement</span>
+          </span>
+          <span v-else class="stat-value">{{ inactiveUsers }}</span>
         </div>
       </div>
       <div class="stat-card">
@@ -52,8 +68,11 @@
           <i class="bi bi-calendar" style="color: #6b7280;"></i>
         </div>
         <div class="stat-info">
-          <span class="stat-label">Nouveaux (30j)</span>
-          <span class="stat-value">{{ newUsers }}</span>
+          <span class="stat-label">Nouveaux (30 jours)</span>
+          <span v-if="isLoading" class="stat-value stat-loading" role="status">
+            <span class="spinner-border spinner-border-sm"></span><span class="visually-hidden">Chargement</span>
+          </span>
+          <span v-else class="stat-value">{{ newUsers }}</span>
         </div>
       </div>
     </div>
@@ -127,10 +146,8 @@
             <tbody>
               <tr v-for="user in filteredUsers" :key="user.id">
                 <td data-label="Utilisateur" class="user-cell">
-                  <div class="d-flex align-items-center">
-                    <div class="rounded-circle bg-light p-2 me-2 flex-shrink-0">
-                      <i class="bi bi-person-circle text-primary"></i>
-                    </div>
+                  <div class="d-flex align-items-center gap-2">
+                    <UserAvatar :url="user.avatar_url" :name="user.name || user.email" :size="40" />
                     <div class="min-w-0">
                       <div class="fw-bold text-break">{{ user.name || user.email }}</div>
                       <small class="text-muted d-block text-break">{{ user.email }}</small>
@@ -180,6 +197,7 @@
                       <i :class="['bi', user.status === 'active' ? 'bi-pause-fill' : 'bi-play-fill']"></i>
                     </button>
                     <button
+                      v-if="canDelete(user)"
                       type="button"
                       class="btn btn-sm btn-outline-danger-custom"
                       title="Supprimer"
@@ -188,6 +206,10 @@
                     >
                       <i class="bi bi-trash"></i>
                     </button>
+                    <span v-else-if="user.role === 'super_admin'" class="undeletable" tabindex="0"
+                      :title="SUPER_ADMIN_UNDELETABLE" :aria-label="SUPER_ADMIN_UNDELETABLE">
+                      <i class="bi bi-shield-lock"></i>
+                    </span>
                   </div>
                 </td>
               </tr>
@@ -197,49 +219,15 @@
       </div>
     </div>
 
-    <!-- Deletion dialog -->
-    <div v-if="deletion" class="del-backdrop" @click.self="deletion = null">
-      <div class="del-dialog" role="dialog" aria-modal="true" aria-labelledby="del-title">
-        <h5 id="del-title">Supprimer {{ deletion.user.name || deletion.user.email }}</h5>
-
-        <div v-if="!deletion.impact" class="text-center py-3">
-          <div class="spinner-border spinner-border-sm" role="status"><span class="visually-hidden">Chargement</span></div>
-        </div>
-
-        <template v-else-if="!deletion.impact.can_delete && deletion.impact.has_history">
-          <p>Ce compte a un historique : <strong>{{ historySummary }}</strong>.</p>
-          <p class="text-muted">Pour le conserver, désactivez-le : la personne ne pourra plus se connecter.
-            Seul un super administrateur peut le supprimer définitivement.</p>
-          <div class="del-actions">
-            <button type="button" class="btn btn-light" @click="deletion = null">Annuler</button>
-            <button v-if="deletion.user.status === 'active'" type="button" class="btn btn-warning" @click="deactivateInstead">
-              Désactiver à la place
-            </button>
-          </div>
-        </template>
-
-        <template v-else>
-          <template v-if="deletion.impact.has_history">
-            <p class="text-danger fw-semibold">Suppression définitive, avec toutes les données du compte :</p>
-            <p>{{ historySummary }}.</p>
-            <p v-if="deletion.impact.history.course_enrollments" class="text-muted small">
-              Les cours de ce formateur seront supprimés, avec les inscriptions, paiements et certificats de leurs étudiants.
-            </p>
-            <label for="del-confirm" class="form-label small">Tapez <code>{{ deletion.user.email }}</code> pour confirmer</label>
-            <input id="del-confirm" v-model.trim="deletion.typed" class="form-control mb-3" autocomplete="off">
-          </template>
-          <p v-else>Ce compte n'a aucun historique. Il sera supprimé.</p>
-          <div v-if="deletion.error" class="alert alert-danger py-2">{{ deletion.error }}</div>
-          <div class="del-actions">
-            <button type="button" class="btn btn-light" @click="deletion = null">Annuler</button>
-            <button type="button" class="btn btn-danger" :disabled="deletion.busy || (deletion.impact.has_history && deletion.typed !== deletion.user.email)"
-              @click="confirmDelete">
-              {{ deletion.impact.has_history ? 'Supprimer définitivement' : 'Supprimer' }}
-            </button>
-          </div>
-        </template>
-      </div>
-    </div>
+    <!-- Deletion dialog (same as the Professors page) -->
+    <UserDeletionDialog
+      v-if="deletionTarget"
+      :user="deletionTarget"
+      @close="deletionTarget = null"
+      @load-error="error = $event"
+      @deleted="onDeleted"
+      @deactivated="onDeactivated"
+    />
 
     <!-- Empty State -->
     <div v-if="!isLoading && filteredUsers.length === 0" class="empty-state">
@@ -257,17 +245,22 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { getUsers, deleteUser as apiDeleteUser, updateUser as apiUpdateUser, getUserDeletionImpact, type UserDeletionImpact } from '../../../services/api/user'
+import { getUsers, updateUser as apiUpdateUser, downloadNewsletterSubscribers } from '../../../services/api/user'
 import { useAuthStore } from '../../../stores/auth'
 import { UserRole, roleLabel } from '../../../types/api/userTypes'
 import { getApiErrorMessage } from '../../../services/api/errors'
-import { confirmAction, notifySuccess } from '../../../services/ui/feedback'
+import { confirmAction, notifyInfo, notifySuccess } from '../../../services/ui/feedback'
+import { plural } from '../../../services/ui/plural'
 import SearchableSelect from '../../../components/ui/SearchableSelect.vue'
+import UserAvatar from './UserAvatar.vue'
+import UserDeletionDialog from './UserDeletionDialog.vue'
+
+const SUPER_ADMIN_UNDELETABLE = 'Le compte super administrateur ne peut pas être supprimé.'
 
 const formatDate = (iso: string) => (iso ? new Date(iso).toLocaleDateString('fr-FR', { dateStyle: 'medium' }) : '—')
 
 const users = ref<any[]>([])
-const isLoading = ref(false)
+const isLoading = ref(true)
 const error = ref('')
 
 const fetchUsers = async () => {
@@ -364,86 +357,56 @@ const askToggleStatus = async (user: any) => {
   if (confirmed) await toggleUserStatus(user)
 }
 
-// Super admin accounts can only be managed by a super admin.
+// Super admin accounts can only be managed by a super admin, and never deleted.
 const authStore = useAuthStore()
 const canManage = (user: any) =>
   authStore.hasRole(UserRole.SUPER_ADMIN) || user.role !== 'super_admin'
+const currentUserId = computed(() => (authStore as any).user?.id ?? null)
+const canDelete = (user: any) => user.role !== 'super_admin' && user.id !== currentUserId.value
 
-const deletion = ref<null | {
-  user: any; impact: UserDeletionImpact | null; typed: string; busy: boolean; error: string
-}>(null)
+const deletionTarget = ref<any | null>(null)
+const askDelete = (user: any) => { deletionTarget.value = user }
 
-const HISTORY_LABELS: Record<string, string> = {
-  enrollments: 'inscription(s)', payments: 'paiement(s)', certificates: 'certificat(s)',
-  courses: 'cours donné(s)', course_enrollments: 'étudiant(s) inscrit(s) à ses cours',
-  contents: 'article(s) ou podcast(s)', live_sessions: 'session(s) en direct',
-}
-const historySummary = computed(() => {
-  const history = deletion.value?.impact?.history ?? {}
-  return Object.entries(history).filter(([, n]) => n).map(([k, n]) => `${n} ${HISTORY_LABELS[k] ?? k}`).join(', ')
-})
-
-const askDelete = async (user: any) => {
-  deletion.value = { user, impact: null, typed: '', busy: false, error: '' }
-  try {
-    deletion.value.impact = await getUserDeletionImpact(user.id)
-  } catch (err) {
-    deletion.value = null
-    error.value = getApiErrorMessage(err, 'Impossible de vérifier ce compte.')
-  }
+const onDeleted = (id: number) => {
+  users.value = users.value.filter(u => u.id !== id)
+  deletionTarget.value = null
 }
 
-const confirmDelete = async () => {
-  if (!deletion.value) return
-  const target = deletion.value
-  target.busy = true
-  target.error = ''
+const onDeactivated = (id: number) => {
+  const user = users.value.find(u => u.id === id)
+  if (user) user.status = 'inactive'
+  deletionTarget.value = null
+}
+
+// Abonnés aux actualités : fichier CSV que l'académie ouvre dans son tableur
+// ou importe dans son outil d'envoi d'emails.
+const exporting = ref(false)
+const exportSubscribers = async () => {
+  exporting.value = true
+  error.value = ''
   try {
-    await apiDeleteUser(target.user.id)
-    users.value = users.value.filter(u => u.id !== target.user.id)
-    deletion.value = null
-    notifySuccess('Compte supprimé.')
+    const { blob, filename, count } = await downloadNewsletterSubscribers()
+    if (!count) {
+      notifyInfo('Aucun compte actif n’est abonné aux actualités pour le moment.')
+      return
+    }
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(blob)
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+    notifySuccess(`Fichier téléchargé : ${plural(count, 'abonné')}.`)
   } catch (err) {
-    target.error = getApiErrorMessage(err, 'Le compte n’a pas pu être supprimé.')
+    error.value = getApiErrorMessage(err, 'L’export des abonnés n’a pas pu être fait.')
   } finally {
-    target.busy = false
+    exporting.value = false
   }
-}
-
-const deactivateInstead = async () => {
-  if (!deletion.value) return
-  await toggleUserStatus(deletion.value.user)
-  deletion.value = null
 }
 </script>
 
 <style scoped lang="scss">
-.del-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(15, 23, 42, .45);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  z-index: 1050;
-}
-
-.del-dialog {
-  background: #fff;
-  border-radius: 12px;
-  padding: 24px;
-  width: 100%;
-  max-width: 480px;
-  box-shadow: 0 20px 40px rgba(0, 0, 0, .2);
-}
-
-.del-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
 .users-page {
   max-width: 1100px;
   margin: 0 auto;
@@ -471,7 +434,31 @@ const deactivateInstead = async () => {
   &:hover { background: #1a3f8a; color: #fff; }
 }
 
-.action-group { display: inline-flex; gap: 4px; }
+.btn-outline-export {
+  background: #fff;
+  color: #2453a7;
+  border: 1px solid #c9d7f0;
+  border-radius: 8px;
+  padding: 0.5rem 1rem;
+  font-weight: 500;
+  font-size: 0.875rem;
+  &:hover:not(:disabled) { background: #eff5ff; color: #1a3f8a; border-color: #2453a7; }
+  &:disabled { background: #fff; color: #2453a7; opacity: 0.6; }
+}
+
+.action-group { display: inline-flex; gap: 4px; align-items: center; }
+
+.undeletable {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #9ca3af;
+  cursor: help;
+}
+
+.stat-loading { display: inline-flex; align-items: center; min-height: 2.1rem; color: #9ca3af; }
 
 /* Compact icon buttons (the global .btn style is too large for a table). */
 .btn.btn-outline-custom,
@@ -506,11 +493,20 @@ const deactivateInstead = async () => {
   border: 1px solid #e7edf5;
   border-radius: 12px;
   box-shadow: none;
-  transition: transform 0.2s, border-color 0.2s;
+  transition: border-color 0.2s;
+  // Pas de déplacement au survol : un transform ouvre un nouveau contexte
+  // d'empilement et les listes des filtres passaient derrière la carte suivante.
   &:hover {
-    transform: translateY(-2px);
+    transform: none;
+    box-shadow: none !important;
     border-color: #d7e3f4;
   }
+}
+
+// La carte des filtres reste au-dessus du tableau (listes déroulantes ouvertes).
+.filter-card {
+  position: relative;
+  z-index: 5;
 }
 
 // Stats Strip

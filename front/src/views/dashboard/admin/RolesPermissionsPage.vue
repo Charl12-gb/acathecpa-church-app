@@ -49,17 +49,14 @@
                 <template v-for="group in groups" :key="group.category">
                   <tr class="table-light"><th :colspan="columns.length + 1" class="small text-uppercase">{{ group.category }}</th></tr>
                   <tr v-for="perm in group.items" :key="perm.id">
-                    <td>
-                      <div>{{ perm.title }}</div>
-                      <code class="small text-muted">{{ perm.permission }}</code>
-                    </td>
+                    <td>{{ perm.title }}</td>
                     <td v-for="col in columns" :key="col.name" class="text-center">
                       <input v-if="col.editable" type="checkbox" class="form-check-input"
                         :id="`p-${col.name}-${perm.permission}`"
                         :aria-label="`${perm.title} pour ${col.label}`"
                         :checked="hasLink(col.name, perm.id)"
                         :disabled="readOnly || busy.has(`${col.name}:${perm.id}`)"
-                        @change="toggle(col.name, perm)">
+                        @change="toggle(col.name, col.label, perm, $event)">
                       <i v-else-if="lockedGranted(col.name, perm.permission)" class="bi bi-check-lg text-success"
                         :title="`Toujours accordé au rôle ${col.label}`"></i>
                       <i v-else class="bi bi-dash text-muted" :title="`Jamais accordé au rôle ${col.label}`"></i>
@@ -136,7 +133,7 @@ import {
 } from '../../../services/api/permissions';
 import { getUsers } from '../../../services/api/user';
 import { getApiErrorMessage } from '../../../services/api/errors';
-import { confirmAction, notifySuccess } from '../../../services/ui/feedback';
+import { confirmAction, notifyError, notifySuccess } from '../../../services/ui/feedback';
 import { useAuthStore } from '../../../stores/auth';
 import { UserRole } from '../../../types/api/userTypes';
 
@@ -186,8 +183,14 @@ const groups = computed(() => {
 
 const apiError = (err: unknown, fallback: string) => getApiErrorMessage(err, fallback);
 
-const toggle = async (roleName: string, perm: PermissionItem) => {
-  if (readOnly.value) return;
+/**
+ * Enregistré tout de suite : un message confirme chaque changement. Si le
+ * serveur refuse, la case reprend son état d'avant (celui qui est enregistré).
+ */
+const toggle = async (roleName: string, roleLabel: string, perm: PermissionItem, event?: Event) => {
+  const box = event?.target as HTMLInputElement | undefined;
+  const restore = () => { if (box) box.checked = hasLink(roleName, perm.id); };
+  if (readOnly.value) { restore(); return; }
   const key = `${roleName}:${perm.id}`;
   busy.value.add(key);
   try {
@@ -195,11 +198,14 @@ const toggle = async (roleName: string, perm: PermissionItem) => {
     if (existing) {
       await revokeRolePermission(existing.id);
       links.value = links.value.filter(l => l.id !== existing.id);
+      notifySuccess(`Droit retiré au rôle ${roleLabel} : « ${perm.title} ».`);
     } else {
       links.value.push(await grantRolePermission(roleId(roleName)!, perm.id));
+      notifySuccess(`Droit accordé au rôle ${roleLabel} : « ${perm.title} ».`);
     }
   } catch (err: any) {
-    error.value = apiError(err, 'La permission n\'a pas pu être modifiée.');
+    restore();
+    notifyError(apiError(err, 'Le droit n\'a pas pu être modifié : rien n\'a changé.'));
   } finally {
     busy.value.delete(key);
   }
@@ -273,7 +279,6 @@ onMounted(async () => {
 <style scoped>
 .roles-page { max-width: 1100px; }
 .matrix th:not(:first-child), .matrix td:not(:first-child) { width: 96px; }
-.matrix td:first-child code { overflow-wrap: anywhere; }
 .matrix thead th:not(:first-child) { font-size: 0.8rem; white-space: normal; }
 .user-results {
   position: absolute;

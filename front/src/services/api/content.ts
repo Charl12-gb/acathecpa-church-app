@@ -28,10 +28,9 @@ export const updateContent = async (contentId: number, data: ContentUpdatePayloa
   return response.data;
 };
 
-export const deleteContent = async (contentId: number): Promise<Content> => {
-  // Backend returns the deleted content object
-  const response = await apiClient.delete<Content>(`/contents/${contentId}`);
-  return response.data;
+/** Refused (400, French « detail ») for a content already bought: it can only be unpublished. */
+export const deleteContent = async (contentId: number): Promise<void> => {
+  await apiClient.delete(`/contents/${contentId}`);
 };
 
 export const publishContent = async (contentId: number): Promise<Content> => {
@@ -51,6 +50,7 @@ export interface AdminContentRow {
   author_name?: string | null;
   author?: { id: number; name: string | null } | null;
   updated_at: string;
+  published_at?: string | null;
 }
 
 export const getAllContentsForAdmin = async (params: { q?: string; status?: string; type?: string } = {}) =>

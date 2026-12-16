@@ -3,6 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import CoursesPage from '../../src/views/dashboard/professor/CoursesPage.vue'
 import * as api from '../../src/services/api/course'
 import { makeRouter } from './helpers'
+import { notifySuccess } from '../../src/services/ui/feedback'
 
 vi.mock('../../src/services/api/course', () => ({
   getInstructorCourses: vi.fn(),
@@ -73,5 +74,46 @@ describe('Professor CoursesPage', () => {
     expect(mocked.publishCourse).toHaveBeenCalledWith(2)
     expect(wrapper.get('.notice-banner').text()).toContain('Ajoutez au moins une leçon')
     expect(draft.get('.thumb-badge').text()).toBe('Brouillon')
+  })
+
+  it('counts a student enrolled in two courses once in the chip', async () => {
+    mocked.getInstructorCourses.mockResolvedValue([
+      course(1, 'Fiscalité', { students_count: 3, instructor_students_count: 4 }),
+      course(2, 'Psaumes', { students_count: 2, instructor_students_count: 4 }),
+    ] as any)
+    const wrapper = await mountPage()
+    expect(wrapper.find('.stats-strip').text()).toContain('4 étudiants')
+  })
+
+  it('finds a course by its title, without minding capitals or accents', async () => {
+    mocked.getInstructorCourses.mockResolvedValue([
+      course(1, 'La Genèse'), course(2, 'Les Psaumes'), course(3, 'Exode et Genèse'),
+    ] as any)
+    const wrapper = await mountPage()
+    await wrapper.get('#course-search').setValue('genese')
+    expect(wrapper.findAll('.course-card .card-title').map(t => t.text())).toEqual(['La Genèse', 'Exode et Genèse'])
+    await wrapper.get('#course-search').setValue('lévitique')
+    expect(wrapper.findAll('.course-card')).toHaveLength(0)
+    expect(wrapper.text()).toContain('Aucun de vos cours ne contient « lévitique » dans son titre.')
+  })
+
+  it('confirms a status change and clears an older warning', async () => {
+    mocked.deleteCourse.mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 409, data: { detail: 'Ce cours a des étudiants inscrits… il ne peut pas être supprimé.' } },
+    })
+    mocked.updateCourse.mockResolvedValue({} as any)
+    const wrapper = await mountPage()
+    await wrapper.findAll('.course-card')[0].get('button.danger').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.notice-banner').exists()).toBe(true)
+
+    const fisc = wrapper.findAll('.course-card')[0]
+    await fisc.get('.status-select .ss-control').trigger('click')
+    await fisc.findAll('.ss-option').find(o => o.text() === 'Brouillon')!.trigger('click')
+    await flushPromises()
+    expect(mocked.updateCourse).toHaveBeenCalledWith(1, { status: 'draft' })
+    expect(notifySuccess).toHaveBeenCalledWith('« Fiscalité » est repassé en brouillon : il n’est plus visible dans le catalogue.')
+    expect(wrapper.find('.notice-banner').exists()).toBe(false)
   })
 })

@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views import (
     LiveSessionAttendanceView,
+    LiveSessionCourseOptionsView,
     LiveSessionDetailView,
     LiveSessionJoinView,
     LiveSessionLeaveView,
@@ -13,6 +14,7 @@ from .views import (
 
 urlpatterns = [
     path("", LiveSessionListCreateView.as_view(), name="live-sessions-list-create"),
+    path("courses", LiveSessionCourseOptionsView.as_view(), name="live-sessions-course-options"),
     path(
         "course/<int:course_id>",
         LiveSessionsForCourseView.as_view(),
