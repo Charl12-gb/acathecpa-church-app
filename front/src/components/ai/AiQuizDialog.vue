@@ -110,7 +110,7 @@ const close = () => {
 </script>
 
 <template>
-  <AiDialog :open="open" title="Proposer des questions avec Claude" :busy="running" size="lg" @close="close">
+  <AiDialog :open="open" title="Proposer des questions avec Claude" :busy="running" busy-action="course_quiz" size="lg" @close="close">
     <AiErrorAlert :error="error" />
 
     <form v-if="step === 'form'" id="ai-quiz-form" @submit.prevent="send">

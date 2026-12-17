@@ -114,7 +114,7 @@ const close = () => {
 </script>
 
 <template>
-  <AiDialog :open="open" title="Rédiger le plan du cours avec Claude" :busy="running" size="xl" @close="close">
+  <AiDialog :open="open" title="Rédiger le plan du cours avec Claude" :busy="running" busy-action="course_plan" size="xl" @close="close">
     <AiErrorAlert :error="error" />
 
     <form v-if="step === 'form'" id="ai-plan-form" @submit.prevent="send">
@@ -162,10 +162,10 @@ const close = () => {
         <span v-if="existingSections > 0">
           Votre cours a déjà {{ plural(existingSections, 'section') }} : les {{ plural(plan.sections.length, 'section') }}
           proposées seront ajoutées à la suite. Rien n’est supprimé.
-          Le plan ne sera enregistré qu’au clic sur « Enregistrer le cours ».
+          Les étudiants n’en verront rien avant votre clic sur « Enregistrer le cours ».
         </span>
         <span v-else>
-          « Utiliser ce plan » remplit l’éditeur. Le cours ne sera enregistré qu’au clic sur « Enregistrer le cours ».
+          « Utiliser ce plan » remplit l’éditeur. Les étudiants n’en verront rien avant votre clic sur « Enregistrer le cours ».
         </span>
       </p>
 

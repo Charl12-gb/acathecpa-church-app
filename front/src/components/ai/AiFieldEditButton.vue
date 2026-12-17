@@ -119,6 +119,7 @@ const asText = (value: FieldValue | null) => (typeof value === 'string' ? value 
     :open="open"
     :title="`Modifier avec Claude : ${label}`"
     :busy="running"
+    busy-action="field_edit"
     size="lg"
     @close="close"
   >

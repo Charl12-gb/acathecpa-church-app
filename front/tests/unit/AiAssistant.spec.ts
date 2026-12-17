@@ -187,10 +187,12 @@ describe('bouton d’une action', () => {
 })
 
 describe('fenêtre de Claude', () => {
-  it('always shows the two notices and the waiting text', () => {
+  it('always shows the two notices and the progress while waiting', () => {
     const wrapper = mount(AiDialog, { props: { open: true, title: 'Test', busy: true }, global: { stubs: STUBS } })
     const text = flat(wrapper.text())
-    expect(text).toContain('Claude rédige… cela peut prendre jusqu’à une minute.')
+    expect(text).toContain('Envoi de votre demande à Claude…')
+    expect(text).toContain('Gardez cette fenêtre ouverte : cela peut prendre jusqu’à une minute.')
+    expect(wrapper.find('[role="progressbar"]').exists()).toBe(true)
     expect(text).toContain('Le texte proposé par Claude est un brouillon : relisez-le et corrigez-le avant de publier.')
     expect(text).toContain('Ce que vous saisissez est envoyé à Claude (Anthropic) pour la rédaction. Les crédits ne sont débités que si Claude répond.')
   })
@@ -252,7 +254,7 @@ describe('« Modifier avec Claude » sur un champ', () => {
     await wrapper.get('textarea').setValue('Plus court')
     await buttonByText(wrapper, 'Envoyer à Claude')!.trigger('click')
     expect(buttonByText(wrapper, 'Envoyer à Claude')!.attributes('disabled')).toBeDefined()
-    expect(flat(wrapper.text())).toContain('Claude rédige… cela peut prendre jusqu’à une minute.')
+    expect(flat(wrapper.text())).toContain('Gardez cette fenêtre ouverte : cela peut prendre jusqu’à une minute.')
     await buttonByText(wrapper, 'Envoyer à Claude')!.element.click()
     await wrapper.vm.$nextTick()
     expect(http.post).toHaveBeenCalledTimes(1)

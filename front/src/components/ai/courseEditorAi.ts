@@ -1,6 +1,6 @@
 // Ce que l'assistant IA fait dans le formulaire de l'éditeur de cours : remplir
 // le plan, trouver les leçons vides, préparer les leçons pour un quiz. Rien n'est
-// enregistré ici : l'éditeur enregistre au clic sur « Enregistrer le cours ».
+// enregistré ici : l'éditeur enregistre (brouillon automatique, ou « Enregistrer le cours »).
 import { htmlToText, type CoursePlanResult } from '../../services/api/ai'
 import { plural } from '../../services/ui/plural'
 import type { BatchLesson } from './AiBatchLessonsDialog.vue'

@@ -97,7 +97,9 @@ const close = () => {
     :open="open"
     title="Rédiger toutes les leçons vides avec Claude"
     :busy="phase === 'running'"
-    :busy-text="current ? `Claude rédige « ${current.lessonTitle} »… cela peut prendre jusqu’à une minute par leçon.` : undefined"
+    :busy-text="current ? `Leçon « ${current.lessonTitle} » : cela peut prendre jusqu’à une minute par leçon.` : undefined"
+    busy-action="course_lesson"
+    :busy-key="index"
     size="lg"
     @close="close"
   >
@@ -133,7 +135,7 @@ const close = () => {
         <AiLanguageField id="ai-batch-language" v-model="language" />
         <p class="ai-preview-note">
           <i class="bi bi-info-circle" aria-hidden="true"></i>
-          <span>Les textes s’ajoutent dans l’éditeur au fur et à mesure : relisez-les, puis cliquez sur « Enregistrer le cours ».</span>
+          <span>Les textes s’ajoutent dans l’éditeur au fur et à mesure : relisez-les. Les étudiants n’en verront rien avant votre clic sur « Enregistrer le cours ».</span>
         </p>
       </template>
     </template>

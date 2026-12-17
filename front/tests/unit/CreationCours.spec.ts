@@ -49,6 +49,7 @@ const axiosError = (status: number, data: unknown) => ({ isAxiosError: true, res
 
 beforeEach(() => {
   setActivePinia(createPinia())
+  localStorage.clear()
   window.scrollTo = (() => undefined) as any
   uploads.getUploadRules.mockResolvedValue(RULES as any)
 })
@@ -274,9 +275,10 @@ describe('CourseEditorPage', () => {
     expect(api.createCourseSection).toHaveBeenCalledTimes(2)
   })
 
-  it('asks before leaving with unsaved changes, and only then', async () => {
+  it('a draft is saved on leaving; a published course asks first and keeps a copy', async () => {
     professor()
     api.getCourseById.mockResolvedValue(structuredClone(existing) as any)
+    api.updateCourse.mockResolvedValue({} as any)
     vi.mocked(confirmAction).mockResolvedValue(false)
     // The leave guard needs the page shown by a <router-view>, as in the app.
     const router = await makeRouter(CourseEditorPage, [{ path: '/course-editor/:id?' }], '/course-editor/9') // other pages: a stub
@@ -286,14 +288,35 @@ describe('CourseEditorPage', () => {
 
     await router.push('/manage-courses')
     expect(confirmAction).not.toHaveBeenCalled() // nothing changed: no question
+    expect(api.updateCourse).not.toHaveBeenCalled()
     expect(router.currentRoute.value.path).toBe('/manage-courses')
 
+    // Brouillon : enregistré en partant, sans question.
     await router.push('/course-editor/9')
     await flushPromises()
     await wrapper.get('#course-title').setValue('Les Psaumes de David')
     await router.push('/manage-courses')
-    expect(confirmAction).toHaveBeenCalledWith(expect.objectContaining({ title: 'Quitter sans enregistrer ?' }))
+    await flushPromises()
+    expect(api.updateCourse).toHaveBeenCalledWith(9, expect.objectContaining({ title: 'Les Psaumes de David' }))
+    expect(api.updateCourse.mock.calls[0][1]).not.toHaveProperty('status') // never published or unpublished on its own
+    expect(confirmAction).not.toHaveBeenCalled()
+    expect(router.currentRoute.value.path).toBe('/manage-courses')
+
+    // Cours publié : jamais modifié en ligne sans clic ; on demande, la copie reste.
+    api.updateCourse.mockClear()
+    api.getCourseById.mockResolvedValue({ ...structuredClone(existing), status: 'published' } as any)
+    await router.push('/course-editor/9')
+    await flushPromises()
+    await wrapper.get('#course-title').setValue('Les Psaumes de David')
+    await router.push('/manage-courses')
+    await flushPromises()
+    expect(api.updateCourse).not.toHaveBeenCalled()
+    expect(confirmAction).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Quitter sans enregistrer ?',
+      text: expect.stringContaining('Elles restent gardées sur cet appareil'),
+    }))
     expect(router.currentRoute.value.path).toBe('/course-editor/9') // « Rester sur la page »
+    expect(JSON.parse(localStorage.getItem('acathecpa.brouillon.v1.cours.3.9')!).data.form.title).toBe('Les Psaumes de David')
     const event = new Event('beforeunload', { cancelable: true })
     window.dispatchEvent(event)
     expect(event.defaultPrevented).toBe(true)

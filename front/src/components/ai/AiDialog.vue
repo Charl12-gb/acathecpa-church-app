@@ -1,20 +1,28 @@
 <script setup lang="ts">
-// Fenêtre commune des actions de Claude : titre, attente (« Claude rédige… »),
+// Fenêtre commune des actions de Claude : titre, progression pendant l'attente,
 // boutons en bas et mentions obligatoires (brouillon à relire, données envoyées).
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import AiProgress from './AiProgress.vue'
 
 const props = withDefaults(defineProps<{
   open: boolean
   title: string
   /** Demande en cours : fermeture et boutons bloqués. */
   busy?: boolean
+  /** Phrase sous la barre de progression. */
   busyText?: string
+  /** Action en cours (durée habituelle et étapes affichées). */
+  busyAction?: string
+  /** Change à chaque nouvelle demande d'une série : la progression repart de zéro. */
+  busyKey?: string | number
   size?: 'md' | 'lg' | 'xl'
   /** Mentions sous la fenêtre : rédaction (par défaut) ou photos libres. */
   notices?: 'text' | 'photo'
 }>(), {
   busy: false,
-  busyText: 'Claude rédige… cela peut prendre jusqu’à une minute.',
+  busyText: 'Gardez cette fenêtre ouverte : cela peut prendre jusqu’à une minute.',
+  busyAction: '',
+  busyKey: 0,
   size: 'lg',
   notices: 'text',
 })
@@ -68,10 +76,7 @@ onBeforeUnmount(() => {
         </header>
 
         <div class="ai-dialog-body">
-          <div v-if="busy" class="ai-waiting" role="status">
-            <span class="ai-spinner" aria-hidden="true"></span>
-            <span>{{ busyText }}</span>
-          </div>
+          <AiProgress v-if="busy" :action="busyAction" :hint="busyText" :run-key="busyKey" />
           <slot />
         </div>
 
@@ -205,19 +210,7 @@ $green-soft: #ecfdf5;
   i { flex-shrink: 0; margin-top: 1px; }
 }
 
-/* ── Attente ── */
-.ai-waiting {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 16px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: $ai-soft;
-  color: $ai;
-  font-weight: 600;
-  font-size: 0.9rem;
-}
+/* ── Petite roue d’attente (recherche de photos) ── */
 .ai-spinner {
   flex-shrink: 0;
   width: 20px;

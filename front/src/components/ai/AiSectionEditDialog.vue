@@ -85,7 +85,7 @@ const html = (value: string | undefined) => safeLessonHtml(value || '')
 </script>
 
 <template>
-  <AiDialog :open="open" title="Modifier la section avec Claude" :busy="running" size="xl" @close="close">
+  <AiDialog :open="open" title="Modifier la section avec Claude" :busy="running" busy-action="section_edit" size="xl" @close="close">
     <AiErrorAlert :error="error" />
     <p class="ai-context">
       <strong>Section :</strong> « {{ section.title }} » · {{ plural(section.lessons.length, 'leçon') }}
@@ -111,7 +111,7 @@ const html = (value: string | undefined) => safeLessonHtml(value || '')
     <template v-else-if="proposal">
       <p class="ai-preview-note">
         <i class="bi bi-info-circle" aria-hidden="true"></i>
-        <span>« Remplacer » met ces textes dans l’éditeur. Ils ne seront enregistrés qu’au clic sur « Enregistrer le cours ».</span>
+        <span>« Remplacer » met ces textes dans l’éditeur. Les étudiants n’en verront rien avant votre clic sur « Enregistrer le cours ».</span>
       </p>
 
       <h3 class="ai-section-part">Titre de la section</h3>

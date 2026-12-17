@@ -68,7 +68,7 @@ const close = () => {
 </script>
 
 <template>
-  <AiDialog :open="open" title="Rédiger la leçon avec Claude" :busy="running" size="xl" @close="close">
+  <AiDialog :open="open" title="Rédiger la leçon avec Claude" :busy="running" busy-action="course_lesson" size="xl" @close="close">
     <AiErrorAlert :error="error" />
     <p class="ai-context">
       <strong>Leçon :</strong> « {{ lessonTitle }} »
@@ -92,7 +92,7 @@ const close = () => {
         <i class="bi bi-info-circle" aria-hidden="true"></i>
         <span>
           <template v-if="hasContent">Ce texte remplacera le contenu actuel de la leçon. </template>
-          Il ne sera enregistré qu’au clic sur « Enregistrer le cours ».
+          Les étudiants n’en verront rien avant votre clic sur « Enregistrer le cours ».
         </span>
       </p>
       <p v-if="proposal.duration" class="ai-lesson-duration">

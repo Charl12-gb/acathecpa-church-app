@@ -5,6 +5,7 @@ import axios from 'axios';
 import CourseTestEditor from '../../../components/CourseTestEditor.vue';
 import SearchableSelect from '../../../components/ui/SearchableSelect.vue';
 import PageLoader from '../../../components/ui/PageLoader.vue';
+import NewCategoryDialog from '../../../components/NewCategoryDialog.vue';
 const FileUploader = defineAsyncComponent(() => import('../../../components/FileUploader.vue'));
 const ContentEditor = defineAsyncComponent(() => import('../../../components/content/ContentEditor.vue'));
 import { resolveMediaUrl } from '../../../services/api/upload';
@@ -26,6 +27,15 @@ import { useAuthStore } from '../../../stores/auth';
 import { confirmAction, notifyError, notifySuccess } from '../../../services/ui/feedback';
 import { getApiErrorMessage } from '../../../services/api/errors';
 import { plural } from '../../../services/ui/plural';
+import {
+  backupDateLabel,
+  backupKey,
+  purgeOldBackups,
+  readBackup,
+  removeBackup,
+  timeLabel,
+  writeBackup,
+} from '../../../services/ui/draftBackup';
 import { UserRole } from '../../../types/api/userTypes';
 import type {
   Course,
@@ -110,6 +120,19 @@ const handleCategoryCreate = async (name: string) => {
   }
 };
 
+// Bouton + à côté du champ : fenêtre « Nouvelle catégorie » (administrateurs).
+const categoryDialogOpen = ref(false);
+const onCategoryCreated = (category: { name: string }, alreadyExisted: boolean) => {
+  if (!alreadyExisted && !categories.value.includes(category.name)) {
+    categories.value = [...categories.value, category.name].sort((a, b) => a.localeCompare(b, 'fr'));
+  }
+  courseForm.value.category = category.name;
+  categoryDialogOpen.value = false;
+  notifySuccess(alreadyExisted
+    ? `La catégorie « ${category.name} » existe déjà : elle est choisie pour ce cours.`
+    : `Catégorie « ${category.name} » créée et choisie pour ce cours.`);
+};
+
 // ── Step wizard ──
 const currentStep = ref(1);
 const totalSteps = 3;
@@ -170,6 +193,7 @@ const nextStep = () => {
   if (validateStep(currentStep.value) && currentStep.value < totalSteps) {
     currentStep.value++;
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    void flushAutosave(); // brouillon enregistré à chaque étape
   }
 };
 
@@ -178,6 +202,7 @@ const prevStep = () => {
     currentStep.value--;
     stepErrors.value = null;
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    void flushAutosave();
   }
 };
 
@@ -194,6 +219,7 @@ const goToStep = (step: number) => {
     currentStep.value = step;
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
+  void flushAutosave();
 };
 
 const courseForm = ref<{
@@ -345,6 +371,7 @@ const loadCourse = async (courseId: number) => {
           })),
         })) as any[],
       };
+      rememberSent();
       markSaved();
     } catch (err) {
       if (axios.isAxiosError(err) && err.response?.status === 404) {
@@ -360,9 +387,10 @@ const loadCourse = async (courseId: number) => {
 
 // ── Unsaved changes ──
 // The form as last loaded or saved; leaving with other values asks first.
-// Quizzes are saved by their own window: they never count as a change here.
-const snapshotOf = () => JSON.stringify(courseForm.value, (key, value) => {
-  if (key === 'test' || key === 'is_completed') return undefined;
+// Quizzes are saved by their own window: they never count as a change here,
+// nor do the numbers the server gives to new sections and lessons.
+const snapshotOf = (form: unknown = courseForm.value) => JSON.stringify(form, (key, value) => {
+  if (key === 'test' || key === 'is_completed' || key === 'id') return undefined;
   return value === null || value === undefined ? '' : value;
 });
 let savedSnapshot = '';
@@ -370,30 +398,318 @@ const markSaved = () => { savedSnapshot = snapshotOf(); };
 const hasUnsavedChanges = () =>
   !pageLoading.value && !loadError.value && !notFound.value && snapshotOf() !== savedSnapshot;
 
-onBeforeRouteLeave(async () => {
+// ── Copie de secours dans le navigateur ──
+// Tant que des modifications ne sont pas sur le serveur, une copie est gardée sur
+// cet appareil (localStorage) : page fermée par erreur, onglet rechargé, session
+// expirée… Elle est proposée à la prochaine ouverture du cours (ou de « Créer un
+// cours » pour un cours qui n'a jamais pu être enregistré).
+interface CourseBackup { form: any; step: number }
+const restoreOffer = ref<{ key: string; savedAt: string; title: string; isNew: boolean; backup: CourseBackup } | null>(null);
+// Le navigateur accepte-t-il les copies ? (navigation privée, espace plein…)
+let backupWorks = true;
+// Modifications pas encore sur le serveur (mis à jour après chaque copie ou envoi).
+const dirty = ref(false);
+
+const backupKeyFor = (id: number | 'nouveau') => {
+  const userId = authStore.user?.id;
+  return userId ? backupKey('cours', userId, id) : null;
+};
+const currentBackupKey = () => backupKeyFor(courseForm.value.id ?? 'nouveau');
+
+const writeOrClearBackup = () => {
+  if (restoreOffer.value || pageLoading.value || loadError.value || notFound.value) return;
+  const key = currentBackupKey();
+  dirty.value = hasUnsavedChanges();
+  if (!key) return;
+  if (dirty.value) {
+    // Les quiz ont leur propre enregistrement : ils ne sont pas copiés.
+    const form = JSON.parse(JSON.stringify(courseForm.value, (k, v) => (k === 'test' ? null : v)));
+    backupWorks = writeBackup<CourseBackup>(key, { form, step: currentStep.value });
+  } else {
+    removeBackup(key);
+  }
+};
+
+const clearBackups = () => {
+  for (const key of [backupKeyFor('nouveau'), courseForm.value.id ? backupKeyFor(courseForm.value.id) : null]) {
+    if (key) removeBackup(key);
+  }
+  dirty.value = false;
+};
+
+// Une copie plus récente que ce qui est enregistré : on propose de la reprendre.
+const offerBackup = () => {
+  const key = currentBackupKey();
+  if (!key) return;
+  const backup = readBackup<CourseBackup>(key);
+  if (!backup?.data?.form) return;
+  if (snapshotOf(backup.data.form) === savedSnapshot) {
+    removeBackup(key); // rien de plus que ce qui est enregistré
+    return;
+  }
+  restoreOffer.value = {
+    key,
+    savedAt: backup.savedAt,
+    title: String(backup.data.form.title || '').trim(),
+    isNew: !courseForm.value.id,
+    backup: backup.data,
+  };
+};
+
+const restoreBackup = () => {
+  const offer = restoreOffer.value;
+  if (!offer) return;
+  const form = JSON.parse(JSON.stringify(offer.backup.form));
+  const course = course_data.value;
+  if (courseForm.value.id && course) {
+    // Garder les numéros des sections et leçons qui existent encore, et leurs quiz.
+    form.id = courseForm.value.id;
+    const serverSections = new Map((course.sections || []).map((sec: any) => [sec.id, sec]));
+    for (const section of form.sections || []) {
+      const onServer: any = section.id ? serverSections.get(section.id) : null;
+      if (!onServer) delete section.id;
+      section.test = onServer?.test || null;
+      const lessonIds = new Set((onServer?.lessons || []).map((l: any) => l.id));
+      for (const lesson of section.lessons || []) {
+        if (!lesson.id || !lessonIds.has(lesson.id)) delete lesson.id;
+      }
+    }
+  } else {
+    delete form.id;
+    for (const section of form.sections || []) {
+      delete section.id;
+      section.test = null;
+      for (const lesson of section.lessons || []) delete lesson.id;
+    }
+  }
+  courseForm.value = form;
+  currentStep.value = Math.min(Math.max(1, Number(offer.backup.step) || 1), totalSteps);
+  restoreOffer.value = null;
+  // Le watcher du formulaire garde la copie et relance l'enregistrement automatique.
+};
+
+const dismissBackup = async () => {
+  const offer = restoreOffer.value;
+  if (!offer) return;
+  const confirmed = await confirmAction({
+    title: 'Effacer le brouillon retrouvé ?',
+    text: 'Ce qui avait été saisi et n’avait pas été enregistré sera définitivement effacé de cet appareil.',
+    confirmText: 'Effacer',
+    cancelText: 'Garder',
+    danger: true,
+  });
+  if (!confirmed) return;
+  removeBackup(offer.key);
+  restoreOffer.value = null;
+};
+
+// ── Enregistrement automatique ──
+// Un cours en brouillon est enregistré tout seul sur le serveur (à chaque étape,
+// et quelques secondes après chaque modification) dès que l'étape 1 est remplie :
+// titre, catégorie et prix (ou « Cours gratuit »). Il apparaît alors dans « Mes
+// cours ». Un cours publié n'est jamais modifié en ligne sans un clic sur
+// « Enregistrer le cours » : ses modifications restent dans la copie de secours.
+type AutosaveState = 'idle' | 'saving' | 'saved' | 'error';
+const autosaveState = ref<AutosaveState>('idle');
+const autosaveAt = ref<Date | null>(null);
+const autosaveError = ref('');
+const autosaveSkipped = ref<string[]>([]);
+// Page ouverte sur « Créer un cours » : le premier clic sur « Enregistrer le cours »
+// reste dans l'éditeur pour créer les quiz, même si le brouillon existe déjà.
+const openedAsNew = !route.params.id;
+const manualSaveDone = ref(false);
+const AUTOSAVE_DELAY = 3000;
+const AUTOSAVE_MAX_WAIT = 20000;
+let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
+let backupTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingSince = 0;
+let inflight: Promise<boolean> | null = null;
+// Page en train d'être quittée : l'adresse ne change pas (la navigation demandée continue).
+let leaving = false;
+
+const isPublishedOnline = () => course_data.value?.status === CourseStatus.PUBLISHED;
+const step1Valid = () => Object.values(step1Checks).every((check) => check() === null);
+const canAutosaveOnline = () =>
+  !pageLoading.value && !loadError.value && !notFound.value && !isLoading.value
+  && !restoreOffer.value && !isPublishedOnline() && step1Valid() && !!authStore.user;
+
+const upperFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** true si plus rien n'attend d'être envoyé. */
+const runAutosave = async (): Promise<boolean> => {
+  if (inflight) await inflight;
+  if (!canAutosaveOnline() || !hasUnsavedChanges()) return !hasUnsavedChanges();
+  const snapshot = snapshotOf();
+  const track = { stage: '' };
+  autosaveState.value = 'saving';
+  inflight = (async () => {
+    try {
+      const { created, skipped } = await persistCourse('auto', track);
+      autosaveSkipped.value = skipped;
+      autosaveError.value = '';
+      autosaveAt.value = new Date();
+      autosaveState.value = 'saved';
+      // Ce qui a été envoyé est sur le serveur ; un élément sauté reste « à enregistrer ».
+      if (!skipped.length) savedSnapshot = snapshot;
+      if (created) {
+        const key = backupKeyFor('nouveau');
+        if (key) removeBackup(key);
+        notifySuccess('Votre cours est enregistré en brouillon : vous le retrouverez dans « Mes cours ».');
+      }
+      return true;
+    } catch (err) {
+      const reason = getApiErrorMessage(err, 'Réessayez dans un instant.', COURSE_FIELD_LABELS);
+      autosaveError.value = track.stage ? `${upperFirst(track.stage)} n’a pas pu être enregistrée : ${reason}` : reason;
+      autosaveState.value = 'error';
+      return false;
+    } finally {
+      inflight = null;
+      writeOrClearBackup();
+    }
+  })();
+  return inflight;
+};
+
+const cancelAutosave = () => {
+  if (autosaveTimer) clearTimeout(autosaveTimer);
+  autosaveTimer = null;
+  pendingSince = 0;
+};
+const flushAutosave = async () => {
+  cancelAutosave();
+  return runAutosave();
+};
+const scheduleAutosave = () => {
+  if (autosaveTimer) clearTimeout(autosaveTimer);
+  if (!pendingSince) pendingSince = Date.now();
+  // Quelques secondes après la dernière frappe, et au plus tard toutes les 20 s.
+  const wait = Math.max(0, Math.min(AUTOSAVE_DELAY, AUTOSAVE_MAX_WAIT - (Date.now() - pendingSince)));
+  autosaveTimer = setTimeout(() => {
+    autosaveTimer = null;
+    pendingSince = 0;
+    void runAutosave();
+  }, wait);
+};
+
+watch(courseForm, () => {
+  if (pageLoading.value || restoreOffer.value) return;
+  if (backupTimer) clearTimeout(backupTimer);
+  backupTimer = setTimeout(() => {
+    backupTimer = null;
+    writeOrClearBackup();
+  }, 800);
+  scheduleAutosave();
+}, { deep: true });
+
+// Petit état affiché dans la barre du haut.
+const autosaveChip = computed(() => {
+  if (pageLoading.value || loadError.value || notFound.value) return null;
+  if (restoreOffer.value) {
+    return { tone: 'local', icon: 'bi-pause-circle', text: 'Enregistrement automatique en attente', short: 'En attente',
+      detail: 'Choisissez d’abord de reprendre ou non le brouillon retrouvé.' };
+  }
+  if (autosaveState.value === 'saving') {
+    return { tone: 'saving', icon: '', text: 'Enregistrement…', short: 'Enregistrement…', detail: 'Enregistrement automatique du brouillon.' };
+  }
+  if (autosaveState.value === 'error') {
+    return { tone: 'error', icon: 'bi-exclamation-triangle', text: 'Brouillon non enregistré', short: 'Non enregistré',
+      detail: `${autosaveError.value} Vos modifications restent gardées sur cet appareil.` };
+  }
+  if (dirty.value && (isPublishedOnline() || !step1Valid())) {
+    return {
+      tone: 'local', icon: 'bi-laptop', text: 'Gardé sur cet appareil', short: 'Sur cet appareil',
+      detail: isPublishedOnline()
+        ? 'Ce cours est en ligne : vos modifications ne sont publiées qu’avec « Enregistrer le cours ». En attendant, elles sont gardées sur cet appareil.'
+        : 'Le brouillon sera enregistré dans « Mes cours » dès que le titre, la catégorie et le prix (ou « Cours gratuit ») seront remplis. En attendant, il est gardé sur cet appareil.',
+    };
+  }
+  if (autosaveState.value === 'saved' && autosaveAt.value) {
+    if (autosaveSkipped.value.length) {
+      return { tone: 'warn', icon: 'bi-exclamation-circle', text: `Brouillon enregistré en partie à ${timeLabel(autosaveAt.value)}`,
+        short: 'Enregistré en partie',
+        detail: `Pas encore enregistré : ${autosaveSkipped.value.join(' ; ')}. Complétez-les : le reste est gardé sur cet appareil.` };
+    }
+    return { tone: 'saved', icon: 'bi-cloud-check', text: `Brouillon enregistré à ${timeLabel(autosaveAt.value)}`,
+      short: `Enregistré à ${timeLabel(autosaveAt.value)}`,
+      detail: 'Le cours est enregistré automatiquement en brouillon dans « Mes cours ».' };
+  }
+  return null;
+});
+
+onBeforeRouteLeave(async (to) => {
   if (!hasUnsavedChanges()) return true;
+  writeOrClearBackup();
+  // Session expirée : la copie reste sur cet appareil et sera proposée au retour.
+  if (to.name === 'login') return true;
+  if (canAutosaveOnline()) {
+    leaving = true;
+    try {
+      await flushAutosave();
+    } finally {
+      leaving = false;
+    }
+    if (!hasUnsavedChanges()) return true;
+  }
+  const kept = backupWorks
+    ? 'Elles restent gardées sur cet appareil : elles vous seront proposées quand vous reviendrez sur ce cours.'
+    : 'Elles seront perdues.';
+  let text: string;
+  if (isPublishedOnline()) {
+    text = `Ce cours est en ligne : vos modifications ne sont publiées qu’avec « Enregistrer le cours ». ${kept}`;
+  } else if (!step1Valid()) {
+    text = 'Le brouillon ne peut être enregistré qu’avec un titre, une catégorie et un prix (ou « Cours gratuit »). '
+      + (backupWorks
+        ? 'Ce que vous avez saisi reste gardé sur cet appareil : il vous sera proposé quand vous reviendrez sur ce cours.'
+        : 'Ce que vous avez saisi sera perdu.');
+  } else if (autosaveError.value) {
+    text = `Vos dernières modifications n’ont pas pu être enregistrées. ${autosaveError.value} ${kept}`;
+  } else if (autosaveSkipped.value.length) {
+    text = `Pas encore enregistré : ${autosaveSkipped.value.join(' ; ')}. ${kept}`;
+  } else {
+    text = `Vos dernières modifications ne sont pas encore enregistrées. ${kept}`;
+  }
   return confirmAction({
     title: 'Quitter sans enregistrer ?',
-    text: 'Vos modifications de ce cours n’ont pas été enregistrées : elles seront perdues.',
-    confirmText: 'Quitter sans enregistrer',
+    text,
+    confirmText: 'Quitter',
     cancelText: 'Rester sur la page',
-    danger: true,
   });
 });
 
-// Closing or reloading the tab: the browser shows its own warning.
+// Closing or reloading the tab: the copy is kept, and the browser shows its own warning.
 const onBeforeUnload = (event: BeforeUnloadEvent) => {
   if (!hasUnsavedChanges()) return;
+  writeOrClearBackup();
   event.preventDefault();
   event.returnValue = '';
 };
-onMounted(() => window.addEventListener('beforeunload', onBeforeUnload));
-onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload));
+// Onglet caché (autre application sur téléphone, onglet changé) : copie et envoi tout de suite.
+const onVisibilityChange = () => {
+  if (document.visibilityState !== 'hidden') return;
+  if (backupTimer) {
+    clearTimeout(backupTimer);
+    backupTimer = null;
+  }
+  writeOrClearBackup();
+  void flushAutosave();
+};
+onMounted(() => {
+  window.addEventListener('beforeunload', onBeforeUnload);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', onBeforeUnload);
+  document.removeEventListener('visibilitychange', onVisibilityChange);
+  cancelAutosave();
+  if (backupTimer) clearTimeout(backupTimer);
+});
 
 onMounted(async () => {
+  purgeOldBackups();
   if (!route.params.id) markSaved(); // empty form of a new course
   await loadCategories();
   if (route.params.id) await loadCourse(Number(route.params.id));
+  if (!loadError.value && !notFound.value) offerBackup();
 });
 
 // Add/remove dynamic fields
@@ -529,7 +845,149 @@ const sectionIsBlank = (section: any) =>
   && !(section.content_type === 'video' && section.video_url)
   && (section.lessons || []).every(lessonIsBlank);
 
+// ── Envoi au serveur (« Enregistrer le cours » et enregistrement automatique) ──
+// Dernier envoi de chaque objet : l'enregistrement automatique n'envoie que ce
+// qui a changé depuis (le bouton, lui, envoie tout).
+const lastSent = new Map<string, string>();
+
+const coursePayloadOf = () => ({
+  title: courseForm.value.title,
+  description: courseForm.value.description,
+  price: courseForm.value.price,
+  is_free: courseForm.value.is_free,
+  short_description: courseForm.value.short_description,
+  image_url: courseForm.value.image_url,
+  objectives: courseForm.value.objectives.filter(o => o.trim() !== ''),
+  prerequisites: courseForm.value.prerequisites.filter(p => p.trim() !== ''),
+  category: courseForm.value.category,
+  level: courseForm.value.level,
+  points_required_for_certificate: courseForm.value.points_required_for_certificate || null,
+});
+
+const sectionPayloadOf = (section: any, sectionIndex: number): CourseSectionCreatePayload => ({
+  title: section.title,
+  order: sectionIndex,
+  content_type: section.content_type,
+  video_url: section.content_type === 'video' ? section.video_url : undefined,
+  text_content: section.content_type === 'text' ? section.text_content : undefined,
+});
+
+const lessonPayloadOf = (lesson: any, lessonIndex: number, sectionId: number) => {
+  const isVideo = lesson.type === 'video';
+  return {
+    title: lesson.title,
+    type: lesson.type,
+    duration: lesson.duration,
+    content_body: isVideo ? null : lesson.content,
+    video_url: isVideo ? lesson.content : null,
+    order: lessonIndex,
+    section_id: sectionId,
+  };
+};
+
+// Ce que le serveur a, d'après le cours tel qu'il vient d'être chargé.
+const rememberSent = () => {
+  lastSent.clear();
+  lastSent.set('course', JSON.stringify(coursePayloadOf()));
+  courseForm.value.sections.forEach((section: any, si: number) => {
+    if (!section.id) return;
+    lastSent.set(`section:${section.id}`, JSON.stringify(sectionPayloadOf(section, si)));
+    (section.lessons || []).forEach((lesson: any, li: number) => {
+      if (lesson.id) lastSent.set(`lesson:${lesson.id}`, JSON.stringify(lessonPayloadOf(lesson, li, section.id)));
+    });
+  });
+};
+
+/**
+ * Envoie le cours, puis ses sections et ses leçons. Chaque objet garde son numéro
+ * dès sa création : un nouvel essai le met à jour au lieu d'en créer un second.
+ * `track.stage` dit ce qui était en cours d'envoi si une requête échoue.
+ * En mode « auto », le statut n'est jamais changé, et une section ou une leçon
+ * incomplète (sans titre, lien vidéo à corriger) est sautée et signalée.
+ */
+const persistCourse = async (
+  mode: 'manual' | 'auto',
+  track: { stage: string },
+): Promise<{ courseId: number; created: boolean; skipped: string[] }> => {
+  const auto = mode === 'auto';
+  const skipped: string[] = [];
+  const base = coursePayloadOf();
+  const baseJson = JSON.stringify(base);
+  const payload: any = { ...base };
+  // Publishing is checked by the server (the course needs content), so it is
+  // done after the sections and lessons are saved.
+  if (!auto && courseForm.value.status !== CourseStatus.PUBLISHED) payload.status = CourseStatus.DRAFT;
+
+  // 1. The course itself. A new course keeps its number at once: if a later
+  //    step fails, the next click updates it instead of creating a second one.
+  track.stage = '';
+  let courseId = courseForm.value.id as number;
+  const created = !courseId;
+  if (created) {
+    const course = await createCourse({ ...payload, status: CourseStatus.DRAFT });
+    courseId = course.id;
+    courseForm.value.id = course.id;
+    course_data.value = course;
+    if (!leaving && route.params.id !== String(course.id)) await router.replace(`/course-editor/${course.id}`);
+  } else if (!auto || lastSent.get('course') !== baseJson) {
+    await updateCourse(courseId, payload);
+  }
+  lastSent.set('course', baseJson);
+
+  // 2. Sections and lessons: each one keeps its number as soon as it is created.
+  for (const [sectionIndex, section] of courseForm.value.sections.entries()) {
+    if (sectionIsBlank(section)) continue;
+    const sectionName = `la section ${sectionIndex + 1}${section.title?.trim() ? ` « ${section.title.trim()} »` : ''}`;
+    if (auto && !section.title?.trim()) {
+      skipped.push(`${sectionName} (titre manquant)`);
+      continue;
+    }
+    track.stage = sectionName;
+    const sectionPayload = sectionPayloadOf(section, sectionIndex);
+    const sectionJson = JSON.stringify(sectionPayload);
+    if (section.id) {
+      if (!auto || lastSent.get(`section:${section.id}`) !== sectionJson) {
+        await updateCourseSection(section.id, sectionPayload);
+      }
+    } else {
+      const newSection = await createCourseSection(courseId, sectionPayload);
+      section.id = newSection.id;
+    }
+    lastSent.set(`section:${section.id}`, sectionJson);
+
+    for (const [lessonIndex, lesson] of (section.lessons || []).entries()) {
+      if (lessonIsBlank(lesson)) continue;
+      const lessonName = `la leçon ${lessonIndex + 1}${lesson.title?.trim() ? ` « ${lesson.title.trim()} »` : ''} de la section ${sectionIndex + 1}`;
+      if (auto && !lesson.title?.trim()) {
+        skipped.push(`${lessonName} (titre manquant)`);
+        continue;
+      }
+      if (auto && lesson.type === 'video' && videoUrlError(lesson.content)) {
+        skipped.push(`${lessonName} (lien vidéo à corriger)`);
+        continue;
+      }
+      track.stage = lessonName;
+      const lessonPayload: any = lessonPayloadOf(lesson, lessonIndex, section.id);
+      const lessonJson = JSON.stringify(lessonPayload);
+      if (lesson.id) {
+        if (!auto || lastSent.get(`lesson:${lesson.id}`) !== lessonJson) {
+          await updateCourseLesson(lesson.id, lessonPayload);
+        }
+      } else {
+        const newLesson = await createCourseLesson(section.id, lessonPayload);
+        lesson.id = newLesson.id;
+      }
+      lastSent.set(`lesson:${lesson.id}`, lessonJson);
+    }
+  }
+  track.stage = '';
+  return { courseId, created, skipped };
+};
+
 const saveCourse = async () => {
+  // L'enregistrement automatique en cours se termine d'abord, puis s'arrête.
+  cancelAutosave();
+  if (inflight) await inflight;
   isLoading.value = true;
   error.value = null;
   notice.value = null;
@@ -548,23 +1006,9 @@ const saveCourse = async () => {
   }
 
   // What is being saved when a request fails, to say exactly what was not saved.
-  let stage = '';
+  const track = { stage: '' };
   try {
-    const payload: any = {
-      title: courseForm.value.title,
-      description: courseForm.value.description,
-      price: courseForm.value.price,
-      is_free: courseForm.value.is_free,
-      short_description: courseForm.value.short_description,
-      image_url: courseForm.value.image_url,
-      objectives: courseForm.value.objectives.filter(o => o.trim() !== ''),
-      prerequisites: courseForm.value.prerequisites.filter(p => p.trim() !== ''),
-      category: courseForm.value.category,
-      level: courseForm.value.level,
-      points_required_for_certificate: courseForm.value.points_required_for_certificate || null,
-    };
-    // Publishing is checked by the server (the course needs content), so it is
-    // done after the sections and lessons are saved.
+    const title = courseForm.value.title;
     const wantsPublished = courseForm.value.status === CourseStatus.PUBLISHED;
     const hasLesson = courseForm.value.sections.some((sec: any) =>
       (sec.lessons || []).some((l: any) => l.title?.trim()) || sec.test?.questions?.length);
@@ -575,66 +1019,12 @@ const saveCourse = async () => {
       isLoading.value = false;
       return;
     }
-    if (!wantsPublished) payload.status = CourseStatus.DRAFT;
 
-    const lessonPayloadOf = (lesson: any, lessonIndex: number, sectionId: number) => {
-      const isVideo = lesson.type === 'video';
-      return {
-        title: lesson.title,
-        type: lesson.type,
-        duration: lesson.duration,
-        content_body: isVideo ? null : lesson.content,
-        video_url: isVideo ? lesson.content : null,
-        order: lessonIndex,
-        section_id: sectionId,
-      };
-    };
-
-    // 1. The course itself. A new course keeps its number at once: if a later
-    //    step fails, the next click updates it instead of creating a second one.
-    const isNew = !courseForm.value.id;
-    let courseId = courseForm.value.id as number;
-    if (isNew) {
-      const created = await createCourse(payload);
-      courseId = created.id;
-      courseForm.value.id = created.id;
-      course_data.value = created;
-      await router.replace(`/course-editor/${created.id}`);
-    } else {
-      await updateCourse(courseId, payload);
-    }
-
-    // 2. Sections and lessons: each one keeps its number as soon as it is created.
-    for (const [sectionIndex, section] of courseForm.value.sections.entries()) {
-      if (sectionIsBlank(section)) continue;
-      stage = `la section ${sectionIndex + 1}${section.title?.trim() ? ` « ${section.title.trim()} »` : ''}`;
-      const sectionPayload: CourseSectionCreatePayload = {
-        title: section.title,
-        order: sectionIndex,
-        content_type: section.content_type,
-        video_url: section.content_type === 'video' ? section.video_url : undefined,
-        text_content: section.content_type === 'text' ? section.text_content : undefined,
-      };
-      if (section.id) {
-        await updateCourseSection(section.id, sectionPayload);
-      } else {
-        const newSection = await createCourseSection(courseId, sectionPayload);
-        section.id = newSection.id;
-      }
-
-      for (const [lessonIndex, lesson] of (section.lessons || []).entries()) {
-        if (lessonIsBlank(lesson)) continue;
-        stage = `la leçon ${lessonIndex + 1}${lesson.title?.trim() ? ` « ${lesson.title.trim()} »` : ''} de la section ${sectionIndex + 1}`;
-        const lessonPayload: any = lessonPayloadOf(lesson, lessonIndex, section.id);
-        if (lesson.id) {
-          await updateCourseLesson(lesson.id, lessonPayload);
-        } else {
-          const newLesson = await createCourseLesson(section.id, lessonPayload);
-          lesson.id = newLesson.id;
-        }
-      }
-    }
-    stage = '';
+    // Premier enregistrement d'un cours ouvert sur « Créer un cours » (même si
+    // l'enregistrement automatique en a déjà fait un brouillon).
+    const firstSaveOfNew = openedAsNew && !manualSaveDone.value;
+    const { courseId, created } = await persistCourse('manual', track);
+    const isNew = created || firstSaveOfNew;
 
     // 3. Publication: if refused, the course stays a draft and the page says why.
     let publishRefusal: string | null = null;
@@ -646,6 +1036,11 @@ const saveCourse = async () => {
       }
     }
     markSaved();
+    clearBackups();
+    manualSaveDone.value = true;
+    autosaveState.value = 'idle';
+    autosaveError.value = '';
+    autosaveSkipped.value = [];
 
     if (isNew) {
       // Stay in the editor of the saved course: its sections now exist, so
@@ -654,7 +1049,7 @@ const saveCourse = async () => {
       currentStep.value = totalSteps;
     }
     if (publishRefusal) {
-      notice.value = `« ${payload.title} » est enregistré en brouillon : ${publishRefusal}`;
+      notice.value = `« ${title} » est enregistré en brouillon : ${publishRefusal}`;
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (isNew) {
       notifySuccess('Cours enregistré. Vous pouvez maintenant créer les quiz de vos sections.');
@@ -665,6 +1060,7 @@ const saveCourse = async () => {
   } catch (err: any) {
     console.error('Erreur lors de l\'enregistrement du cours:', err);
     const reason = getApiErrorMessage(err, 'Réessayez dans un instant.', COURSE_FIELD_LABELS);
+    const stage = track.stage;
     error.value = stage
       ? `Le cours n’est enregistré qu’en partie : ${stage} n’a pas pu être enregistrée.\n${reason}\n`
         + 'Ce qui la précède est bien enregistré. Corrigez puis cliquez de nouveau sur « Enregistrer le cours » : rien ne sera créé en double.'
@@ -833,6 +1229,14 @@ const quizAiSources = computed(() => quizSources(courseForm.value, courseSection
       </div>
 
       <div v-if="!pageLoading && !loadError" class="toolbar-actions">
+        <div v-if="autosaveChip" class="autosave-chip" :class="`is-${autosaveChip.tone}`" :title="autosaveChip.detail" role="status">
+          <span v-if="autosaveChip.tone === 'saving'" class="autosave-spinner" aria-hidden="true"></span>
+          <i v-else class="bi" :class="autosaveChip.icon" aria-hidden="true"></i>
+          <span class="autosave-text">{{ autosaveChip.text }}</span>
+          <span class="autosave-short" aria-hidden="true">{{ autosaveChip.short }}</span>
+          <span class="visually-hidden">{{ autosaveChip.detail }}</span>
+          <button v-if="autosaveChip.tone === 'error'" type="button" class="autosave-retry" @click="flushAutosave">Réessayer</button>
+        </div>
         <div class="toolbar-stats">
           <span class="stat-chip"><i class="bi bi-layers"></i> {{ plural(courseForm.sections.length, 'section') }}</span>
           <span class="stat-chip"><i class="bi bi-play-circle"></i> {{ plural(totalLessons, 'leçon') }}</span>
@@ -871,6 +1275,24 @@ const quizAiSources = computed(() => quizSources(courseForm.value, courseSection
       <i class="bi bi-info-circle-fill"></i>
       <span>{{ notice }}</span>
       <button type="button" @click="notice = null" aria-label="Fermer"><i class="bi bi-x-lg"></i></button>
+    </div>
+    <div v-if="restoreOffer && !loadError && !pageLoading" class="restore-banner" role="alert">
+      <i class="bi bi-clock-history" aria-hidden="true"></i>
+      <div class="restore-text">
+        <strong>{{ restoreOffer.isNew ? 'Un cours que vous aviez commencé n’a pas été enregistré' : 'Des modifications non enregistrées ont été retrouvées' }}</strong>
+        <span>
+          <template v-if="restoreOffer.isNew && restoreOffer.title">« {{ restoreOffer.title }} », gardé</template>
+          <template v-else-if="restoreOffer.isNew">Gardé</template>
+          <template v-else>Elles ont été gardées</template>
+          sur cet appareil {{ backupDateLabel(restoreOffer.savedAt) }}. L’enregistrement automatique attend votre choix.
+        </span>
+      </div>
+      <div class="restore-actions">
+        <button type="button" class="btn-restore" @click="restoreBackup">
+          <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> Reprendre
+        </button>
+        <button type="button" class="btn-restore-dismiss" @click="dismissBackup">Ignorer</button>
+      </div>
     </div>
 
     <!-- ── Main layout ── -->
@@ -922,14 +1344,21 @@ const quizAiSources = computed(() => quizSources(courseForm.value, courseSection
             <div class="field-row">
               <div class="field">
                 <label>Catégorie <span class="req">*</span></label>
-                <SearchableSelect
-                  v-model="courseForm.category"
-                  :options="categories"
-                  :invalid="!!errors.category"
-                  placeholder="Sélectionner une catégorie"
-                  :creatable="canCreateCategory"
-                  @create="handleCategoryCreate"
-                />
+                <div class="category-row">
+                  <SearchableSelect
+                    v-model="courseForm.category"
+                    :options="categories"
+                    :invalid="!!errors.category"
+                    placeholder="Sélectionner une catégorie"
+                    :creatable="canCreateCategory"
+                    @create="handleCategoryCreate"
+                  />
+                  <button v-if="canCreateCategory" type="button" class="btn-add-category"
+                    title="Ajouter une catégorie qui n’existe pas" aria-label="Ajouter une catégorie"
+                    @click="categoryDialogOpen = true">
+                    <i class="bi bi-plus-lg" aria-hidden="true"></i>
+                  </button>
+                </div>
                 <small v-if="!canCreateCategory" class="field-hint">Catégorie absente ? Demandez-la à l'administration.</small>
                 <span v-if="errors.category" class="field-error">{{ errors.category }}</span>
               </div>
@@ -1394,6 +1823,14 @@ const quizAiSources = computed(() => quizSources(courseForm.value, courseSection
       @close="sectionTarget = null"
       @apply="applySectionEdit"
     />
+
+    <NewCategoryDialog
+      v-if="canCreateCategory"
+      :open="categoryDialogOpen"
+      :existing="categories"
+      @close="categoryDialogOpen = false"
+      @created="onCategoryCreated"
+    />
   </div>
 </template>
 
@@ -1700,6 +2137,109 @@ $yellow-soft: #fefce8;
   i { margin-right: 4px; }
 }
 .req { color: $red; }
+
+/* ── Enregistrement automatique ── */
+.autosave-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 5px 10px;
+  border-radius: 20px;
+  font-size: .76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  background: $gray-light;
+  color: $gray;
+  cursor: default;
+  i { font-size: .9rem; }
+  &.is-saved { background: $green-soft; color: $green; }
+  &.is-saving { background: $primary-soft; color: $primary; }
+  &.is-local { background: $yellow-soft; color: $yellow; }
+  &.is-warn { background: $orange-soft; color: $orange; }
+  &.is-error { background: $red-soft; color: $red; }
+}
+.autosave-text, .autosave-short { overflow: hidden; text-overflow: ellipsis; }
+.autosave-short { display: none; }
+.autosave-spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgba($primary, .25);
+  border-top-color: $primary;
+  border-radius: 50%;
+  animation: autosave-spin .8s linear infinite;
+}
+@keyframes autosave-spin { to { transform: rotate(360deg); } }
+.autosave-retry {
+  margin-left: 2px;
+  padding: 0 0 0 6px;
+  border: 0;
+  border-left: 1px solid rgba($red, .3);
+  background: transparent;
+  color: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.restore-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  margin-bottom: 20px;
+  padding: 14px 18px;
+  border: 1px solid #fde68a;
+  border-radius: $radius;
+  background: $yellow-soft;
+  color: #713f12;
+  > i { font-size: 1.3rem; color: $yellow; }
+}
+.restore-text {
+  flex: 1 1 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: .86rem;
+  strong { font-size: .92rem; color: #713f12; }
+}
+.restore-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn-restore, .btn-restore-dismiss {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: $radius-sm;
+  font-size: .84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn-restore { border: 0; background: $primary; color: #fff; &:hover { background: $primary-dark; } }
+.btn-restore-dismiss { border: 1px solid #e5d9a8; background: #fff; color: #713f12; &:hover { background: #fffdf3; } }
+@media (prefers-reduced-motion: reduce) { .autosave-spinner { animation-duration: 2s; } }
+
+/* ── Catégorie : liste + bouton « + » (administrateurs) ── */
+.category-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  & > :first-child { flex: 1; min-width: 0; }
+}
+.btn-add-category {
+  flex-shrink: 0;
+  width: 42px;
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid $primary;
+  border-radius: $radius-sm;
+  background: $primary-soft;
+  color: $primary;
+  font-size: 1.05rem;
+  transition: .2s;
+  &:hover { background: $primary; color: #fff; }
+  &:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba($primary, .25); }
+}
 
 /* ── Checkbox ── */
 // La case se place à hauteur du champ voisin (« Prix ») : sous l'emplacement
@@ -2382,6 +2922,10 @@ $yellow-soft: #fefce8;
     width: 100%;
   }
   .toolbar-stats { order: 2; width: 100%; }
+  // Pastille du brouillon à gauche, bouton d'aperçu à droite, sur la même ligne.
+  .autosave-chip { min-width: 0; margin-right: auto; }
+  .autosave-text { display: none; }
+  .autosave-short { display: inline; }
   .field-row { flex-direction: column; gap: 0; }
   .checkbox-field { padding-top: 0; }
   .field-row.triple { flex-direction: column; gap: 0; }
