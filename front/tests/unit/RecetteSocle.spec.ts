@@ -3,7 +3,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { defineComponent, nextTick, ref } from 'vue'
+import { defineComponent, h, nextTick, ref } from 'vue'
 import { AxiosError } from 'axios'
 
 const nav = vi.hoisted(() => ({
@@ -253,6 +253,20 @@ describe('BioTooltip', () => {
     attachTo: document.body,
   })
   const tooltip = () => document.body.querySelector('.bio-tooltip')
+
+  it('laisse les styles de la page s’appliquer à la carte (un seul élément racine)', () => {
+    // Page d'accueil : styles « scoped » (.team-card : centrage, fond, marges). Ils ne
+    // s'appliquent que si la carte reçoit l'attribut de portée de la page.
+    const Page = {
+      __scopeId: 'data-v-page',
+      render: () => h(BioTooltip, { tag: 'article', class: 'team-card', text: 'Docteur en théologie.' }, { default: () => h('h3', 'Pr Lucien Dossa') }),
+    }
+    const wrapper = mount(Page)
+    const card = wrapper.find('article.team-card')
+    expect(card.exists()).toBe(true)
+    expect(card.attributes()).toHaveProperty('data-v-page')
+    wrapper.unmount()
+  })
 
   it("n'existe pas pour un membre sans biographie", async () => {
     const wrapper = mountTip('  ')

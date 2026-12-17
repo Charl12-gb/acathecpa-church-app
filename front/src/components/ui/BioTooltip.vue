@@ -207,35 +207,38 @@ onBeforeUnmount(() => {
     @focusout="onFocusOut"
   >
     <slot :open="isOpen" :has-bio="enabled" />
-  </component>
 
-  <Teleport to="body">
-    <Transition name="bio-fade">
-      <div
-        v-if="isOpen"
-        :id="tipId"
-        ref="tip"
-        class="bio-tooltip"
-        :class="`bio-tooltip--${placement}`"
-        role="tooltip"
-        :style="{
-          top: `${position.top}px`,
-          left: `${position.left}px`,
-          width: `${position.width}px`,
-          maxHeight: position.maxHeight ? `${position.maxHeight}px` : undefined,
-          '--bio-arrow': `${position.arrow}px`,
-        }"
-        @pointerenter="open"
-        @pointerleave="closeSoon"
-      >
-        <div class="bio-tooltip-body">
-          <p v-if="title" class="bio-tooltip-title">{{ title }}</p>
-          <p class="bio-tooltip-text">{{ text }}</p>
+    <!-- L'infobulle reste DANS l'élément survolé (un seul élément racine) : ainsi les
+         styles « scoped » de la page (ex. .team-card) s'appliquent à cet élément.
+         Teleport l'affiche quand même dans <body>, hors de la carte. -->
+    <Teleport to="body">
+      <Transition name="bio-fade">
+        <div
+          v-if="isOpen"
+          :id="tipId"
+          ref="tip"
+          class="bio-tooltip"
+          :class="`bio-tooltip--${placement}`"
+          role="tooltip"
+          :style="{
+            top: `${position.top}px`,
+            left: `${position.left}px`,
+            width: `${position.width}px`,
+            maxHeight: position.maxHeight ? `${position.maxHeight}px` : undefined,
+            '--bio-arrow': `${position.arrow}px`,
+          }"
+          @pointerenter="open"
+          @pointerleave="closeSoon"
+        >
+          <div class="bio-tooltip-body">
+            <p v-if="title" class="bio-tooltip-title">{{ title }}</p>
+            <p class="bio-tooltip-text">{{ text }}</p>
+          </div>
+          <span class="bio-tooltip-arrow" aria-hidden="true"></span>
         </div>
-        <span class="bio-tooltip-arrow" aria-hidden="true"></span>
-      </div>
-    </Transition>
-  </Teleport>
+      </Transition>
+    </Teleport>
+  </component>
 </template>
 
 <style scoped lang="scss">
