@@ -103,7 +103,24 @@ export const emptyTextLessons = (form: CourseFormLike): BatchLesson[] =>
       sectionTitle: section.title?.trim() || `Section ${si + 1}`,
       lessonTitle: lesson.title.trim(),
       otherLessons: otherLessonTitles(form, lesson),
+      lesson,
     })))
+
+/**
+ * Leçon d'une rédaction en série, retrouvée dans le formulaire : la leçon elle-même
+ * (même si des leçons ont été ajoutées, déplacées ou supprimées entre-temps), ou
+ * null si elle a été supprimée. Sans référence, sa position (« section:leçon »).
+ */
+export const findBatchLesson = (form: CourseFormLike, item: BatchLesson): any => {
+  if (!item.lesson) return lessonByKey(form, item.key) ?? null
+  return form.sections.some(section => (section.lessons ?? []).includes(item.lesson)) ? item.lesson : null
+}
+
+/** La leçon est toujours à rédiger : encore là, de type texte et sans texte. */
+export const isBatchLessonPending = (form: CourseFormLike, item: BatchLesson): boolean => {
+  const lesson = findBatchLesson(form, item)
+  return !!lesson && lesson.type === 'text' && isBlankHtml(lesson.content)
+}
 
 /** Textes d'une section (son texte, puis ses leçons texte), en texte brut. */
 const sectionTexts = (section: any) => {

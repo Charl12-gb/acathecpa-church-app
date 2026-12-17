@@ -2,8 +2,13 @@
 // « Rédiger toutes les leçons vides » : une leçon après l'autre, avec la
 // progression (« Leçon 3 sur 12 ») et « Arrêter ». S'arrête proprement si le
 // solde ne suffit plus : les leçons déjà rédigées restent dans l'éditeur.
-import { computed, ref, watch } from 'vue'
+// Panneau à droite qui peut être réduit pendant la rédaction : un bouton flottant
+// en bas à droite garde le pourcentage et rouvre le panneau. Une leçon remplie ou
+// supprimée entre-temps est laissée de côté (son texte n'est jamais écrasé).
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import AiDialog from './AiDialog.vue'
+import AiFloatingProgress from './AiFloatingProgress.vue'
+import { estimatePercent, useTicker } from './aiEstimate'
 import AiErrorAlert from './AiErrorAlert.vue'
 import AiBuyLink from './AiBuyLink.vue'
 import AiLanguageField from './AiLanguageField.vue'
@@ -17,17 +22,24 @@ export interface BatchLesson {
   sectionTitle: string
   lessonTitle: string
   otherLessons: string[]
+  /** La leçon du formulaire elle-même : elle reste la bonne si l'ordre change entre-temps. */
+  lesson?: unknown
 }
 
 const props = defineProps<{
   open: boolean
   course: CourseLessonInput['course']
   lessons: BatchLesson[]
+  /** La leçon est-elle toujours à rédiger (encore là, de type texte, sans texte) ? */
+  isPending?: (lesson: BatchLesson) => boolean
 }>()
 
 const emit = defineEmits<{
+  /** Fermer, ou réduire pendant la rédaction. */
   (e: 'close'): void
-  (e: 'written', value: { key: string; result: CourseLessonResult }): void
+  /** Rouvrir le panneau (bouton flottant). */
+  (e: 'reopen'): void
+  (e: 'written', value: { key: string; item: BatchLesson; result: CourseLessonResult }): void
 }>()
 
 const ai = useAiStore()
@@ -37,13 +49,23 @@ const phase = ref<'intro' | 'running' | 'done'>('intro')
 const queue = ref<BatchLesson[]>([])
 const index = ref(0)
 const written = ref(0)
+const skipped = ref(0)
 const stopRequested = ref(false)
+/** Début de la demande en cours (temps écoulé et pourcentage). */
+const requestStartedAt = ref(0)
+/** Terminé pendant que le panneau était réduit : le résultat attend d'être vu. */
+const unseen = ref(false)
 const endReason = ref<'finished' | 'stopped' | 'credits' | 'error'>('finished')
 const notes = ref('')
 const language = ref<AiLanguage>('fr')
 
 watch(() => props.open, (open) => {
   if (!open || phase.value === 'running') return
+  // Rouvert depuis le bouton flottant après la fin : on montre le résultat.
+  if (unseen.value) {
+    unseen.value = false
+    return
+  }
   phase.value = 'intro'
   clearError()
 })
@@ -52,7 +74,16 @@ const cost = computed(() => ai.cost('course_lesson'))
 const total = computed(() => phase.value === 'intro' ? props.lessons.length : queue.value.length)
 const affordable = computed(() => Math.floor(ai.balance / cost.value))
 const current = computed(() => queue.value[index.value])
-const progress = computed(() => (total.value ? Math.round((index.value / total.value) * 100) : 0))
+const pending = (lesson: BatchLesson) => (props.isPending ? props.isPending(lesson) : true)
+
+// Avancement : leçons terminées, plus l'estimation de la leçon en cours.
+const now = useTicker(() => phase.value === 'running')
+const progress = computed(() => {
+  if (phase.value === 'done') return 100
+  if (phase.value !== 'running' || !total.value) return 0
+  const current = requestStartedAt.value ? estimatePercent((now.value - requestStartedAt.value) / 1000, 'course_lesson') / 100 : 0
+  return Math.min(99, Math.round(((index.value + current) / total.value) * 100))
+})
 
 const start = async () => {
   if (!props.lessons.length || !ai.canAfford('course_lesson')) return
@@ -60,7 +91,9 @@ const start = async () => {
   queue.value = [...props.lessons]
   index.value = 0
   written.value = 0
+  skipped.value = 0
   stopRequested.value = false
+  unseen.value = false
   phase.value = 'running'
   endReason.value = 'finished'
 
@@ -68,6 +101,9 @@ const start = async () => {
     if (stopRequested.value) { endReason.value = 'stopped'; break }
     if (!ai.canAfford('course_lesson')) { endReason.value = 'credits'; break }
     const lesson = queue.value[index.value]
+    // Remplie, supprimée ou changée de type pendant la rédaction : aucun crédit dépensé.
+    if (!pending(lesson)) { skipped.value++; continue }
+    requestStartedAt.value = Date.now()
     const result = await generate('course_lesson', {
       course: props.course,
       section_title: lesson.sectionTitle,
@@ -80,16 +116,39 @@ const start = async () => {
       endReason.value = error.value?.code === 'INSUFFICIENT_CREDITS' ? 'credits' : 'error'
       break
     }
-    emit('written', { key: lesson.key, result })
+    // Remplie ou supprimée pendant que Claude rédigeait : le texte saisi est gardé.
+    if (!pending(lesson)) { skipped.value++; continue }
+    emit('written', { key: lesson.key, item: lesson, result })
     written.value++
   }
+  requestStartedAt.value = 0
   phase.value = 'done'
+  if (!props.open) unseen.value = true
 }
 
 const stop = () => { stopRequested.value = true }
-const close = () => {
-  if (phase.value !== 'running') emit('close')
-}
+/** Pendant la rédaction, fermer réduit le panneau : Claude continue. */
+const close = () => emit('close')
+
+// Page quittée pendant la rédaction : on s'arrête après la leçon en cours.
+onBeforeUnmount(() => { stopRequested.value = true })
+
+// Bouton flottant (panneau réduit)
+const floatVisible = computed(() => !props.open && (phase.value === 'running' || unseen.value))
+const floatState = computed(() => {
+  if (phase.value === 'running') return 'running'
+  return endReason.value === 'credits' || endReason.value === 'error' ? 'warn' : 'done'
+})
+const floatLabel = computed(() => {
+  if (phase.value === 'running') return 'Claude rédige les leçons'
+  if (floatState.value === 'warn') return 'Rédaction arrêtée'
+  return written.value ? 'Leçons rédigées' : 'Rédaction terminée'
+})
+const floatDetail = computed(() => (phase.value === 'running'
+  ? `Leçon ${Math.min(index.value + 1, total.value)} sur ${total.value}`
+  : `${written.value} sur ${total.value} · Voir le détail`))
+
+defineExpose({ running: computed(() => phase.value === 'running') })
 </script>
 
 <template>
@@ -100,7 +159,10 @@ const close = () => {
     :busy-text="current ? `Leçon « ${current.lessonTitle} » : cela peut prendre jusqu’à une minute par leçon.` : undefined"
     busy-action="course_lesson"
     :busy-key="index"
+    :busy-started-at="requestStartedAt"
     size="lg"
+    placement="right"
+    minimizable
     @close="close"
   >
     <template v-if="phase === 'intro'">
@@ -151,6 +213,10 @@ const close = () => {
           <div class="ai-batch-fill" :style="{ width: `${progress}%` }"></div>
         </div>
         <p v-if="stopRequested" class="ai-batch-stop">Arrêt après la leçon en cours…</p>
+        <p class="ai-preview-note ai-batch-hint">
+          <i class="bi bi-arrows-angle-contract" aria-hidden="true"></i>
+          <span>Vous pouvez réduire ce panneau et continuer à travailler sur le cours : les textes s’ajoutent au fur et à mesure, et la progression reste affichée en bas à droite de l’écran.</span>
+        </p>
       </div>
     </template>
 
@@ -163,6 +229,10 @@ const close = () => {
           <template v-if="endReason === 'stopped'"> Rédaction arrêtée à votre demande.</template>
           <template v-else-if="endReason === 'credits'"> Rédaction arrêtée : votre solde ne suffit plus.</template>
           <template v-else-if="endReason === 'error'"> Rédaction arrêtée.</template>
+          <template v-if="skipped">
+            {{ plural(skipped, 'leçon laissée', 'leçons laissées') }} de côté : remplie{{ skipped > 1 ? 's' : '' }} ou
+            supprimée{{ skipped > 1 ? 's' : '' }} pendant la rédaction.
+          </template>
           <template v-if="written">
             {{ written > 1 ? 'Elles sont' : 'Elle est' }} dans l’éditeur : relisez-{{ written > 1 ? 'les' : 'la' }},
             puis cliquez sur « Enregistrer le cours ».
@@ -181,12 +251,26 @@ const close = () => {
           <span class="ai-btn-cost">{{ plural(cost, 'crédit') }} par leçon</span>
         </button>
       </template>
-      <button v-else-if="phase === 'running'" type="button" class="ai-btn-light" :disabled="stopRequested" @click="stop">
-        <i class="bi bi-stop-circle" aria-hidden="true"></i> Arrêter
-      </button>
+      <template v-else-if="phase === 'running'">
+        <button type="button" class="ai-btn-light" :disabled="stopRequested" @click="stop">
+          <i class="bi bi-stop-circle" aria-hidden="true"></i> Arrêter
+        </button>
+        <button type="button" class="ai-btn-main" @click="close">
+          <i class="bi bi-arrows-angle-contract" aria-hidden="true"></i> Réduire et continuer
+        </button>
+      </template>
       <button v-else type="button" class="ai-btn-main" @click="close">Fermer</button>
     </template>
   </AiDialog>
+
+  <AiFloatingProgress
+    :visible="floatVisible"
+    :percent="progress"
+    :state="floatState"
+    :label="floatLabel"
+    :detail="floatDetail"
+    @open="emit('reopen')"
+  />
 </template>
 
 <style scoped>
@@ -204,4 +288,5 @@ const close = () => {
 .ai-batch-bar { height: 10px; border-radius: 10px; background: #ede9fe; overflow: hidden; }
 .ai-batch-fill { height: 100%; border-radius: 10px; background: #6d28d9; transition: width 0.3s ease; }
 .ai-batch-stop { margin: 10px 0 0; color: #6b7280; font-size: 0.85rem; }
+.ai-batch-hint { margin: 16px 0 0; }
 </style>

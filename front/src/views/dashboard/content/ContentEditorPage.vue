@@ -372,10 +372,13 @@
 
     <AiArticleDialog
       v-if="isArticle"
+      ref="articleDialog"
       :open="articleOpen"
       :initial-topic="contentForm.title"
       :has-content="!!contentForm.content.trim()"
+      :float-raised="currentStep === 1 && !showPreview"
       @close="articleOpen = false"
+      @reopen="articleOpen = true"
       @apply="applyArticle"
     />
   </div>
@@ -553,7 +556,18 @@ const currentState = () => JSON.stringify({ ...contentForm.value, pendingTag: ta
 const savedState = ref(currentState())
 const hasChanges = () => !pageLoading.value && !loadError.value && currentState() !== savedState.value
 
-onBeforeRouteLeave(async () => {
+onBeforeRouteLeave(async (to) => {
+  // Claude rédige encore l'article (panneau réduit ou non) : quitter perd sa proposition.
+  if (articleDialog.value?.running && to.name !== 'login') {
+    const leave = await confirmAction({
+      title: 'Claude rédige encore l’article',
+      text: 'Si vous quittez cette page, l’article proposé par Claude sera perdu, '
+        + 'mais ses crédits seront débités si Claude termine.',
+      confirmText: 'Quitter quand même',
+      cancelText: 'Rester sur la page',
+    })
+    if (!leave) return false
+  }
   if (!hasChanges()) return true
   return confirmAction({
     title: 'Quitter sans enregistrer ?',
@@ -565,7 +579,7 @@ onBeforeRouteLeave(async () => {
 })
 
 const warnBeforeUnload = (event: BeforeUnloadEvent) => {
-  if (!hasChanges()) return
+  if (!hasChanges() && !articleDialog.value?.running) return
   event.preventDefault()
   event.returnValue = ''
 }
@@ -579,6 +593,8 @@ const ai = useAiStore()
 onMounted(() => { void ai.load() })
 const isArticle = computed(() => contentForm.value.type === 'article')
 const articleOpen = ref(false)
+// Le panneau de Claude peut être réduit pendant la rédaction (bouton flottant).
+const articleDialog = ref<{ running: boolean } | null>(null)
 const aiContext = computed(() => ({
   kind: 'article' as const,
   title: contentForm.value.title.trim() || undefined,

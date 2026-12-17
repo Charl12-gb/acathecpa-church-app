@@ -3,7 +3,8 @@
 // la barre suit la durée habituelle de l'action (elle ralentit sans jamais
 // atteindre la fin), les étapes changent avec le temps écoulé, et le temps
 // écoulé est affiché tel quel. La fenêtre se ferme dès que la réponse arrive.
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { estimatePercent, expectedSeconds, useTicker } from './aiEstimate'
 
 const props = withDefaults(defineProps<{
   /** Action de Claude (durée habituelle et libellés), ou « photo_import ». */
@@ -12,22 +13,14 @@ const props = withDefaults(defineProps<{
   hint?: string
   /** Change à chaque nouvelle demande (ex. leçon suivante) : la barre repart de zéro. */
   runKey?: string | number
+  /** Début de la demande (Date.now()) : le temps écoulé reste juste quand un panneau réduit est rouvert. */
+  startedAt?: number
 }>(), {
   action: '',
   hint: '',
   runKey: 0,
+  startedAt: 0,
 })
-
-/** Durée habituelle, en secondes. */
-const EXPECTED: Record<string, number> = {
-  course_plan: 45,
-  course_lesson: 50,
-  course_quiz: 35,
-  section_edit: 35,
-  article: 50,
-  field_edit: 12,
-  photo_import: 6,
-}
 
 const WRITING: Record<string, string> = {
   course_plan: 'Claude construit le plan : titre, objectifs, sections et leçons…',
@@ -38,30 +31,17 @@ const WRITING: Record<string, string> = {
   field_edit: 'Claude retouche le texte…',
 }
 
-const started = ref(Date.now())
-const now = ref(Date.now())
-let timer: ReturnType<typeof setInterval> | null = null
-
-const restart = () => {
-  started.value = Date.now()
-  now.value = started.value
-}
-onMounted(() => {
-  restart()
-  timer = setInterval(() => { now.value = Date.now() }, 500)
+const now = useTicker()
+const mountedAt = ref(now.value)
+watch(() => props.runKey, () => {
+  mountedAt.value = Date.now()
+  now.value = mountedAt.value
 })
-onBeforeUnmount(() => {
-  if (timer) clearInterval(timer)
-})
-watch(() => props.runKey, restart)
+const started = computed(() => props.startedAt || mountedAt.value)
 
 const elapsed = computed(() => Math.max(0, (now.value - started.value) / 1000))
-const expected = computed(() => EXPECTED[props.action] ?? 40)
-const ratio = computed(() => elapsed.value / expected.value)
-
-// 0 → 95 % : environ 82 % à la durée habituelle, 90 % à une fois et demie.
-const percent = computed(() =>
-  Math.max(3, Math.min(95, Math.round(95 * (1 - Math.exp(-elapsed.value / (expected.value / 2)))))))
+const ratio = computed(() => elapsed.value / expectedSeconds(props.action))
+const percent = computed(() => estimatePercent(elapsed.value, props.action))
 
 const phase = computed(() => {
   if (props.action === 'photo_import') return 'Import de la photo sur le site…'

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // Fenêtre commune des actions de Claude : titre, progression pendant l'attente,
 // boutons en bas et mentions obligatoires (brouillon à relire, données envoyées).
-import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+// Au centre (par défaut) ou en panneau à droite ; « réductible » : pendant que Claude
+// travaille, fermer (croix, Échap, clic à côté) réduit le panneau sans arrêter Claude.
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import AiProgress from './AiProgress.vue'
 
 const props = withDefaults(defineProps<{
@@ -15,7 +17,13 @@ const props = withDefaults(defineProps<{
   busyAction?: string
   /** Change à chaque nouvelle demande d'une série : la progression repart de zéro. */
   busyKey?: string | number
+  /** Début de la demande en cours (Date.now()), pour un panneau réduit puis rouvert. */
+  busyStartedAt?: number
   size?: 'md' | 'lg' | 'xl'
+  /** Fenêtre au centre, ou panneau sur le côté droit. */
+  placement?: 'center' | 'right'
+  /** Pendant que Claude travaille, la fenêtre peut être réduite (« close » est émis). */
+  minimizable?: boolean
   /** Mentions sous la fenêtre : rédaction (par défaut) ou photos libres. */
   notices?: 'text' | 'photo'
 }>(), {
@@ -23,7 +31,10 @@ const props = withDefaults(defineProps<{
   busyText: 'Gardez cette fenêtre ouverte : cela peut prendre jusqu’à une minute.',
   busyAction: '',
   busyKey: 0,
+  busyStartedAt: 0,
   size: 'lg',
+  placement: 'center',
+  minimizable: false,
   notices: 'text',
 })
 
@@ -33,8 +44,10 @@ const dialog = ref<HTMLElement | null>(null)
 const titleId = `ai-dialog-${Math.random().toString(36).slice(2, 9)}`
 
 const requestClose = () => {
-  if (!props.busy) emit('close')
+  if (!props.busy || props.minimizable) emit('close')
 }
+/** Pendant le travail de Claude, la croix réduit le panneau au lieu de le fermer. */
+const minimizing = computed(() => props.busy && props.minimizable)
 
 // La page derrière ne défile pas pendant que la fenêtre est ouverte.
 let previousOverflow = ''
@@ -55,11 +68,11 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="ai-backdrop" @click.self="requestClose">
+    <div v-if="open" class="ai-backdrop" :class="`ai-backdrop--${placement}`" @click.self="requestClose">
       <div
         ref="dialog"
         class="ai-dialog"
-        :class="`ai-dialog--${size}`"
+        :class="[`ai-dialog--${size}`, `ai-dialog--${placement}`]"
         role="dialog"
         aria-modal="true"
         :aria-labelledby="titleId"
@@ -70,13 +83,20 @@ onBeforeUnmount(() => {
         <header class="ai-dialog-head">
           <span class="ai-dialog-icon" aria-hidden="true"><i class="bi bi-stars"></i></span>
           <h2 :id="titleId" class="ai-dialog-title">{{ title }}</h2>
-          <button type="button" class="ai-dialog-close" aria-label="Fermer" :disabled="busy" @click="requestClose">
-            <i class="bi bi-x-lg" aria-hidden="true"></i>
+          <button
+            type="button"
+            class="ai-dialog-close"
+            :aria-label="minimizing ? 'Réduire : Claude continue de travailler' : 'Fermer'"
+            :title="minimizing ? 'Réduire : Claude continue de travailler' : undefined"
+            :disabled="busy && !minimizable"
+            @click="requestClose"
+          >
+            <i class="bi" :class="minimizing ? 'bi-dash-lg' : 'bi-x-lg'" aria-hidden="true"></i>
           </button>
         </header>
 
         <div class="ai-dialog-body">
-          <AiProgress v-if="busy" :action="busyAction" :hint="busyText" :run-key="busyKey" />
+          <AiProgress v-if="busy" :action="busyAction" :hint="busyText" :run-key="busyKey" :started-at="busyStartedAt" />
           <slot />
         </div>
 
@@ -138,6 +158,26 @@ $green-soft: #ecfdf5;
   &--md { max-width: 560px; }
   &--lg { max-width: 760px; }
   &--xl { max-width: 1040px; }
+}
+
+/* ── Panneau sur le côté droit ── */
+.ai-backdrop--right {
+  justify-content: flex-end;
+  align-items: stretch;
+  padding: 0;
+  background: rgba(15, 23, 42, 0.4);
+}
+.ai-dialog--right {
+  height: 100%;
+  max-height: none;
+  border-radius: 16px 0 0 16px;
+  animation: ai-panel-in 0.25s ease-out;
+  &.ai-dialog--md { max-width: 460px; }
+  &.ai-dialog--lg { max-width: 540px; }
+  &.ai-dialog--xl { max-width: 760px; }
+}
+@keyframes ai-panel-in {
+  from { transform: translateX(40px); opacity: 0; }
 }
 .ai-dialog-head {
   display: flex;
@@ -377,6 +417,9 @@ $green-soft: #ecfdf5;
 @media (max-width: 575.98px) {
   .ai-backdrop { padding: 0; align-items: flex-end; }
   .ai-dialog { max-height: 100dvh; border-radius: 16px 16px 0 0; }
+  // Panneau de droite : tout l'écran du téléphone.
+  .ai-backdrop--right { align-items: stretch; }
+  .ai-dialog--right { max-height: none; border-radius: 0; }
   .ai-dialog-body { padding: 16px; }
   .ai-dialog-foot { padding: 10px 16px; }
   // Boutons secondaires côte à côte, l'action principale en dessous, sur toute la largeur.
@@ -388,5 +431,6 @@ $green-soft: #ecfdf5;
 
 @media (prefers-reduced-motion: reduce) {
   .ai-spinner { animation-duration: 2s; }
+  .ai-dialog--right { animation: none; }
 }
 </style>

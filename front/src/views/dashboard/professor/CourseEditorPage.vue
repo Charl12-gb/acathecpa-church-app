@@ -49,13 +49,14 @@ import AiFieldEditButton from '../../../components/ai/AiFieldEditButton.vue';
 import AiPhotoButton from '../../../components/ai/AiPhotoButton.vue';
 import AiCoursePlanDialog from '../../../components/ai/AiCoursePlanDialog.vue';
 import AiLessonDialog from '../../../components/ai/AiLessonDialog.vue';
-import AiBatchLessonsDialog from '../../../components/ai/AiBatchLessonsDialog.vue';
+import AiBatchLessonsDialog, { type BatchLesson } from '../../../components/ai/AiBatchLessonsDialog.vue';
 import AiSectionEditDialog from '../../../components/ai/AiSectionEditDialog.vue';
 import {
   applyCoursePlan,
   courseHasInfo,
   emptyTextLessons,
-  lessonByKey,
+  findBatchLesson,
+  isBatchLessonPending,
   otherLessonTitles,
   quizSources,
   startedSections,
@@ -637,6 +638,17 @@ const autosaveChip = computed(() => {
 });
 
 onBeforeRouteLeave(async (to) => {
+  // Claude rédige encore des leçons (panneau réduit ou non) : quitter arrête la rédaction.
+  if (batchDialog.value?.running && to.name !== 'login') {
+    const leave = await confirmAction({
+      title: 'Claude rédige encore les leçons',
+      text: 'Si vous quittez cette page, la rédaction s’arrête : la leçon en cours ne sera pas ajoutée, '
+        + 'mais ses crédits seront débités si Claude termine. Les leçons déjà rédigées restent dans le cours.',
+      confirmText: 'Quitter quand même',
+      cancelText: 'Rester sur la page',
+    });
+    if (!leave) return false;
+  }
   if (!hasUnsavedChanges()) return true;
   writeOrClearBackup();
   // Session expirée : la copie reste sur cet appareil et sera proposée au retour.
@@ -678,7 +690,7 @@ onBeforeRouteLeave(async (to) => {
 
 // Closing or reloading the tab: the copy is kept, and the browser shows its own warning.
 const onBeforeUnload = (event: BeforeUnloadEvent) => {
-  if (!hasUnsavedChanges()) return;
+  if (!hasUnsavedChanges() && !batchDialog.value?.running) return;
   writeOrClearBackup();
   event.preventDefault();
   event.returnValue = '';
@@ -1154,9 +1166,13 @@ const applyLesson = (result: CourseLessonResult) => {
 // Toutes les leçons vides, l'une après l'autre
 const batchOpen = ref(false);
 const batchLessons = computed(() => emptyTextLessons(courseForm.value));
-const onBatchWritten = ({ key, result }: { key: string; result: CourseLessonResult }) => {
-  const lesson = lessonByKey(courseForm.value, key);
-  if (!lesson) return;
+// Le panneau peut être réduit pendant la rédaction : le cours reste modifiable. Chaque
+// texte va dans sa leçon (même déplacée) et n'écrase jamais un texte saisi entre-temps.
+const batchDialog = ref<{ running: boolean } | null>(null);
+const batchLessonPending = (item: BatchLesson) => isBatchLessonPending(courseForm.value, item);
+const onBatchWritten = ({ item, result }: { item: BatchLesson; result: CourseLessonResult }) => {
+  if (!batchLessonPending(item)) return;
+  const lesson = findBatchLesson(courseForm.value, item);
   lesson.content = result.content_body;
   if (result.duration) lesson.duration = result.duration;
 };
@@ -1809,10 +1825,13 @@ const quizAiSources = computed(() => quizSources(courseForm.value, courseSection
       @apply="applyLesson"
     />
     <AiBatchLessonsDialog
+      ref="batchDialog"
       :open="batchOpen"
       :course="aiCourse"
       :lessons="batchLessons"
+      :is-pending="batchLessonPending"
       @close="batchOpen = false"
+      @reopen="batchOpen = true"
       @written="onBatchWritten"
     />
     <AiSectionEditDialog

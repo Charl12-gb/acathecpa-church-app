@@ -2,8 +2,13 @@
 // « Rédiger l'article avec Claude » : sujet, public, ton, longueur… → aperçu →
 // « Utiliser cet article » remplit le titre, la description, le texte et les
 // mots-clés (enregistrés ensuite avec le bouton habituel).
-import { ref, watch } from 'vue'
+// Panneau à droite qui peut être réduit pendant la rédaction : un bouton flottant
+// en bas à droite garde le pourcentage, puis annonce l'article prêt ; un clic
+// rouvre le panneau.
+import { computed, ref, watch } from 'vue'
 import AiDialog from './AiDialog.vue'
+import AiFloatingProgress from './AiFloatingProgress.vue'
+import { estimatePercent, useTicker } from './aiEstimate'
 import AiErrorAlert from './AiErrorAlert.vue'
 import AiInsufficientNotice from './AiInsufficientNotice.vue'
 import AiLanguageField from './AiLanguageField.vue'
@@ -18,10 +23,15 @@ const props = withDefaults(defineProps<{
   initialTopic?: string
   /** L'article a déjà un texte : il sera remplacé. */
   hasContent?: boolean
-}>(), { initialTopic: '', hasContent: false })
+  /** Bouton flottant remonté (un autre bouton flottant occupe le coin de la page). */
+  floatRaised?: boolean
+}>(), { initialTopic: '', hasContent: false, floatRaised: false })
 
 const emit = defineEmits<{
+  /** Fermer, ou réduire pendant la rédaction. */
   (e: 'close'): void
+  /** Rouvrir le panneau (bouton flottant). */
+  (e: 'reopen'): void
   (e: 'apply', value: ArticleResult): void
 }>()
 
@@ -51,9 +61,18 @@ const form = ref({
 })
 const fieldError = ref('')
 const proposal = ref<ArticleResult | null>(null)
+/** Début de la demande en cours (temps écoulé et pourcentage). */
+const requestStartedAt = ref(0)
+/** Réponse (ou erreur) arrivée pendant que le panneau était réduit : elle attend d'être vue. */
+const unseen = ref(false)
 
 watch(() => props.open, (open) => {
   if (!open) return
+  // Rouvert depuis le bouton flottant : l'article ou l'erreur restent affichés.
+  if (unseen.value || running.value) {
+    unseen.value = false
+    return
+  }
   clearError()
   fieldError.value = ''
   if (!proposal.value) step.value = 'form'
@@ -67,6 +86,8 @@ const send = async () => {
     fieldError.value = 'Indiquez le sujet de l’article.'
     return
   }
+  unseen.value = false
+  requestStartedAt.value = Date.now()
   const result = await generate('article', {
     topic: form.value.topic.trim(),
     audience: form.value.audience.trim() || undefined,
@@ -75,6 +96,8 @@ const send = async () => {
     notes: form.value.notes.trim() || undefined,
     language: form.value.language,
   })
+  requestStartedAt.value = 0
+  if (!props.open) unseen.value = true
   if (!result) return
   proposal.value = result
   step.value = 'preview'
@@ -92,13 +115,44 @@ const ignore = () => {
   step.value = 'form'
   emit('close')
 }
-const close = () => {
-  if (!running.value) emit('close')
-}
+/** Pendant la rédaction, fermer réduit le panneau : Claude continue. */
+const close = () => emit('close')
+
+// Bouton flottant (panneau réduit)
+const now = useTicker(() => running.value)
+const floatVisible = computed(() => !props.open && (running.value || unseen.value))
+const floatState = computed(() => (running.value ? 'running' : proposal.value && !error.value ? 'done' : 'warn'))
+const floatPercent = computed(() => {
+  if (!running.value) return 100
+  return requestStartedAt.value ? estimatePercent((now.value - requestStartedAt.value) / 1000, 'article') : 0
+})
+const floatLabel = computed(() => ({
+  running: 'Claude rédige l’article',
+  done: 'Article prêt',
+  warn: 'Rédaction interrompue',
+}[floatState.value]))
+const floatDetail = computed(() => ({
+  running: 'Afficher la progression',
+  done: 'Voir l’article proposé',
+  warn: 'Voir pourquoi',
+}[floatState.value]))
+
+defineExpose({ running })
 </script>
 
 <template>
-  <AiDialog :open="open" title="Rédiger l’article avec Claude" :busy="running" busy-action="article" size="xl" @close="close">
+  <AiDialog
+    :open="open"
+    title="Rédiger l’article avec Claude"
+    :busy="running"
+    busy-action="article"
+    busy-text="Cela peut prendre jusqu’à une minute. Vous pouvez réduire ce panneau et continuer votre travail : la progression reste affichée en bas à droite de l’écran."
+    :busy-started-at="requestStartedAt"
+    size="xl"
+    placement="right"
+    minimizable
+    @close="close"
+  >
     <AiErrorAlert :error="error" />
 
     <form v-if="step === 'form'" id="ai-article-form" @submit.prevent="send">
@@ -155,9 +209,12 @@ const close = () => {
     </template>
 
     <template #footer>
-      <template v-if="step === 'form'">
-        <button type="button" class="ai-btn-light" :disabled="running" @click="close">Annuler</button>
-        <button type="submit" form="ai-article-form" class="ai-btn-main" :disabled="running || !ai.canAfford('article')">
+      <button v-if="running" type="button" class="ai-btn-main" @click="close">
+        <i class="bi bi-arrows-angle-contract" aria-hidden="true"></i> Réduire et continuer
+      </button>
+      <template v-else-if="step === 'form'">
+        <button type="button" class="ai-btn-light" @click="close">Annuler</button>
+        <button type="submit" form="ai-article-form" class="ai-btn-main" :disabled="!ai.canAfford('article')">
           <i class="bi bi-send" aria-hidden="true"></i> Rédiger l’article
           <span class="ai-btn-cost">{{ plural(ai.cost('article'), 'crédit') }}</span>
         </button>
@@ -171,6 +228,16 @@ const close = () => {
       </template>
     </template>
   </AiDialog>
+
+  <AiFloatingProgress
+    :visible="floatVisible"
+    :percent="floatPercent"
+    :state="floatState"
+    :label="floatLabel"
+    :detail="floatDetail"
+    :raised="floatRaised"
+    @open="emit('reopen')"
+  />
 </template>
 
 <style scoped>
